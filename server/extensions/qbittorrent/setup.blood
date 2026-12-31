@@ -1,22 +1,22 @@
 /// How this qBittorrent is set up: how old it is, where it puts things, and what of it would hurt.
 namespace qbittorrent
 
-struct Setup {
-    api: u64 = 0                          // 2.11.4 as 2_011_004
-    hints: Vec<str> = []
-    folder: str = ""                      // where it puts things that nobody said anything about
-    finds_others: bool = false            // it looks for people who have something without asking a tracker
+pub struct Setup {
+    pub api: u64 = 0                          // 2.11.4 as 2_011_004
+    pub hints: Vec<str> = []
+    pub folder: str = ""                      // where it puts things that nobody said anything about
+    pub finds_others: bool = false            // it looks for people who have something without asking a tracker
 }
 /// The first with tags. 4.2.
-const OLDEST: u64 = 2_003_000
+priv const OLDEST: u64 = 2_003_000
 
-fn version_of(said: str) -> u64 {
+priv fn version_of(said: str) -> u64 {
     let n = said.trim().split(".").map({ p => std.num.parse_u64(p) ?? 0 })
     std.num.min(n.get_cloned(0) ?? 0, 999) * 1_000_000 + std.num.min(n.get_cloned(1) ?? 0, 999) * 1_000 + std.num.min(n.get_cloned(2) ?? 0, 999)
 }
 
-const TEN_MINUTES: u64 = 600_000_000_000
-fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv const TEN_MINUTES: u64 = 600_000_000_000
+priv fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
     let known = memory.with { mut m => m.setup_at_hand(now) }
     if known is .Some(s) { return s.clone() }
@@ -36,10 +36,10 @@ fn setup_of(c: Client, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.
     }
     s
 }
-fn Memory.setup_at_hand(m: Memory, now: u64) -> Option<Setup> { if now < m.setup_at + TEN_MINUTES { m.setup.clone() } else { .None } }
+pub fn Memory.setup_at_hand(m: Memory, now: u64) -> Option<Setup> { if now < m.setup_at + TEN_MINUTES { m.setup.clone() } else { .None } }
 
 /// Settings that would hurt, in the order in which they do.
-fn hints_from(p: std.json.DocNode, api: u64) -> Vec<str> {
+priv fn hints_from(p: std.json.DocNode, api: u64) -> Vec<str> {
     let out: Vec<str> = []
     // Newer ones are told what to do with ours. 1: it takes them out. 3: with their files.
     if api < 2_012_000 && arrtery.text(p, "max_ratio_act") is "1" | "3" { out.push("Set Options, BitTorrent, Seeding Limits to pause torrents, not remove them.") }
@@ -50,16 +50,16 @@ fn hints_from(p: std.json.DocNode, api: u64) -> Vec<str> {
     out
 }
 
-fn is_absolute(path: str) -> bool { path.starts_with("/") || path.starts_with("\\\\") || (path.len() > 1 && path.byte(1) == ':') }
-fn joined(top: str, name: str) -> str {
+priv fn is_absolute(path: str) -> bool { path.starts_with("/") || path.starts_with("\\\\") || (path.len() > 1 && path.byte(1) == ':') }
+priv fn joined(top: str, name: str) -> str {
     let mark = if top.contains("\\") && !top.contains("/") { "\\" } else { "/" }
     if top.ends_with("/") || top.ends_with("\\") { "$top$name" } else { "$top$mark$name" }
 }
 /// Where a category puts its torrents: in the folder it was given, or in one of its own name beside the others.
-fn folder_of(category: str, given: str, s: Setup) -> str { if is_absolute(given) { given.clone() } else { joined(s.folder, if given == "" { category } else { given }) } }
+priv fn folder_of(category: str, given: str, s: Setup) -> str { if is_absolute(given) { given.clone() } else { joined(s.folder, if given == "" { category } else { given }) } }
 
-fn places_of(config: arrtery.PartConfig, s: Setup) -> torrents.Places {
+priv fn places_of(config: arrtery.PartConfig, s: Setup) -> torrents.Places {
     torrents.Places { client: "qBittorrent", top: s.folder.clone(), config: arrtery.PartConfig { settings: config.settings.clone(), roots: config.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "" } }
 }
 /// What arrtery may take things out of: the folder for everything, when that of our category is in it, as it mostly is.
-fn puts(config: arrtery.PartConfig, s: Setup, ours: str) -> Option<arrtery.Place> { places_of(config, s).folder(if arrtery.below(s.folder, ours) { s.folder } else { ours }) }
+priv fn puts(config: arrtery.PartConfig, s: Setup, ours: str) -> Option<arrtery.Place> { places_of(config, s).folder(if arrtery.below(s.folder, ours) { s.folder } else { ours }) }

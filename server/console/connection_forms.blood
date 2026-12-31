@@ -2,8 +2,8 @@
 /// input and a discovered suggestion must never become a saved override.
 namespace console
 
-struct PartField { key: str, index: u64, spec: std.json.Value }
-fn field_in(part: std.json.Value, key: str) -> PartField fails { Failure } {
+priv struct PartField { priv key: str, priv index: u64, priv spec: std.json.Value }
+priv fn field_in(part: std.json.Value, key: str) -> PartField fails { Failure } {
     for field in rows(at(part,"settings")) {
         let base = text(field,"key")
         if base == key { return PartField { key:base, index:1, spec:field.clone() } }
@@ -16,7 +16,7 @@ fn field_in(part: std.json.Value, key: str) -> PartField fails { Failure } {
     fail invalid("fields","Unknown setting. Use connections fields PART to inspect the live form.")
 }
 
-fn check_field(k: str, value: str, f: PartField) fails { Failure } {
+priv fn check_field(k: str, value: str, f: PartField) fails { Failure } {
     if value == "" || value.len() > 4_000 { fail invalid(k,"Provide a value of 1 to 4000 bytes, or use --clear.") }
     let fits = match text(f.spec,"input") {
         "text" => true
@@ -29,12 +29,12 @@ fn check_field(k: str, value: str, f: PartField) fails { Failure } {
     if !fits { fail invalid(k,"Check the value or choice ID in connections fields PART.") }
 }
 
-fn binding_for(v: std.json.Value) -> (str,u64) fails { Failure } {
+priv fn binding_for(v: std.json.Value) -> (str,u64) fails { Failure } {
     let p = std.text.split_once(value_text(v),"=") ?? { fail usage("Provide a private field as FIELD=N.") }
     (p.before.clone(),std.num.parse_u64(p.after) ?? { fail usage("Choose a descriptor number.") })
 }
 
-fn saved_fields(c: Call, part: std.json.Value, saved: std.json.Value) -> std.json.Value fails { Failure } {
+priv fn saved_fields(c: Call, part: std.json.Value, saved: std.json.Value) -> std.json.Value fails { Failure } {
     let existing = at(saved,"settings")
     let out = object([])
     let groups: Vec<u64> = []
@@ -61,7 +61,7 @@ fn saved_fields(c: Call, part: std.json.Value, saved: std.json.Value) -> std.jso
     out
 }
 
-fn form_fields(c: Call, part: std.json.Value, saved: std.json.Value, earned: std.json.Value) -> std.json.Value fails { Failure } {
+priv fn form_fields(c: Call, part: std.json.Value, saved: std.json.Value, earned: std.json.Value) -> std.json.Value fails { Failure } {
     let out = saved_fields(c,part,saved)?
     let changed: Vec<str> = []
     for k in keys_of(earned) {

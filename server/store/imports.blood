@@ -2,38 +2,38 @@
 namespace store
 
 @derive(std.Json, Eq, Show) pub struct ImportedEpisode {
-    season: u32
-    episode: u32
-    day: str
-    monitored: bool
-    present: bool
+    pub season: u32
+    pub episode: u32
+    pub day: str
+    pub monitored: bool
+    pub present: bool
 }
 @derive(std.Json, Eq, Show) pub struct Selection {
-    since: u64
-    follow: bool
-    future: bool
-    missing: bool
-    seasons: Vec<u32>
-    known: Vec<u32>
-    episodes: Vec<ImportedEpisode>
+    pub since: u64
+    pub follow: bool
+    pub future: bool
+    pub missing: bool
+    pub seasons: Vec<u32>
+    pub known: Vec<u32>
+    pub episodes: Vec<ImportedEpisode>
 }
 
 pub struct ImportTitle {
-    name: NewTitle
-    tags: Vec<str> = []
-    blocks: Vec<ReleaseBlock> = []
-    selection: Option<Selection>
-    choice: Option<core.Choice>
-    allowed: Vec<str>
-    hold: str
+    pub name: NewTitle
+    pub tags: Vec<str> = []
+    pub blocks: Vec<ReleaseBlock> = []
+    pub selection: Option<Selection>
+    pub choice: Option<core.Choice>
+    pub allowed: Vec<str>
+    pub hold: str
 }
-pub struct ImportRetention { root: str, days: u64 }
-pub struct ImportConnection { part: str, name: str, settings: Map<str, str>, draft: bool = false }
-@derive(sql.Row) struct SavedLink { name: str, settings: str }
+pub struct ImportRetention { pub root: str, pub days: u64 }
+pub struct ImportConnection { pub part: str, pub name: str, pub settings: Map<str, str>, pub draft: bool = false }
+@derive(sql.Row) priv struct SavedLink { priv name: str, priv settings: str }
 
 /// Only an actual release date can make an imported request. Estimates, unknown dates and renumbered episodes wait.
-fn episode_key(season: u32, episode: u32) -> u64 { season.to_u64() * 4_294_967_296 + episode.to_u64() }
-fn Selection.includes(s: Selection, t: core.Title, u: core.Unit, index: Map<u64, u64>) -> bool {
+priv fn episode_key(season: u32, episode: u32) -> u64 { season.to_u64() * 4_294_967_296 + episode.to_u64() }
+pub fn Selection.includes(s: Selection, t: core.Title, u: core.Unit, index: Map<u64, u64>) -> bool {
     if u.unlisted || u.out == .Unknown { return false }
     let at = core.out_at(t, u) ?? { return false }
     if t.name.kind == .Film { return if at > s.since { s.follow } else { s.missing } }
@@ -47,7 +47,7 @@ fn Selection.includes(s: Selection, t: core.Title, u: core.Unit, index: Map<u64,
     s.follow && at > s.since && n.season != 0 && (s.seasons.contains(n.season) || (s.future && !s.known.is_empty() && s.known.all({ k => k < n.season })))
 }
 
-fn refresh_selection(mut tx: native.Tx, f: TitleRecord) needs { native.Db } fails { native.DbError } {
+priv fn refresh_selection(mut tx: native.Tx, f: TitleRecord) needs { native.Db } fails { native.DbError } {
     let id = f.title.id.n
     let s = doc_of<Selection>(tx.value<str>(sql"SELECT selection FROM title WHERE id = $id")?, "imported tracking")?
     let owner = tx.value<u64>(sql"SELECT id FROM requester WHERE owner = 1")?
@@ -126,16 +126,14 @@ pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, root
             for f in title_records_in(mut tx, .These { ids })? { refresh_selection(mut tx, f)? }
         }
         for link in links {
-            let exists = false
-            for row in tx.rows<SavedLink>(sql"SELECT name, settings FROM connection WHERE part = ${link.part}")? {
+            let exists = for row in tx.rows<SavedLink>(sql"SELECT name, settings FROM connection WHERE part = ${link.part}")? {
                 let kept = doc_of<Map<str, str>>(row.settings, "connection")?
                 let same = kept.contains("address") && kept.lookup("address") == link.settings.lookup("address")
                 if same || (link.draft && std.text.lower(row.name) == std.text.lower(link.name)) {
                     if kept != link.settings || link.draft { skipped += 1 }
-                    exists = true
-                    break
+                    break true
                 }
-            }
+            } else { false }
             if exists { continue }
             let settings = std.json.encode(link.settings)
             tx.run(sql"INSERT INTO connection(part, name, settings, place, since) SELECT ${link.part}, ${link.name}, $settings, coalesce(max(place), 0) + 1, $now FROM connection")?

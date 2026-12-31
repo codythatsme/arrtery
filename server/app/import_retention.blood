@@ -2,18 +2,18 @@
 /// A source path is untrusted text, never a local path, a job or part of a response.
 namespace app
 
-@derive(std.Json) struct ImportRetention { days: Option<u64> = .None, note: str }
-fn SourceApp.retention(s: SourceApp) -> ImportRetention needs { arrtery.Web } {
+@derive(std.Json) priv struct ImportRetention { priv days: Option<u64> = .None, priv note: str }
+pub fn SourceApp.retention(s: SourceApp) -> ImportRetention needs { arrtery.Web } {
     let r = s.get("config/mediamanagement", 65_536) catch { ApiError { .. } => return ImportRetention { note: "Couldn’t read recycling settings. Check them in the source app." } }
     retention_in(r.body)
 }
-fn retention_in(body: [u8]) -> ImportRetention {
+priv fn retention_in(body: [u8]) -> ImportRetention {
     let unknown = ImportRetention { note: "Missing or unsupported recycling settings. Choose a period in Settings." }
     let d = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => return unknown }
     let v = d.root()
     if !v.is_object() { return unknown }
     let fields = v.fields()
-    let (bins, periods) = (0u64, 0u64)
+    let (bins, periods): (u64, u64) = (0, 0)
     while fields.next(v) is .Some(f) {
         if f.key_eq("recycleBin") { bins += 1 }
         if f.key_eq("recycleBinCleanupDays") { periods += 1 }

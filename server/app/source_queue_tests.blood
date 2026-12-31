@@ -1,7 +1,7 @@
 namespace app
 
-fn find_it(name: str) -> ToSource { .Find { query: arrtery.Query { want: .Words, names: [name.clone()] }, after: "" } }
-fn asked_for(x: Option<(u64, ToSource)>) -> str {
+priv fn find_it(name: str) -> ToSource { .Find { query: arrtery.Query { want: .Words, names: [name.clone()] }, after: "" } }
+priv fn asked_for(x: Option<(u64, ToSource)>) -> str {
     let .Some(y) = x else { return "nobody" }
     match y.1 { .Find { query, .. } => query.names[0].clone(), .Fetch { key } => key.clone() }
 }
@@ -26,14 +26,14 @@ test "whoever stands in a line that closes is told" {
     assert collect(mut q, c) is .None && open_line(mut q, 1, true).is_empty() && asked_for(take_next(mut q, 1)) == "c"
 }
 /// Answers everything with what was asked.
-fn echo(source: u64) needs { SourceQueues, TaskSignals } {
+priv fn echo(source: u64) needs { SourceQueues, TaskSignals } {
     SourceQueues.open(source, true)
     TaskSignals.wake("ready")
     while TaskSignals.rest("source $source", 60_000) {
         while SourceQueues.next(source) is .Some(q) { SourceQueues.answer(q.0, .Page { page: arrtery.Page { offers: [], more: asked_for(.Some(q)) } }) }
     }
 }
-fn ask_many(from: u64) -> u64 needs { core.Sources } {
+priv fn ask_many(from: u64) -> u64 needs { core.Sources } {
     let right: u64 = 0
     for i in from..from + 25 { if (try core.Sources.find(core.ConnectionId { n: 1 }, arrtery.Query { want: .Words, names: ["$i"] }, "")) is .Ok(p) && p.more == "$i" { right += 1 } }
     right
@@ -56,8 +56,9 @@ test "who asks before a line opens waits for that, and not for ever" {
     provide { std.sys.Host, std.tasks.PoolTasks } { provide { TaskSignals.Kept, SourceQueues.Kept, Sources.Lined(1) } {
         scope {
             let early = fork { ask_many(0) }
-            // Long after it began to ask.
-            std.sys.Clock.sleep(std.time.millis(300))
+            // Wait for the first ticket and pass its wake-up on to the server.
+            assert TaskSignals.rest("source 1", (OPENS_WITHIN_S + 1) * 1_000)
+            TaskSignals.wake("source 1")
             let serving = fork { echo(1) }
             assert early.join_ok() == 25
             TaskSignals.close()

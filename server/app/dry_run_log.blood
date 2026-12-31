@@ -1,14 +1,14 @@
 /// Activity combines copies of a show and can replace an earlier choice. Keep each decision separately for comparison.
 namespace app
 
-const DRY_LOG: str = "dry-run.jsonl"
+priv const DRY_LOG: str = "dry-run.jsonl"
 
 /// Only purpose-built fields go into the log. An offer key can be a signed download link.
-fn dry_line(at: std.time.Timestamp, action: str, details: str) -> str {
+priv fn dry_line(at: std.time.Timestamp, action: str, details: str) -> str {
     "{\"at\":${std.json.encode(std.time.format_rfc3339(at))},\"action\":${std.json.encode(action)},\"details\":$details}\n"
 }
 
-fn append_decision(path: str, line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn append_decision(path: str, line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.sys.Fs.exists(path)? && std.sys.Fs.stat(path)?.kind != .File { fail std.sys.io(.Denied, path) }
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, 0o600)?
     defer std.sys.Fs.close_quiet(move fd)
@@ -20,26 +20,26 @@ fn append_decision(path: str, line: str) needs { std.sys.Fs } fails { std.sys.Io
     std.sys.Fs.write_all(fd, std.bytes.of_str(line))?
 }
 
-@derive(std.Json) struct TrialDownload {
-    title_id: u64
-    kind: str
-    title: str
-    year: Option<u32>
-    ids: Vec<PairSaid>
-    episodes: Vec<str>
-    release: str
-    resolution: str
-    bytes: u64
-    source: str
-    downloader: str
+@derive(std.Json) priv struct TrialDownload {
+    priv title_id: u64
+    priv kind: str
+    priv title: str
+    priv year: Option<u32>
+    priv ids: Vec<PairSaid>
+    priv episodes: Vec<str>
+    priv release: str
+    priv resolution: str
+    priv bytes: u64
+    priv source: str
+    priv downloader: str
 }
 
-fn log_label(name: str) -> str {
+priv fn log_label(name: str) -> str {
     if name.contains("://") || name.contains("=") || name.contains("@") || name.contains("?") || !one_line(name) { return "[redacted]" }
     name.clone()
 }
 
-fn log_download(f: store.TitleRecord, o: core.Download, names: Vec<arrtery.Pair>) needs { DryRun } fails { arrtery.Problem } {
+priv fn log_download(f: store.TitleRecord, o: core.Download, names: Vec<arrtery.Pair>) needs { DryRun } fails { arrtery.Problem } {
     let n = f.title.name
     let ids = n.ids.filter({ p => (p.key is "tvdb" | "tmdb" | "imdb" | "tvmaze") && log_label(p.value) == p.value })
     let episodes = f.units.filter({ u => o.units.contains(u.id) && !u.label().is_empty() }).map({ u => u.label() })
@@ -54,18 +54,18 @@ fn log_download(f: store.TitleRecord, o: core.Download, names: Vec<arrtery.Pair>
     }
 }
 
-@derive(std.Json) struct TrialFeed { source: u64, name: str, offers: Option<u64> }
+@derive(std.Json) priv struct TrialFeed { priv source: u64, priv name: str, priv offers: Option<u64> }
 
-@derive(std.Json) struct TrialSearch {
-    title_id: u64
-    title: str
-    episodes: Vec<str>
-    sources: Vec<u64>
-    offers: u64
-    incomplete: bool
+@derive(std.Json) priv struct TrialSearch {
+    priv title_id: u64
+    priv title: str
+    priv episodes: Vec<str>
+    priv sources: Vec<u64>
+    priv offers: u64
+    priv incomplete: bool
 }
 
-fn log_search(f: store.TitleRecord, q: core.Search, units: Vec<core.UnitId>, offers: u64, incomplete: bool) needs { DryRun } {
+priv fn log_search(f: store.TitleRecord, q: core.Search, units: Vec<core.UnitId>, offers: u64, incomplete: bool) needs { DryRun } {
     if units.is_empty() { return }
     let row = TrialSearch {
         title_id: f.title.id.n, title: log_label(core.with_year(f.title.name))
@@ -75,10 +75,10 @@ fn log_search(f: store.TitleRecord, q: core.Search, units: Vec<core.UnitId>, off
     let _ = DryRun.record("no_selection", std.json.encode(row))
 }
 
-@derive(std.Json) struct TrialSubtitle { title_id: u64, file_id: u64, language: str, foreign_only: bool, site: u64 }
+@derive(std.Json) priv struct TrialSubtitle { priv title_id: u64, priv file_id: u64, priv language: str, priv foreign_only: bool, priv site: u64 }
 
 /// Keep only the outstanding needs, so a changed library does not repeat thousands of unchanged entries.
-fn log_subtitles(site: u64, line: Vec<core.MissingSubtitle>, mut previous: Map<(u64, str, bool), bool>) needs { DryRun } {
+priv fn log_subtitles(site: u64, line: Vec<core.MissingSubtitle>, mut previous: Map<(u64, str, bool), bool>) needs { DryRun } {
     let current: Map<(u64, str, bool), bool> = Map.new()
     for s in line {
         for n in s.needs {
@@ -93,4 +93,4 @@ fn log_subtitles(site: u64, line: Vec<core.MissingSubtitle>, mut previous: Map<(
     previous = current
 }
 
-@derive(std.Json) struct TrialNotice { connection: u64, notices: Vec<u64> }
+@derive(std.Json) priv struct TrialNotice { priv connection: u64, priv notices: Vec<u64> }

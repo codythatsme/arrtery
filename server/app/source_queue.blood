@@ -3,13 +3,13 @@
 /// wait behind a back catalogue.
 namespace app
 
-pub enum ToSource { Find { query: arrtery.Query, after: str }, Fetch { key: str } }
-pub enum FromSource { Page { page: arrtery.Page }, Payload { payload: arrtery.Payload }, Fault { fault: arrtery.Fault }, Problem { problem: arrtery.Problem } }
+priv enum ToSource { Find { query: arrtery.Query, after: str }, Fetch { key: str } }
+priv enum FromSource { Page { page: arrtery.Page }, Payload { payload: arrtery.Payload }, Fault { fault: arrtery.Fault }, Problem { problem: arrtery.Problem } }
 
-struct QueuedQuery { ticket: u64, source: u64, rank: u64, what: ToSource, taken: bool = false, answer: Option<FromSource> = .None }
-struct QueryQueue { last: u64 = 0, all: Vec<QueuedQuery> = [], open: Vec<u64> = [] }
+priv struct QueuedQuery { priv ticket: u64, priv source: u64, priv rank: u64, priv what: ToSource, priv taken: bool = false, priv answer: Option<FromSource> = .None }
+priv struct QueryQueue { priv last: u64 = 0, priv all: Vec<QueuedQuery> = [], priv open: Vec<u64> = [] }
 
-pub shareable service SourceQueues {
+priv shareable service SourceQueues {
     /// Waits for the answer, and for whoever gives it: after a start, and when its settings change, a source has nobody for a
     /// moment. `rank`: smaller goes first.
     fn ask(source: u64, what: ToSource, rank: u64) -> FromSource
@@ -19,10 +19,10 @@ pub shareable service SourceQueues {
     fn open(source: u64, on: bool)
 }
 /// Nobody waits longer than this: a source that takes a minute for each question has a long line.
-const LONGEST_LINE_S: u64 = 180
+priv const LONGEST_LINE_S: u64 = 180
 /// And no longer than this for a source that nobody looks after. Whoever searches would go on without it, and may take
 /// something worse than what it has.
-const OPENS_WITHIN_S: u64 = 10
+priv const OPENS_WITHIN_S: u64 = 10
 
 pub layer SourceQueues.Kept: SourceQueues needs { TaskSignals, std.sys.Clock } {
     let queue: std.sync.Mutex<QueryQueue> = no_queue()
@@ -55,15 +55,15 @@ pub layer SourceQueues.Kept: SourceQueues needs { TaskSignals, std.sys.Clock } {
         for t in left { TaskSignals.wake("answer $t") }
     }
 }
-fn no_queue() -> std.sync.Mutex<QueryQueue> { std.sync.Mutex.new(QueryQueue {}) }
-fn drop_queue(move q: std.sync.Mutex<QueryQueue>) { let _ = std.sync.Mutex.into_inner(move q) }
-fn stand(mut q: QueryQueue, source: u64, what: ToSource, rank: u64) -> u64 {
+priv fn no_queue() -> std.sync.Mutex<QueryQueue> { std.sync.Mutex.new(QueryQueue {}) }
+priv fn drop_queue(move q: std.sync.Mutex<QueryQueue>) { let _ = std.sync.Mutex.into_inner(move q) }
+priv fn stand(mut q: QueryQueue, source: u64, what: ToSource, rank: u64) -> u64 {
     q.last += 1
     q.all.push(QueuedQuery { ticket: q.last, source, rank, what: what.clone() })
     q.last
 }
-fn collect(mut q: QueryQueue, ticket: u64) -> Option<FromSource> { if q.all.find({ s => s.ticket == ticket }) is .Some(s) { s.answer.clone() } else { .None } }
-fn take_next(mut q: QueryQueue, source: u64) -> Option<(u64, ToSource)> {
+priv fn collect(mut q: QueryQueue, ticket: u64) -> Option<FromSource> { if q.all.find({ s => s.ticket == ticket }) is .Some(s) { s.answer.clone() } else { .None } }
+priv fn take_next(mut q: QueryQueue, source: u64) -> Option<(u64, ToSource)> {
     let best: Option<u64> = .None
     for i in 0..q.all.len() {
         let s = q.all[i]
@@ -76,7 +76,7 @@ fn take_next(mut q: QueryQueue, source: u64) -> Option<(u64, ToSource)> {
     .Some((q.all[i].ticket, q.all[i].what.clone()))
 }
 /// Closing a line answers everybody in it. Those whose numbers come back have to be woken.
-fn open_line(mut q: QueryQueue, source: u64, on: bool) -> Vec<u64> {
+priv fn open_line(mut q: QueryQueue, source: u64, on: bool) -> Vec<u64> {
     q.open.retain({ s => s != source })
     if on {
         q.open.push(source)
@@ -109,4 +109,4 @@ pub layer Sources.Lined(rank: u64): core.Sources needs { SourceQueues } {
         }
     }
 }
-fn out_of_turn() -> arrtery.Problem { arrtery.Problem { cause: .Unclear, said: "Unexpected answer" } }
+priv fn out_of_turn() -> arrtery.Problem { arrtery.Problem { cause: .Unclear, said: "Unexpected answer" } }

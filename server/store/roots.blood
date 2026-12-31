@@ -3,7 +3,7 @@
 namespace store
 
 /// `mark` is what the file at its top says, or empty when none could be left there. `videos` is what was counted last.
-@derive(sql.Row, Eq, Show) pub struct Root { id: str, path: str, mark: str, videos: u64 = 0, counted: u64 = 0 }
+@derive(sql.Row, Eq, Show) pub struct Root { pub id: str, pub path: str, pub mark: str, pub videos: u64 = 0, pub counted: u64 = 0 }
 
 pub fn roots() -> Vec<Root> needs { native.Db } fails { native.DbError } {
     // Shows first, as everywhere. A count is about a path: after a move it says nothing.
@@ -21,7 +21,7 @@ pub fn set_roots(all: Vec<Root>, clean: bool, now: u64) needs { native.Db } fail
         for r in all { set_root(mut tx, r, clean, now)? }
     }?
 }
-fn end_others(mut tx: native.Tx, but: Vec<Root>, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn end_others(mut tx: native.Tx, but: Vec<Root>, now: u64) needs { native.Db } fails { native.DbError } {
     for id in tx.column<str>(sql"SELECT id FROM root")? {
         if but.any({ r => r.id == id }) { continue }
         disarm(mut tx, id)?
@@ -30,8 +30,8 @@ fn end_others(mut tx: native.Tx, but: Vec<Root>, now: u64) needs { native.Db } f
         tx.run(sql"DELETE FROM unreadable_folder WHERE root = $id")?
     }
 }
-@derive(sql.Row) struct RootBefore { path: str, mark: str }
-fn set_root(mut tx: native.Tx, r: Root, clean: bool, now: u64) needs { native.Db } fails { native.DbError } {
+@derive(sql.Row) priv struct RootBefore { priv path: str, priv mark: str }
+priv fn set_root(mut tx: native.Tx, r: Root, clean: bool, now: u64) needs { native.Db } fails { native.DbError } {
     let was = tx.first<RootBefore>(sql"SELECT path, mark FROM root WHERE id = ${r.id}")?
     tx.run(sql"INSERT INTO root(id, path, mark) VALUES (${r.id}, ${r.path}, ${r.mark}) ON CONFLICT(id) DO UPDATE SET path = excluded.path, mark = excluded.mark")?
     let .Some(w) = was else { return }
@@ -52,7 +52,7 @@ fn set_root(mut tx: native.Tx, r: Root, clean: bool, now: u64) needs { native.Db
     if clean { forget_root(mut tx, r.id, now)? } else { forget_questions(mut tx, r.id)? }
 }
 /// All that was found in a root. What the owner said to leave alone stays so, should it ever come back.
-fn forget_root(mut tx: native.Tx, id: str, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn forget_root(mut tx: native.Tx, id: str, now: u64) needs { native.Db } fails { native.DbError } {
     let titles = tx.column<u64>(sql"SELECT DISTINCT title FROM file WHERE root = $id")?
     for f in root_files(mut tx, id)? { let_go(mut tx, f.id, now)? }
     tx.run(sql"DELETE FROM file WHERE root = $id")?
@@ -60,7 +60,7 @@ fn forget_root(mut tx: native.Tx, id: str, now: u64) needs { native.Db } fails {
     forget_questions(mut tx, id)?
     let _ = tx.run(sql"DELETE FROM caption WHERE root = $id")?
 }
-fn forget_questions(mut tx: native.Tx, id: str) needs { native.Db } fails { native.DbError } {
+priv fn forget_questions(mut tx: native.Tx, id: str) needs { native.Db } fails { native.DbError } {
     tx.run(sql"DELETE FROM unmatched_folder WHERE root = $id AND left IS NULL AND told = ''")?
     let _ = tx.run(sql"DELETE FROM ignored_video WHERE root = $id")?
 }

@@ -1,38 +1,38 @@
 /// Everything Transmission has, and what its numbers mean.
 namespace transmission
 
-struct Torrent {
-    hash: str
-    name: str
-    status: u64
-    labels: Vec<str>
-    folder: str
-    known: bool                           // somebody has said what is in it
-    left: u64
-    bytes: u64
-    got: u64
-    error: u64                            // 1 and 2 are about a tracker. 3 is about its own files
-    said: str                             // in its own words, what is wrong
-    sending: u64                          // so many send something just now
-    ratio: u64                            // in thousandths
-    shared: u64
-    finished: bool                        // it stopped by itself, because that was enough
+pub struct Torrent {
+    pub hash: str
+    pub name: str
+    pub status: u64
+    pub labels: Vec<str>
+    pub folder: str
+    pub known: bool                           // somebody has said what is in it
+    pub left: u64
+    pub bytes: u64
+    pub got: u64
+    pub error: u64                            // 1 and 2 are about a tracker. 3 is about its own files
+    pub said: str                             // in its own words, what is wrong
+    pub sending: u64                          // so many send something just now
+    pub ratio: u64                            // in thousandths
+    pub shared: u64
+    pub finished: bool                        // it stopped by itself, because that was enough
 }
-const FACTS: [str; 17] = ["hash_string", "name", "status", "labels", "download_dir", "metadata_percent_complete", "left_until_done", "size_when_done", "have_valid", "error", "error_string", "peers_sending_to_us", "webseeds_sending_to_us", "upload_ratio", "seconds_seeding", "is_finished", "id"]
+priv const FACTS: [str; 17] = ["hash_string", "name", "status", "labels", "download_dir", "metadata_percent_complete", "left_until_done", "size_when_done", "have_valid", "error", "error_string", "peers_sending_to_us", "webseeds_sending_to_us", "upload_ratio", "seconds_seeding", "is_finished", "id"]
 
-fn Torrent.read(n: std.json.DocNode) -> Option<Torrent> {
+pub fn Torrent.read(n: std.json.DocNode) -> Option<Torrent> {
     let hash = std.text.lower(said(n, "hash_string"))
     if hash == "" { return .None }
     let labels: Vec<str> = []
     arrtery.each(n, "labels", { x => if x.as_str() is .Some(l) { labels.push(l) } })
     let (left, bytes) = (number(n, "left_until_done"), number(n, "size_when_done"))
     .Some(Torrent {
-        hash, name: said(n, "name"), status: number(n, "status"), labels, folder: said(n, "download_dir"), known: (torrents.thousandths(said(n, "metadata_percent_complete")) ?? 0) >= 1_000, left, bytes, got: bytes - std.num.min(bytes, left)
+        hash, name: said(n, "name"), status: number(n, "status"), labels, folder: said(n, "download_dir"), known: (torrents.thousandths(said(n, "metadata_percent_complete")) ?? 0) >= 1_000, left, bytes, got: bytes.saturating_sub(left)
         error: number(n, "error"), said: said(n, "error_string"), sending: number(n, "peers_sending_to_us") + number(n, "webseeds_sending_to_us"), ratio: torrents.thousandths(said(n, "upload_ratio")) ?? 0, shared: number(n, "seconds_seeding"), finished: yes(n, "is_finished")
     })
 }
 /// Asks for all of them. A list that is not all there is no list.
-fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let newer = memory.with { mut m => m.newer }
     let body = ask_facts(c, memory, "torrent_get", [fields_of(newer, FACTS[..].to_vec())])?
     // The first question may only have shown which way it wants to be asked.
@@ -53,14 +53,14 @@ fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sy
     }
 }
 /// In the newer way they are the result, and in the older one beside it.
-fn facts_in(n: std.json.DocNode) -> std.json.DocNode from { n } {
+priv fn facts_in(n: std.json.DocNode) -> std.json.DocNode from { n } {
     if n.get("result") is .Some(r) && r.is_object() { return r }
     n.get("arguments") ?? n
 }
 
 /// With less than this it cannot go on.
-const NO_ROOM: u64 = 100_000_000
-fn is_full(c: Client, memory: std.sync.Mutex<Memory>) -> bool needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv const NO_ROOM: u64 = 100_000_000
+priv fn is_full(c: Client, memory: std.sync.Mutex<Memory>) -> bool needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let s = setup_of(c, memory)?
     let r = ask(c, memory, "free_space", [text("path", s.folder)])?
     if r.no != "" { return false }
@@ -70,12 +70,12 @@ fn is_full(c: Client, memory: std.sync.Mutex<Memory>) -> bool needs { arrtery.We
     there != "" && (there.starts_with("-") || (std.num.parse_u64(there) ?? std.u64.MAX) < NO_ROOM)
 }
 
-fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: problem(cause, said) } }
-fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
-fn full() -> arrtery.Problem { problem(.Storage, "Transmission's disk is full or missing") }
+priv fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: problem(cause, said) } }
+priv fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
+priv fn full() -> arrtery.Problem { problem(.Storage, "Transmission's disk is full or missing") }
 
 /// What is going on with it, in words. They change only when something does.
-fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Problem>) -> arrtery.State {
+priv fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Problem>) -> arrtery.State {
     let done = t.known && t.left == 0 && t.bytes > 0
     if t.status == 1 || t.status == 2 { return works("Checking files") }
     if done && (t.error != 3 || t.status != 0) { return .Done }
@@ -91,9 +91,9 @@ fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Problem>) -> arrte
 
 /// Transmission stops at a ratio, and knows no number of days. So what was meant travels as a label of its own, and
 /// arrtery says when it is enough: "share until 1.000 or 1209600 s".
-const SHARE: str = "share until "
-const AS_SET: str = "share until Transmission says so"
-fn label_for(u: torrents.Until) -> str {
+priv const SHARE: str = "share until "
+priv const AS_SET: str = "share until Transmission says so"
+priv fn label_for(u: torrents.Until) -> str {
     if u.theirs { return AS_SET }
     let parts: Vec<str> = []
     if u.ratio is .Some(r) { parts.push(torrents.said_ratio(r)) }
@@ -101,19 +101,22 @@ fn label_for(u: torrents.Until) -> str {
     "$SHARE${if parts.is_empty() { "somebody stops it" } else { std.text.join(parts, if u.both { " and " } else { " or " }) }}"
 }
 /// What a label of ours says. `.None`: there is none, and then nobody knows when it is enough.
-fn until_in(labels: Vec<str>) -> Option<torrents.Until> {
+priv fn until_in(labels: Vec<str>) -> Option<torrents.Until> {
     let l = labels.find({ x => x.starts_with(SHARE) })?
     if l == AS_SET { return .Some(torrents.Until { theirs: true }) }
     let u = torrents.Until { both: l.contains(" and ") }
     for p in arrtery.cut(l, SHARE.len(), l.len()).replace(" and ", " or ").split(" or ") {
-        if p.ends_with(" s") { u.seconds = .Some(std.num.parse_u64(arrtery.cut(p, 0, p.len() - 2)) ?? continue); continue }
+        if p.ends_with(" s") {
+            u.seconds = .Some(std.num.parse_u64(arrtery.cut(p, 0, p.len() - 2)) ?? continue)
+            continue
+        }
         let x = std.num.parse_f64(p.trim()) ?? continue
         if x >= 0.0 && x < 100_000.0 { u.ratio = .Some((x * 1_000.0 + 0.5).to_u64()) }
     }
     .Some(u)
 }
 
-fn held_of(t: Torrent, state: arrtery.State, is_full: bool) -> torrents.Held {
+priv fn held_of(t: Torrent, state: arrtery.State, is_full: bool) -> torrents.Held {
     let whole = t.known && t.left == 0 && t.bytes > 0
     let enough = until_in(t.labels) is .Some(u) && (if u.theirs { t.finished } else { u.is_over(t.ratio + 5, t.shared + 60) })
     torrents.Held {
@@ -121,7 +124,7 @@ fn held_of(t: Torrent, state: arrtery.State, is_full: bool) -> torrents.Held {
         whole, enough: whole && enough, stopped: t.status == 0, may_go_on: t.error == 3 && !is_full
     }
 }
-fn Memory.held(mut m: Memory) -> Vec<torrents.Held> {
+pub fn Memory.held(mut m: Memory) -> Vec<torrents.Held> {
     let out: Vec<torrents.Held> = []
     for t in m.all {
         let nowhere = t.status == 4 && t.left > 0 && m.notes.gets_nowhere(t.hash, t.got, t.sending == 0)

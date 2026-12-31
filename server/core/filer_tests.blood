@@ -2,57 +2,57 @@
 namespace core
 
 /// `holds` stands for its bytes: two things with the same are copies.
-struct Thing { at: arrtery.Place, bytes: u64, holds: u64 }
-struct House {
-    things: Vec<Thing> = []
-    films: Vec<File> = []                 // what the library says it has
-    tracks: Vec<Track> = []
-    filings: Vec<Filing> = []
-    title: Title
-    naming: FileNaming = FileNaming {}
-    units: Vec<Unit>
-    needed: Vec<UnitId> = []
-    probe: Probe = Probe { length_ms: 2_580_000, width: 1920, height: 1080 }
-    broken: Vec<str> = []                 // files that do not open
-    brief: Vec<str> = []                  // files that run for two minutes
-    known: Vec<(str, Probe)> = []         // files in which there is something else than in the others
-    answers: Vec<(str, Match)> = []       // what the owner said a name means
-    measured: Vec<Measured> = []
-    cuts: bool = false                    // the disk loses the end of what it moves
-    away: str = ""                        // a root that is not there
-    fuse: Option<u64> = .None             // effects until the process is dead
-    guest: Option<Thing> = .None          // somebody else puts this down at the very moment when we move something
-    next: u64 = 1
-    stopped: u64 = std.u64.MAX            // the owner stops it after so many times that somebody asked
-    leaves: Option<bool> = .None          // what they do then: they take the title out. True: its files stay
-    removed: Option<bool> = .None
-    again: Vec<UnitId> = []
-    asked: Vec<arrtery.Place> = []        // videos that wait for the owner's word
-    recognised: Option<File> = .None      // somebody finds out what this is at the very moment when we ask whether it is new
-    rests: str = ""                       // why nobody looks at new ones
-    looks: Vec<str> = []                  // roots that should be gone through again
-    seen: Vec<arrtery.Place> = []         // videos that are on the books and not recognised yet
-    dark: Vec<str> = []                   // folders of the library that nobody can read
-    unread: Vec<UnreadableFolder> = []              // and those that the books know of
-    disowns: bool = false                 // while something is moved the owner says that what is here is something else
-    clings: Vec<str> = []                 // paths of files that somebody has open, so that they cannot be deleted
+priv struct Thing { priv at: arrtery.Place, priv bytes: u64, priv holds: u64 }
+pub struct House {
+    priv things: Vec<Thing> = []
+    priv films: Vec<File> = []                 // what the library says it has
+    priv tracks: Vec<Track> = []
+    priv filings: Vec<Filing> = []
+    priv title: Title
+    priv naming: FileNaming = FileNaming {}
+    priv units: Vec<Unit>
+    priv needed: Vec<UnitId> = []
+    priv probe: Probe = Probe { length_ms: 2_580_000, width: 1920, height: 1080 }
+    priv broken: Vec<str> = []                 // files that do not open
+    priv brief: Vec<str> = []                  // files that run for two minutes
+    priv known: Vec<(str, Probe)> = []         // files in which there is something else than in the others
+    priv answers: Vec<(str, Match)> = []       // what the owner said a name means
+    priv measured: Vec<Measured> = []
+    priv cuts: bool = false                    // the disk loses the end of what it moves
+    priv away: str = ""                        // a root that is not there
+    priv fuse: Option<u64> = .None             // effects until the process is dead
+    priv guest: Option<Thing> = .None          // somebody else puts this down at the very moment when we move something
+    priv next: u64 = 1
+    priv stopped: u64 = std.u64.MAX            // the owner stops it after so many times that somebody asked
+    priv leaves: Option<bool> = .None          // what they do then: they take the title out. True: its files stay
+    priv removed: Option<bool> = .None
+    priv again: Vec<UnitId> = []
+    priv asked: Vec<arrtery.Place> = []        // videos that wait for the owner's word
+    priv recognised: Option<File> = .None      // somebody finds out what this is at the very moment when we ask whether it is new
+    priv rests: str = ""                       // why nobody looks at new ones
+    priv looks: Vec<str> = []                  // roots that should be gone through again
+    priv seen: Vec<arrtery.Place> = []         // videos that are on the books and not recognised yet
+    priv dark: Vec<str> = []                   // folders of the library that nobody can read
+    priv unread: Vec<UnreadableFolder> = []              // and those that the books know of
+    priv disowns: bool = false                 // while something is moved the owner says that what is here is something else
+    priv clings: Vec<str> = []                 // paths of files that somebody has open, so that they cannot be deleted
 }
-fn place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
+priv fn place(root: str, path: str) -> arrtery.Place { arrtery.Place { root: root.clone(), path: path.clone() } }
 
 /// True when nothing more happens: the process is dead, or the root is away.
-fn House.stops(mut h: House, at: arrtery.Place, effect: bool) -> bool {
+priv fn House.stops(mut h: House, at: arrtery.Place, effect: bool) -> bool {
     if h.fuse is .Some(n) {
         if n == 0 { return true }
         if effect { h.fuse = .Some(n - 1) }
     }
     h.away != "" && at.root == h.away
 }
-fn House.stat(h: House, at: arrtery.Place) -> Option<Entry> {
+priv fn House.stat(h: House, at: arrtery.Place) -> Option<Entry> {
     for t in h.things { if t.at == at { return .Some(Entry { path: "", bytes: t.bytes }) } }
     // Or a folder with something in it.
     if h.things.any({ t => t.at.root == at.root && t.at.path.starts_with("${at.path}/") }) { .Some(Entry { path: "", bytes: 0 }) } else { .None }
 }
-fn House.list(h: House, at: arrtery.Place) -> Option<Vec<Entry>> {
+priv fn House.list(h: House, at: arrtery.Place) -> Option<Vec<Entry>> {
     let out: Vec<Entry> = []
     for t in h.things {
         if t.at == at { return .Some([Entry { path: "", bytes: t.bytes }]) }
@@ -60,8 +60,8 @@ fn House.list(h: House, at: arrtery.Place) -> Option<Vec<Entry>> {
     }
     if out.is_empty() { .None } else { .Some(out) }
 }
-fn House.is_dark(h: House, path: str) -> bool { h.dark.any({ d => path == d || path.starts_with("$d/") }) }
-fn House.names(h: House, root: str, drawers: Vec<str>) -> Vec<str> {
+priv fn House.is_dark(h: House, path: str) -> bool { h.dark.any({ d => path == d || path.starts_with("$d/") }) }
+priv fn House.names(h: House, root: str, drawers: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     let all: Vec<str> = [""]
     all.append_cloned(drawers)
@@ -76,7 +76,7 @@ fn House.names(h: House, root: str, drawers: Vec<str>) -> Vec<str> {
     }
     out
 }
-fn House.videos(h: House, at: arrtery.Place) -> FolderListing {
+priv fn House.videos(h: House, at: arrtery.Place) -> FolderListing {
     let out = FolderListing {}
     for e in h.list(at) ?? [] {
         let path = inside(at, e.path).path
@@ -85,7 +85,7 @@ fn House.videos(h: House, at: arrtery.Place) -> FolderListing {
     for d in h.dark { if d == at.path { out.dark.push("") } else if d.starts_with("${at.path}/") { out.dark.push(d[at.path.len() + 1..].clone()) } }
     out
 }
-fn House.thing(h: House, at: arrtery.Place) -> Option<Thing> { h.things.find({ t => t.at == at }) }
+priv fn House.thing(h: House, at: arrtery.Place) -> Option<Thing> { h.things.find({ t => t.at == at }) }
 priv fn House.carry(mut h: House, from: arrtery.Place, to: arrtery.Place, over: bool, keep: bool) -> bool {
     if h.guest is .Some(g) {
         h.things.push(g.clone())
@@ -100,7 +100,7 @@ priv fn House.carry(mut h: House, from: arrtery.Place, to: arrtery.Place, over: 
     h.things.push(Thing { at: to.clone(), bytes: if h.cuts { t.bytes / 2 } else { t.bytes }, ..t })
     true
 }
-fn House.finish(mut h: House, f: Filing) -> () {
+priv fn House.finish(mut h: House, f: Filing) -> () {
     for x in mut h.filings { if x.to == f.to && x.download == f.download { x.done = true } }
     if f.file is .Some(file) {
         h.films.push(File { id: FileId { n: 100 + h.next }, ..file.clone() })
@@ -112,7 +112,7 @@ fn House.finish(mut h: House, f: Filing) -> () {
     h.next += 1
 }
 
-fn House.is_welcome(mut h: House) -> bool {
+priv fn House.is_welcome(mut h: House) -> bool {
     if h.stopped == 0 {
         if h.leaves is .Some(keep) && h.removed is .None {
             h.removed = .Some(keep)
@@ -124,12 +124,12 @@ fn House.is_welcome(mut h: House) -> bool {
     h.stopped -= 1
     true
 }
-fn House.open(h: House, name: str) -> Probe {
+priv fn House.open(h: House, name: str) -> Probe {
     if h.known.find({ k => k.0 == name }) is .Some(k) { return k.1.clone() }
     if h.brief.contains(name) { Probe { length_ms: 2 * MIN, ..h.probe.clone() } } else { h.probe.clone() }
 }
-fn off() -> arrtery.Problem { arrtery.Problem { cause: .Storage, said: "It does not exist" } }
-layer House.Disk(s: std.sync.Shared<std.sync.Mutex<House>>): Disk {
+priv fn off() -> arrtery.Problem { arrtery.Problem { cause: .Storage, said: "It does not exist" } }
+pub layer House.Disk(s: std.sync.Shared<std.sync.Mutex<House>>): Disk {
     fn list(at: arrtery.Place) -> Option<Vec<Entry>> fails { arrtery.Problem } {
         let stop = std.sync.Shared.with_mutex(s) { mut h => h.stops(at, false) }
         if stop { fail off() }
@@ -174,7 +174,7 @@ layer House.Disk(s: std.sync.Shared<std.sync.Mutex<House>>): Disk {
         p
     }
 }
-layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
+pub layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
     fn room(title: TitleId) -> TitleFiles {
         std.sync.Shared.with_mutex(s) { mut h => {
             let root = if h.title.name.kind == .Film { "films" } else { "tv" }
@@ -230,28 +230,28 @@ layer House.Library(s: std.sync.Shared<std.sync.Mutex<House>>): Library {
     }
 }
 /// Understands "S01E02" and "S01E02E03", as far as these tests write it, and what the owner said.
-layer House.Names(s: std.sync.Shared<std.sync.Mutex<House>>): Names {
+pub layer House.Names(s: std.sync.Shared<std.sync.Mutex<House>>): Names {
     fn read(title: TitleId, path: str) -> Match { answer_of(s, path) }
     fn read_all(title: TitleId, paths: Vec<str>, _whole: bool) -> Vec<Match> { paths.map({ p => answer_of(s, p) }) }
 }
-fn answer_of(s: std.sync.Shared<std.sync.Mutex<House>>, path: str) -> Match {
+priv fn answer_of(s: std.sync.Shared<std.sync.Mutex<House>>, path: str) -> Match {
     let told = std.sync.Shared.with_mutex(s) { mut h => h.answers.find({ a => a.0 == path }) }
     if told is .Some(a) { return a.1.clone() }
     let units: Vec<UnitId> = []
     let name = name_of(path)
-    for e in 1u64..=9 { if name.contains("E0$e") { units.push(u(100 + e)) } }
+    for e in 1..=9 { if name.contains("E0$e") { units.push(u(100 + e)) } }
     if units.is_empty() { mute() } else { sure(units) }
 }
 
 /// One go at taking a file. What it answered, or what was in the way.
-enum Outcome { Took { units: Vec<UnitId>, unsure: Vec<str> = [], refused: Vec<Refused> = [], gone: Vec<str> = [] }, Bad { fault: arrtery.Fault }, Stuck { problem: arrtery.Problem } }
-fn House.take(mut h: House, o: Download, name: str, at: arrtery.Place, may_move: bool, fuse: Option<u64>) -> Outcome {
+priv enum Outcome { Took { units: Vec<UnitId>, unsure: Vec<str> = [], refused: Vec<Refused> = [], gone: Vec<str> = [] }, Bad { fault: arrtery.Fault }, Stuck { problem: arrtery.Problem } }
+pub fn House.take(mut h: House, o: Download, name: str, at: arrtery.Place, may_move: bool, fuse: Option<u64>) -> Outcome {
     h.take_of(o, name, [arrtery.File { name: name.clone(), bytes: 1, hold: .Yours { at: at.clone() } }], at, may_move, fuse)
 }
-fn House.take_of(mut h: House, o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, fuse: Option<u64>) -> Outcome {
+priv fn House.take_of(mut h: House, o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, fuse: Option<u64>) -> Outcome {
     h.fuse = fuse
     let s = std.sync.Shared.new_mutex(std.mem.replace(mut h, move an_empty_house()))
-    let r = Outcome.Took { units: [] }
+    let r = .Took { units: [] }
     provide { House.Disk(s), House.Library(s), House.Names(s), Filer.Filing } {
         try {
             let got = Filer.take(o, name, job, at, may_move, JAN)?
@@ -266,7 +266,7 @@ fn House.take_of(mut h: House, o: Download, name: str, job: Vec<arrtery.File>, a
     h.fuse = .None
     r
 }
-fn House.useless(mut h: House, o: Download, names: Vec<str>) -> Vec<str> {
+priv fn House.useless(mut h: House, o: Download, names: Vec<str>) -> Vec<str> {
     let s = std.sync.Shared.new_mutex(std.mem.replace(mut h, move an_empty_house()))
     let r: Vec<str> = []
     provide { House.Disk(s), House.Library(s), House.Names(s), Filer.Filing } { r = Filer.useless(o, names) ?? [] }
@@ -274,26 +274,26 @@ fn House.useless(mut h: House, o: Download, names: Vec<str>) -> Vec<str> {
     std.sync.Shared.release_mutex(move s)
     r
 }
-fn House.clear(mut h: House, at: arrtery.Place) -> () {
+priv fn House.clear(mut h: House, at: arrtery.Place) -> () {
     let s = std.sync.Shared.new_mutex(std.mem.replace(mut h, move an_empty_house()))
     provide { House.Disk(s), House.Library(s), House.Names(s), Filer.Filing } { Filer.clear(at) ?? () }
     h = std.sync.Shared.with_mutex(s) { mut x => std.mem.replace(mut x, move an_empty_house()) }
     std.sync.Shared.release_mutex(move s)
 }
-fn an_empty_house() -> House { House { title: a_show(1), units: [] } }
-fn a_house() -> House {
+priv fn an_empty_house() -> House { House { title: a_show(1), units: [] } }
+priv fn a_house() -> House {
     let t = a_show(1)
     let units: Vec<Unit> = []
     for e in 1u32..=5 { units.push(an_episode(t, 1, e)) }
     House { title: move t, units }
 }
-fn House.put(mut h: House, root: str, path: str, bytes: u64) -> () { h.things.push(Thing { at: place(root, path), bytes, holds: h.things.len() + 1_000 * h.next }) }
-fn House.at_root(h: House, root: str) -> Vec<str> {
+pub fn House.put(mut h: House, root: str, path: str, bytes: u64) -> () { h.things.push(Thing { at: place(root, path), bytes, holds: h.things.len() + 1_000 * h.next }) }
+pub fn House.at_root(h: House, root: str) -> Vec<str> {
     let out = h.things.filter({ t => t.at.root == root }).map({ t => t.at.path.clone() })
     out.sort()
     out
 }
-fn a_download(units: Vec<UnitId>) -> Download { Download { id: DownloadId { n: 7 }, ..a_download_of(units, 2 * GIG * units.len()) } }
+priv fn a_download(units: Vec<UnitId>) -> Download { Download { id: DownloadId { n: 7 }, ..a_download_of(units, 2 * GIG * units.len()) } }
 
 test "a finished episode goes where it belongs, with its subtitles, and what is left behind is left" {
     let h = a_house()
@@ -327,7 +327,7 @@ test "a lent file is copied and stays; one that is ours moves" {
     for mine in [true, false] {
         let h = a_house()
         h.put("done", "H.S01E01.mkv", 2 * GIG)
-        assert h.take(a_download([u(101)]), "H.S01E01.mkv", place("done", "H.S01E01.mkv"), mine, .None) is .Took { .. }
+        assert h.take(a_download([u(101)]), "H.S01E01.mkv", place("done", "H.S01E01.mkv"), mine, .None) is .Took
         assert h.at_root("tv").len() == 1 && h.at_root("done").len() == if mine { 0 } else { 1 }
     }
 }
@@ -341,14 +341,14 @@ test "nothing of anybody else's is ever written over" {
     let _ = h.take(a_download([u(101)]), "job", place("done", "job"), true, .None)
     assert h.at_root("tv") == ["$name (2).mkv", "$name.mkv"] && h.stat(place("tv", "$name.mkv")) is .Some(e) && e.bytes == 77
 }
-const STEM: str = "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E0"
+priv const STEM: str = "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E0"
 test "subtitles that are there already stay, and ours are read by the same players" {
     for replaces in [false, true] {
         let h = a_house()
         h.put("tv", "${STEM}1 - Part 1.en.srt", 99)
         h.put("done", "job/H.S01E01.mkv", 2 * GIG)
         h.put("done", "job/H.S01E01.en.srt", 5)
-        assert h.take(Download { replaces, ..a_download([u(101)]) }, "job", place("done", "job"), true, .None) is .Took { .. }
+        assert h.take(Download { replaces, ..a_download([u(101)]) }, "job", place("done", "job"), true, .None) is .Took
         assert h.at_root("tv") == ["${STEM}1 - Part 1.2.en.srt", "${STEM}1 - Part 1.en.srt", "${STEM}1 - Part 1.mkv"]
         assert h.stat(place("tv", "${STEM}1 - Part 1.en.srt")) is .Some(e) && e.bytes == 99
         assert h.tracks[0].beside == .Some(place("tv", "${STEM}1 - Part 1.2.en.srt"))
@@ -362,7 +362,7 @@ test "whatever somebody puts in the way after a place was chosen stays, even of 
         let stranger = Thing { at: place("tv", "${STEM}1 - Part 1.mkv"), bytes, holds: 5 }
         if last { h.guest = .Some(stranger.clone()) } else {
             // Written down, and then arrtery was stopped.
-            assert h.take(a_download([u(101)]), "job", place("done", "job"), may_move, .Some(1)) is .Stuck { .. }
+            assert h.take(a_download([u(101)]), "job", place("done", "job"), may_move, .Some(1)) is .Stuck
             assert h.filings.len() == 2
             h.things.push(stranger.clone())
         }
@@ -407,7 +407,7 @@ test "when the lists are wrong about how long it is, the second copy that says s
     // Everybody uploads the same clip of two minutes.
     h.probe.length_ms = 2 * MIN
     h.put("done", "job/H.S01E03.mkv", 2 * GIG)
-    for post in ["four", "five", "six"] { assert h.take(Download { id: DownloadId { n: 9 }, post: post.clone(), ..a_download([u(103)]) }, "job", place("done", "job"), true, .None) is .Bad { .. } }
+    for post in ["four", "five", "six"] { assert h.take(Download { id: DownloadId { n: 9 }, post: post.clone(), ..a_download([u(103)]) }, "job", place("done", "job"), true, .None) is .Bad }
 }
 test "only an episode of the same season is a witness for how long another one is" {
     for (season, fine) in [(1u32, false), (5, true)] {
@@ -417,7 +417,7 @@ test "only an episode of the same season is a witness for how long another one i
         h.films = [File { units: [u(if season == 5 { 502 } else { 101 })], length_ms: 16 * MIN, ..a_known(1, "x.mkv", 5) }]
         h.probe.length_ms = 15 * MIN
         h.put("done", "job/H.mkv", 2 * GIG)
-        assert h.take(a_download([u(501)]), "job", place("done", "job"), true, .None) is .Took { .. } == fine
+        assert h.take(a_download([u(501)]), "job", place("done", "job"), true, .None) is .Took == fine
     }
 }
 test "clips of a few minutes are no witnesses for each other, however short the show" {
@@ -426,8 +426,8 @@ test "clips of a few minutes are no witnesses for each other, however short the 
         h.title.minutes = 26
         h.probe.length_ms = minutes * MIN
         h.put("done", "job/H.S01E01.mkv", 2 * GIG)
-        assert h.take(Download { post: "one", ..a_download([u(101)]) }, "job", place("done", "job"), true, .None) is .Bad { .. }
-        assert h.take(Download { post: "two", ..a_download([u(101)]) }, "job", place("done", "job"), true, .None) is .Took { .. } == fine
+        assert h.take(Download { post: "one", ..a_download([u(101)]) }, "job", place("done", "job"), true, .None) is .Bad
+        assert h.take(Download { post: "two", ..a_download([u(101)]) }, "job", place("done", "job"), true, .None) is .Took == fine
     }
 }
 test "a second opinion is about the length and nothing else" {
@@ -487,7 +487,7 @@ test "a library that is away blames nobody, and nothing there yet is not nothing
     assert h.take(a_download([u(101)]), "job", place("done", "job"), true, .None) is .Stuck { problem } && problem.cause == .Storage
     h.away = ""
     assert h.take(a_download([u(101)]), "elsewhere", place("done", "elsewhere"), true, .None) is .Stuck { problem } && problem.cause == .Supply
-    assert h.take(a_download([u(101)]), "job", place("done", "job"), true, .None) is .Took { .. }
+    assert h.take(a_download([u(101)]), "job", place("done", "job"), true, .None) is .Took
 }
 test "going by names alone, only what is certainly of no use is turned away" {
     let h = a_house()
@@ -522,21 +522,21 @@ test "two episodes nobody can tell apart by name get two names" {
 
 // ---- replacing -----------------------------------------------------------------------------------
 
-fn a_house_with(path: str, units: Vec<UnitId>) -> House {
+priv fn a_house_with(path: str, units: Vec<UnitId>) -> House {
     let h = a_house()
     h.films = [File { units: units.clone(), resolution: .Some(.P720), ..a_known(1, path, 700_000_000) }]
     h.put("tv", path, 700_000_000)
     h
 }
 /// A download for a better copy of these, made while everything is as it is now.
-fn House.better(h: House, units: Vec<UnitId>) -> Download { Download { replaces: true, instead: h.films.map({ f => f.as_old() }), ..a_download(units) } }
-const NAME: str = "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E01 - Part 1.mkv"
+priv fn House.better(h: House, units: Vec<UnitId>) -> Download { Download { replaces: true, instead: h.films.map({ f => f.to_replaced_file() }), ..a_download(units) } }
+priv const NAME: str = "Harbour Lights (2021)/Season 01/Harbour Lights (2021) - S01E01 - Part 1.mkv"
 
 test "filing a better copy always keeps the old name and record" {
     for old in [NAME, "Harbour/old name.avi"] {
         let h = a_house_with(old, [u(101)])
         h.put("done", "job/H.S01E01.mkv", 2 * GIG)
-        assert h.take(h.better([u(101)]), "job", place("done", "job"), true, .None) is .Took { .. }
+        assert h.take(h.better([u(101)]), "job", place("done", "job"), true, .None) is .Took
         assert h.at_root("tv").len() == 2 && h.at_root("tv").contains(old) && h.films.len() == 2 && h.films[1].bytes == 2 * GIG
     }
 }
@@ -545,7 +545,7 @@ test "a better copy of the very same size is moved, not taken for the old one" {
         let h = a_house_with(NAME, [u(101)])
         h.put("done", "job/H.S01E01.mkv", 700_000_000)
         let new = h.thing(place("done", "job/H.S01E01.mkv")) ?? Thing { at: place("", ""), bytes: 0, holds: 0 }
-        assert h.take(Download { bytes: 0, ..h.better([u(101)]) }, "job", place("done", "job"), may_move, .None) is .Took { .. }
+        assert h.take(Download { bytes: 0, ..h.better([u(101)]) }, "job", place("done", "job"), may_move, .None) is .Took
         assert h.thing(place("tv", NAME)) is .Some(t) && t.holds != new.holds
         assert h.thing(h.films[1].place) is .Some(t) && t.holds == new.holds
     }
@@ -555,10 +555,10 @@ test "a file that the owner put in the place of the old one is neither written o
         let h = a_house_with(old, [u(101)])
         h.put("done", "job/H.S01E01.mkv", 2 * GIG)
         let o = h.better([u(101)])
-        if !early { assert h.take(o, "job", place("done", "job"), true, .Some(1)) is .Stuck { .. } }
+        if !early { assert h.take(o, "job", place("done", "job"), true, .Some(1)) is .Stuck }
         h.things.retain({ t => t.at != place("tv", old) })
         h.things.push(Thing { at: place("tv", old), bytes: 900, holds: 5 })
-        assert h.take(o, "job", place("done", "job"), true, .None) is .Took { .. }
+        assert h.take(o, "job", place("done", "job"), true, .None) is .Took
         assert h.thing(place("tv", old)) is .Some(t) && t.holds == 5 && h.at_root("tv").len() == 2
     } }
 }
@@ -569,7 +569,7 @@ test "what the owner says is something else is not deleted, though a copy that w
         h.put("done", "job/H.S01E01.mkv", 2 * GIG)
         let o = h.better([u(101)])
         if early {
-            assert h.take(o, "job", place("done", "job"), may_move, .Some(1)) is .Stuck { .. }
+            assert h.take(o, "job", place("done", "job"), may_move, .Some(1)) is .Stuck
             h.films = []
             // The disowned video is waiting for a new match. A retry checks the whole folder again.
             h.asked = [place("tv", old)]
@@ -590,20 +590,20 @@ test "a download that was not meant to replace anything never deletes what is he
     let h = a_house_with("mine.mkv", [u(101)])
     h.put("done", "job/H.S01E01E02.mkv", 4 * GIG)
     h.probe.length_ms = 86 * MIN
-    assert h.take(a_download([u(102)]), "job", place("done", "job"), true, .None) is .Took { .. }
+    assert h.take(a_download([u(102)]), "job", place("done", "job"), true, .None) is .Took
     assert h.at_root("tv").contains("mine.mkv") && h.films.len() == 2
 }
 
 // ---- stopped at every moment ---------------------------------------------------------------------
 
 /// Takes it with the process killed after `k` effects, and again until it is done. True while there was something to kill.
-fn House.take_killed(mut h: House, o: Download, may_move: bool, k: u64) -> bool {
+priv fn House.take_killed(mut h: House, o: Download, may_move: bool, k: u64) -> bool {
     let first = h.take(o, "job", place("done", "job"), may_move, .Some(k))
-    let killed = first is .Stuck { .. }
-    for _ in 0..3 { if h.take(o, "job", place("done", "job"), may_move, .None) is .Took { .. } { return killed } }
+    let killed = first is .Stuck
+    for _ in 0..3 { if h.take(o, "job", place("done", "job"), may_move, .None) is .Took { return killed } }
     false
 }
-fn House.on_books(h: House) -> Vec<str> {
+priv fn House.on_books(h: House) -> Vec<str> {
     let out = h.films.map({ f => "${f.place.path} ${f.units} ${f.bytes}" })
     out.sort()
     out
@@ -617,7 +617,7 @@ test "killed at any moment and started again, the end is the same" {
         let calm = whole.clone()
         assert calm.take(o, "job", place("done", "job"), may_move, .None) is .Took { units, .. } && units.len() == 3
         let moments: u64 = 0
-        for k in 0u64..40 {
+        for k in 0..40 {
             let h = whole.clone()
             if !h.take_killed(o, may_move, k) { break }
             moments += 1
@@ -633,7 +633,7 @@ test "when the original cannot be deleted yet, what came is here all the same" {
     h.put("done", "job/H.S01E01.mkv", 2 * GIG)
     let o = a_download([u(101)])
     // Killed when its place was written down, and then it had been copied there as well.
-    assert h.take(o, "job", place("done", "job"), true, .Some(1)) is .Stuck { .. } && h.filings.len() == 1
+    assert h.take(o, "job", place("done", "job"), true, .Some(1)) is .Stuck && h.filings.len() == 1
     let from = h.things[0].clone()
     h.things.push(Thing { at: h.filings[0].to.clone(), ..from })
     h.clings = ["job/H.S01E01.mkv"]
@@ -647,9 +647,9 @@ test "killed at any moment, and then somebody puts other files where ours should
         whole.put("done", "job/H.S01E02.en.srt", 5)
         let o = a_download([u(101), u(102), u(103)])
         let met: u64 = 0
-        for k in 0u64..60 {
+        for k in 0..60 {
             let h = whole.clone()
-            if !(h.take(o, "job", place("done", "job"), may_move, .Some(k)) is .Stuck { .. }) { break }
+            if !(h.take(o, "job", place("done", "job"), may_move, .Some(k)) is .Stuck) { break }
             let mine: Vec<Thing> = [Thing { at: place("tv", "${STEM}2 - Part 2.mkv"), bytes, holds: 5 }, Thing { at: place("tv", "${STEM}2 - Part 2.en.srt"), bytes: 5, holds: 6 }]
             mine.retain({ t => h.thing(t.at) is .None })
             h.things.append_cloned(mine)
@@ -689,7 +689,7 @@ test "subtitles do not go to the library without their video" {
 // ---- and never more than was named ----------------------------------------------------------------
 
 /// A film that is here in several versions, and a download that names those of `instead`.
-fn a_house_of_films(looks: Vec<Resolution>, instead: Vec<u64>) -> (House, Download) {
+priv fn a_house_of_films(looks: Vec<Resolution>, instead: Vec<u64>) -> (House, Download) {
     let t = a_film(1)
     let h = House { title: t.clone(), units: [a_unit(t, 1, .Unknown)] }
     h.probe.length_ms = 119 * MIN
@@ -701,16 +701,16 @@ fn a_house_of_films(looks: Vec<Resolution>, instead: Vec<u64>) -> (House, Downlo
         h.known.push((name_of(path), a_film_of(119, looks[i], "en")))
     }
     h.put("done", "job.mkv", 6 * GIG)
-    let named = h.films.filter({ f => instead.contains(f.id.n) }).map({ f => f.as_old() })
+    let named = h.films.filter({ f => instead.contains(f.id.n) }).map({ f => f.to_replaced_file() })
     (h, Download { replaces: true, instead: named, ..a_download([u(1)]) })
 }
 /// What opening a film of so many minutes shows, in which one language is spoken. "": it does not say which.
-fn a_film_of(minutes: u64, resolution: Resolution, speaks: str) -> Probe {
+priv fn a_film_of(minutes: u64, resolution: Resolution, speaks: str) -> Probe {
     let (width, height): (u32, u32) = match resolution { .Sd => (640, 360), .P720 => (1280, 720), .P1080 => (1920, 1080), .K4 => (3840, 2160) }
     Probe { length_ms: minutes * MIN, width, height, tracks: [EmbeddedTrack { kind: .Sound, language: speaks.clone() }] }
 }
-fn House.takes_film(mut h: House, o: Download) -> Outcome { h.take(o, "job.mkv", place("done", "job.mkv"), true, .None) }
-const NEW_FILM: str = "Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.mkv"
+priv fn House.takes_film(mut h: House, o: Download) -> Outcome { h.take(o, "job.mkv", place("done", "job.mkv"), true, .None) }
+priv const NEW_FILM: str = "Paper Lanterns (2024)/Paper Lanterns (2024) - 1080p.mkv"
 
 test "only the file that was named is superseded, and never a sharper one" {
     let (h, o) = a_house_of_films([.P720, .K4], [1])
@@ -728,14 +728,14 @@ test "only the file that was named is superseded, and never a sharper one" {
 }
 test "two episodes in one file leave the better copy of the other alone" {
     let h = a_house()
-    for x in [(1u64, Resolution.P720), (2, Resolution.K4)] {
+    for x in [(1u64, Resolution.P720), (2, .K4)] {
         let path = "E${x.0}.mkv"
         h.films.push(File { units: [u(100 + x.0)], resolution: .Some(x.1), ..a_known(x.0, path, 700 + x.0) })
         h.put("tv", path, 700 + x.0)
     }
     h.put("done", "job/H.S01E01E02.mkv", 4 * GIG)
     h.probe.length_ms = 86 * MIN
-    let o = Download { replaces: true, instead: [h.films[0].as_old()], holds: 2, ..a_download([u(101)]) }
+    let o = Download { replaces: true, instead: [h.films[0].to_replaced_file()], holds: 2, ..a_download([u(101)]) }
     assert h.take(o, "job", place("done", "job"), true, .None) is .Took { gone, .. } && gone == ["E1.mkv"]
     assert h.at_root("tv").contains("E2.mkv") && h.at_root("tv").contains("E1.mkv") && h.films.len() == 3
 }
@@ -749,14 +749,14 @@ test "what is here is a better witness than two fakes that run equally long" {
     // Longer than it should be is no better.
     h.title.minutes = 40
     h.probe.length_ms = 119 * MIN
-    for post in ["four", "five"] { assert h.takes_film(Download { post: post.clone(), ..o.clone() }) is .Bad { .. } }
+    for post in ["four", "five"] { assert h.takes_film(Download { post: post.clone(), ..o.clone() }) is .Bad }
 }
 test "a film that is far too short is a fake however many say the same, unless the owner picks the very same one again" {
     let (h, o) = a_house_of_films([], [])
     let first = Download { replaces: false, post: "one", ..o }
     h.probe.length_ms = 15 * MIN
     for post in ["one", "two", "three"] { assert h.takes_film(Download { post: post.clone(), ..first.clone() }) is .Bad { fault } && fault.fault_kind == .Unfit }
-    assert h.takes_film(Download { post: "four", chosen: true, ..first.clone() }) is .Bad { .. }
+    assert h.takes_film(Download { post: "four", chosen: true, ..first.clone() }) is .Bad
     assert h.takes_film(Download { chosen: true, ..first }) is .Took { units, .. } && units == [u(1)]
 }
 
@@ -779,7 +779,7 @@ test "what the owner says a download is counts more than what it is called, when
         k.answers.push(("job/$name", other.clone()))
         k.put("done", "job/$name", 2 * GIG)
     }
-    assert k.take(Download { chosen: true, ..o }, "job", place("done", "job"), false, .None) is .Bad { .. }
+    assert k.take(Download { chosen: true, ..o }, "job", place("done", "job"), false, .None) is .Bad
 }
 test "what the owner stops while it is being brought here does not stay, whenever that is, and nothing else goes for it" {
     for may_move in [true, false] { for asked in [0u64, 1, 2] {
@@ -825,7 +825,7 @@ test "half a film never takes the place of a whole one, also when the books do n
         assert h.at_root("films") == ["Paper Lanterns (2024)/720p 0.mkv"] && h.films.len() == 1
         // The owner picked it. They hear what is the matter with it, and get it when they pick the very same one again.
         let picked = Download { post: "three", chosen: true, ..o.clone() }
-        assert h.takes_film(picked) is .Bad { .. } && h.films[0].id.n == 1
+        assert h.takes_film(picked) is .Bad && h.films[0].id.n == 1
         assert h.takes_film(picked) is .Took { gone, .. } && gone == ["720p 0.mkv"] && h.at_root("films").contains(NEW_FILM) && h.at_root("films").len() == 2
     }
 }
@@ -845,7 +845,7 @@ test "how sharp the old one is, is asked of the file and not of the books" {
         let (h, o) = a_house_of_films([.P720], [1])
         h.known = [("720p 0.mkv", a_film_of(119, .K4, "en"))]
         h.films[0].resolution = seen
-        let download = Download { chosen, instead: [h.films[0].as_old()], ..o }
+        let download = Download { chosen, instead: [h.films[0].to_replaced_file()], ..o }
         assert h.takes_film(download) is .Took { gone, .. } && gone.is_empty() && h.at_root("films").len() == 2 && h.films.len() == 2
     }
     // One that does not open is no loss.
@@ -925,13 +925,13 @@ test "wherever it put it, and whatever it calls the folder" {
         h.put("tv", path, 77)
         h.put("done", "job/H.S01E02.mkv", 2 * GIG)
         let r = h.take(a_download([u(102)]), "job", place("done", "job"), true, .None)
-        assert "$path ${r is .Stuck { .. }} ${h.looks}" == "$path $waits ${if waits { ["tv"].to_vec() } else { [] }}"
+        assert "$path ${r is .Stuck} ${h.looks}" == "$path $waits ${if waits { ["tv"].to_vec() } else { [] }}"
         if !waits { continue }
         assert h.at_root("done") == ["job/H.S01E02.mkv"]
         // Seen and not recognised yet: there is nothing more to look for.
         h.looks = []
         h.seen = [place("tv", path)]
-        assert h.take(a_download([u(102)]), "job", place("done", "job"), true, .None) is .Stuck { .. } && h.looks == []
+        assert h.take(a_download([u(102)]), "job", place("done", "job"), true, .None) is .Stuck && h.looks == []
     }
 }
 test "what cannot be read holds back only what may be in it" {
@@ -954,7 +954,7 @@ test "what cannot be read holds back only what may be in it" {
         let k = h.clone()
         let picked = k.take(Download { chosen: true, ..a_download([u(102)]) }, "job", place("done", "job"), true, .None)
         h.unread = [UnreadableFolder { path: dark.clone(), go_on: true }]
-        assert "$dark ${picked is .Took { .. }} ${h.take(a_download([u(102)]), "job", place("done", "job"), true, .None) is .Took { .. }}" == "$dark true true"
+        assert "$dark ${picked is .Took} ${h.take(a_download([u(102)]), "job", place("done", "job"), true, .None) is .Took}" == "$dark true true"
     }
 }
 test "what was only written down is thought through again: somebody may have brought it meanwhile" {
@@ -964,7 +964,7 @@ test "what was only written down is thought through again: somebody may have bro
     h.put("done", "job/H.S01E03.mkv", 2 * GIG)
     let o = a_download([u(102), u(103)])
     // The disk is full, or arrtery may only look, as soon as it is written down.
-    assert h.take(o, "job", place("done", "job"), true, .Some(1)) is .Stuck { .. } && h.filings.len() == 3
+    assert h.take(o, "job", place("done", "job"), true, .Some(1)) is .Stuck && h.filings.len() == 3
     h.put("tv", "Harbour Lights/S01E02.mkv", 77)
     assert h.take(o, "job", place("done", "job"), true, .None) is .Stuck { problem } && problem.said.contains("new in ") && h.at_root("tv") == ["Harbour Lights/S01E02.mkv"]
     // It is known now. Only the other one is still wanted.
@@ -986,7 +986,7 @@ test "file naming follows a collision with subtitles and matching artwork and no
     h.put("done", "job/H.S01E01.exe", 9)
     h.guest = .Some(Thing { at: place("tv", "Harbour Lights/S01E01.mkv"), bytes: 66, holds: 3 })
     let o = a_download([u(101)])
-    assert h.take(o, "job", place("done", "job"), true, .None) is .Took { .. }
+    assert h.take(o, "job", place("done", "job"), true, .None) is .Took
     assert h.at_root("tv") == ["Harbour Lights/S01E01 (2)-thumb.jpg", "Harbour Lights/S01E01 (2).en.forced.sdh.srt", "Harbour Lights/S01E01 (2).mkv", "Harbour Lights/S01E01 (2).nfo", "Harbour Lights/S01E01.mkv"]
     assert h.at_root("done") == ["job/H.S01E01.exe", "job/H.S01E02.nfo", "job/extra/H.S01E01.nfo"]
     assert h.tracks.len() == 1 && h.tracks[0].file == h.films[0].id

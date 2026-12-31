@@ -19,21 +19,21 @@ test "each kind of archive is opened locked or not and mended first" { provide {
         asked.push((ask_for(film), post, "$film in $kind${if password == "" { "" } else { " behind a lock" }}"))
     }
     for (id, post, what) in asked {
-        let _ = eventually("$what", 60) { => status_of_film(id) == "here" }
+        let _ = expect_eventually("$what", 60) { => status_of_film(id) == "here" }
         comes_as_posted(id, post)
     }
     assert "${uploads_blamed()}" == "[]"
-    let _ = eventually("nothing to be left behind", 20) { => on_disk(Usenet.folder()).is_empty() }
+    let _ = expect_eventually("nothing to be left behind", 20) { => on_disk(Usenet.folder()).is_empty() }
 } }
 
 // ---- files are on a disk of their own while they come, and somebody pulls it out
 
 /// `leaves`: the folder it was mounted on is still there, with nothing in it, as on Linux and in a container.
-fn downloads_pulled_out(leaves: bool) needs { Effects } {
+priv fn downloads_pulled_out(leaves: bool) needs { Effects } {
     rename(Usenet.folder(), "${Usenet.folder()}.away")
     if leaves { mkdir(Usenet.folder()) }
 }
-fn downloads_put_back(leaves: bool) needs { Effects } {
+priv fn downloads_put_back(leaves: bool) needs { Effects } {
     if leaves {
         let there = names_in(Usenet.folder())
         if there.len() > 0 { wrong("something was put where the disk should be: $there") }
@@ -43,35 +43,35 @@ fn downloads_put_back(leaves: bool) needs { Effects } {
 }
 /// The disk goes away in the middle of the download, or while arrtery says that it does `at`, and arrtery is ended as well
 /// when it `ends`. Some hours later the disk is back.
-fn outlives_its_disk(title: str, leaves: bool, ends: bool, at: str) needs { Effects } {
+priv fn outlives_its_disk(title: str, leaves: bool, ends: bool, at: str) needs { Effects } {
     std.sys.Stdio.eprintln("$title: leaves $leaves, ends $ends, at \"$at\"")
     if at != "" { Server.inject(["drag 100"]) }
     let post = left_of(title, "HARBR", "")
     let _ = mock_set("articles/$post", "{lacks: 1}")
     let before = articles_out()
     let id = ask_for(title)
-    let _ = eventually_every(50, "the moment to pull it out", 40) { => if at == "" { articles_out() > before + 15 } else { engine_says(at) } }
+    let _ = expect_eventually_every(50, "the moment to pull it out", 40) { => if at == "" { articles_out() > before + 15 } else { engine_says(at) } }
     downloads_pulled_out(leaves)
     if ends { Server.restart() }
-    let _ = eventually("the disk to be missed", 20) { => engine_problem().text("cause") == "storage" }
-    let _ = eventually("the film to say so", 20) { => std.text.lower(said_of_film(id)).contains("disk") }
+    let _ = expect_eventually("the disk to be missed", 20) { => engine_problem().text("cause") == "storage" }
+    let _ = expect_eventually("the film to say so", 20) { => std.text.lower(said_of_film(id)).contains("disk") }
     Server.inject([])
     for _ in 0..3 {
         advance_clock("2h")
-        never("the upload to be blamed", 1) { => uploads_blamed() }
+        assert_never("the upload to be blamed", 1) { => uploads_blamed() }
     }
     film_is_on_its_way(id)
     downloads_put_back(leaves)
     Usenet.takes(1)
     comes_as_posted(id, post)
-    let _ = eventually("all to be well", 20) { => engine_problem() is .Null }
+    let _ = expect_eventually("all to be well", 20) { => engine_problem() is .Null }
     // Only what had not got there yet is fetched again.
     let g = given_of(post)
     if g.num("anew") != 0 || g.num("again") * 3 >= g.num("of") * 2 { wrong("too much of $title came twice: ${g.encode()}") }
     assert "${uploads_blamed()}" == "[]"
 }
 /// Whether that is said of a download just now: "Repairing it".
-fn engine_says(words: str) -> bool needs { Effects } { downloads().at("now").encode().contains(words) }
+priv fn engine_says(words: str) -> bool needs { Effects } { downloads().at("now").encode().contains(words) }
 
 test "the disk is pulled out in the middle of a download" { provide { TestEnv.Set } {
     fetching_by_itself(2)
@@ -102,16 +102,16 @@ test "the disk is pulled out with a finished film on it that nobody could take y
     let _ = put_file(films(), "x.txt", 5)
     let post = left_of("copperwing", "HARBR", "")
     let id = ask_for("copperwing")
-    let _ = eventually("it to be on its way", 20) { => status_of_film(id) == "fetching" }
+    let _ = expect_eventually("it to be on its way", 20) { => status_of_film(id) == "fetching" }
     rename(films(), "${films()}.away")
     mkdir(films())
     advance_clock("2m")
-    let _ = eventually("it to wait for its place", 40) { => status_of_film(id) == "filing" }
+    let _ = expect_eventually("it to wait for its place", 40) { => status_of_film(id) == "filing" }
     downloads_pulled_out(true)
     Server.restart()
     for _ in 0..3 {
         advance_clock("2h")
-        never("the upload to be blamed", 1) { => uploads_blamed() }
+        assert_never("the upload to be blamed", 1) { => uploads_blamed() }
     }
     let status = status_of_film(id)
     if !(status is "filing" | "fetching") { wrong("it should wait for the disk, and is $status") }
@@ -123,12 +123,12 @@ test "the disk is pulled out with a finished film on it that nobody could take y
     comes_as_posted(id, post)
     assert "${uploads_blamed()}" == "[]"
     assert Usenet.given().len() == 1
-    let _ = eventually("nothing to be left behind", 20) { => on_disk(Usenet.folder()).is_empty() }
+    let _ = expect_eventually("nothing to be left behind", 20) { => on_disk(Usenet.folder()).is_empty() }
 } }
 
 // ---- somebody stops arrtery, whatever it is just at
 
-fn stops_in_five_seconds(at: str) needs { Effects } {
+priv fn stops_in_five_seconds(at: str) needs { Effects } {
     let took = Server.stop()
     if took >= 5_000 * slowly() { wrong("it took $took ms to stop while it was at this: $at") }
 }
@@ -141,7 +141,7 @@ test "it stops within five seconds whatever it is at" { provide { TestEnv.Set } 
         let post = left_of(title, "HARBR", "")
         let _ = mock_set("articles/$post", "{lacks: 1}")
         asked.push((ask_for(title), post))
-        let _ = eventually_every(50, "it to say \"$words\"", 40) { => engine_says(words) }
+        let _ = expect_eventually_every(50, "it to say \"$words\"", 40) { => engine_says(words) }
         stops_in_five_seconds(words)
         Server.start()
     }
@@ -155,7 +155,7 @@ test "it stops while it looks whether all of an upload is there" { provide { Tes
     let post = left_of("copperwing", "HARBR", "")
     trouble("news", "how: hang, only: STAT")
     let id = ask_for("copperwing")
-    let _ = eventually_every(50, "it to look", 40) { => engine_says("Checking availability") }
+    let _ = expect_eventually_every(50, "it to look", 40) { => engine_says("Checking availability") }
     stops_in_five_seconds("Checking availability")
     no_trouble()
     Server.start()
@@ -167,12 +167,12 @@ test "a news server that says nothing does not keep it from stopping" { provide 
     fetching_by_itself(30)
     let _ = only_upload("copperwing", ONLY_COPPERWING, "")
     let id = ask_for("copperwing")
-    let _ = eventually("a few articles", 20) { => articles_out() > 3 }
+    let _ = expect_eventually("a few articles", 20) { => articles_out() > 3 }
     trouble("news", "how: hang")
     let _ = settles("the articles that were on their way", 1) { => "${articles_out()}" }
     stops_in_five_seconds("an article that does not end")
     Server.start()
-    let _ = eventually("it to go on", 20) { => status_of_film(id) is "ordered" | "fetching" }
+    let _ = expect_eventually("it to go on", 20) { => status_of_film(id) is "ordered" | "fetching" }
     // Then it calls. Nobody but the two of them knows of a call that is not answered, so there is nothing to wait for.
     rest(2000)
     stops_in_five_seconds("a server that does not greet")
@@ -195,12 +195,15 @@ test "ended again and again a large film comes out as it was posted" { provide {
     Server.inject(["drag 5"])
     mkdir("${Usenet.folder()}/add")
     write_text("${Usenet.folder()}/add/A large one.nzb", list.text("nzb"))
-    let (ends, kills) = (0u64, 0u64)
+    let (ends, kills): (u64, u64) = (0, 0)
     while large_one_done().is_empty() && ends < 16 {
         rest(rng.range_i64(300, 1_500))
         // Eight interrupted attempts at one step retire the post. Leave one attempt to finish it.
         if rng.below(2) == 0 || kills == 7 { stops_in_five_seconds("the large one, ARRTERY_SEED=$seed") }
-        else { Server.kill(); kills += 1 }
+        else {
+            Server.kill()
+            kills += 1
+        }
         ends += 1
         Server.start()
     }
@@ -212,13 +215,13 @@ test "ended again and again a large film comes out as it was posted" { provide {
     // It has its own name, because that is no riddle.
     assert name_of(film) == "Copperwing.2025.1080p.WEB.H264-LARGE.mkv"
     assert std.enc.hex_str(std.crypto.md5(read("${Usenet.folder()}/$film"))) == list.at("inside").text(name_of(film))
-    let _ = eventually("nothing else to be left there", 20) { => on_disk(Usenet.folder()) == [film.clone()] }
+    let _ = expect_eventually("nothing else to be left there", 20) { => on_disk(Usenet.folder()) == [film.clone()] }
     let again = given_of(post).num("again")
     if again >= (10 * ends + 10).to_i64() { wrong("$again articles came twice, of $ends ends. ARRTERY_SEED=$seed") }
 } }
-fn large_one_done() -> Vec<str> needs { Effects } { on_disk(Usenet.folder()).filter({ f => f.starts_with("A large one.[hand-") }) }
+priv fn large_one_done() -> Vec<str> needs { Effects } { on_disk(Usenet.folder()).filter({ f => f.starts_with("A large one.[hand-") }) }
 /// What the engine wrote down about each download.
-fn noted_orders() -> str needs { Effects } {
+priv fn noted_orders() -> str needs { Effects } {
     let out: Vec<str> = []
     for f in everything_in("${home()}/parts/usenet") {
         if name_of(f) != "download" { continue }

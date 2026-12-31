@@ -3,12 +3,12 @@
 namespace torrents
 
 /// Where one value lies in the bytes.
-@derive(Copy, Eq, Show) struct Span { from: u64, to: u64 }
+@derive(Copy, Eq, Show) pub struct Span { pub from: u64, pub to: u64 }
 
-const DEEPEST: u64 = 100
+priv const DEEPEST: u64 = 100
 
 /// What begins at `at`, whatever it is. `.None`: nothing whole does.
-fn value_at(b: [u8], at: u64) -> Option<Span> {
+priv fn value_at(b: [u8], at: u64) -> Option<Span> {
     let (i, depth) = (at, 0u64)
     loop {
         if i >= b.len { return .None }
@@ -28,7 +28,7 @@ fn value_at(b: [u8], at: u64) -> Option<Span> {
     }
 }
 /// "i42e" and "i-42e".
-fn after_number(b: [u8], at: u64) -> Option<u64> {
+priv fn after_number(b: [u8], at: u64) -> Option<u64> {
     let i = at + 1
     if i < b.len && b[i] == '-' { i += 1 }
     let digits = i
@@ -36,7 +36,7 @@ fn after_number(b: [u8], at: u64) -> Option<u64> {
     if i == digits || i - digits > 20 || i >= b.len || b[i] != 'e' { .None } else { .Some(i + 1) }
 }
 /// "4:spam": where the letters lie.
-fn string_at(b: [u8], at: u64) -> Option<Span> {
+priv fn string_at(b: [u8], at: u64) -> Option<Span> {
     let (i, n) = (at, 0u64)
     while i < b.len && std.text.is_ascii_digit(b[i]) {
         // No file is longer than this, and no sum gets near the end of the numbers.
@@ -48,12 +48,12 @@ fn string_at(b: [u8], at: u64) -> Option<Span> {
     .Some(Span { from: i + 1, to: i + 1 + n })
 }
 
-fn is_dictionary(b: [u8], s: Span) -> bool { s.from < s.to && b[s.from] == 'd' }
+priv fn is_dictionary(b: [u8], s: Span) -> bool { s.from < s.to && b[s.from] == 'd' }
 
 /// Goes through what is in a list or a dictionary, one value after the other. In a dictionary every other one is a name.
-@derive(Copy) struct Walk { at: u64, to: u64 }
-fn Span.inside(s: Span) -> Walk { Walk { at: s.from + 1, to: s.to - std.num.min(s.to, 1) } }
-fn Walk.next(mut w: Walk, b: [u8]) -> Option<Span> {
+@derive(Copy) pub struct Walk { pub at: u64, pub to: u64 }
+pub fn Span.inside(s: Span) -> Walk { Walk { at: s.from + 1, to: s.to.saturating_sub(1) } }
+pub fn Walk.next(mut w: Walk, b: [u8]) -> Option<Span> {
     if w.at >= w.to { return .None }
     let s = value_at(b, w.at)?
     w.at = s.to
@@ -61,7 +61,7 @@ fn Walk.next(mut w: Walk, b: [u8]) -> Option<Span> {
 }
 
 /// What a dictionary has under a name. Of two under the same name the first, as in the programs that will read it.
-fn under(b: [u8], s: Span, name: str) -> Option<Span> {
+priv fn under(b: [u8], s: Span, name: str) -> Option<Span> {
     if !is_dictionary(b, s) { return .None }
     let w = s.inside()
     loop {
@@ -71,13 +71,13 @@ fn under(b: [u8], s: Span, name: str) -> Option<Span> {
         if b[k.from..k.to] == std.bytes.of_str(name).view_of() { return .Some(value) }
     }
 }
-fn text_in(b: [u8], s: Option<Span>) -> str {
+priv fn text_in(b: [u8], s: Option<Span>) -> str {
     let .Some(x) = s else { return "" }
     let .Some(t) = string_at(b, x.from) else { return "" }
     std.text.from_utf8_lossy(b[t.from..t.to])
 }
 /// Nothing below nought.
-fn number_in(b: [u8], s: Option<Span>) -> u64 {
+priv fn number_in(b: [u8], s: Option<Span>) -> u64 {
     let .Some(x) = s else { return 0 }
     if x.to < x.from + 3 || b[x.from] != 'i' { return 0 }
     std.num.parse_u64(std.text.from_utf8_lossy(b[x.from + 1..x.to - 1])) ?? 0

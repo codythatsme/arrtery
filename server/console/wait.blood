@@ -2,18 +2,18 @@
 /// status requests can be repeated after a transient failure.
 namespace console
 
-fn timed_out(last: std.json.Value) -> Failure {
+priv fn timed_out(last: std.json.Value) -> Failure {
     Failure { code:"wait_timeout",said:"Time limit reached. Check the last observation before resuming.",details:last.clone() }
 }
 
-fn pause(client: Client, millis: u64, last: std.json.Value) needs { std.sys.Clock } fails { Failure } {
+priv fn pause(client: Client, millis: u64, last: std.json.Value) needs { std.sys.Clock } fails { Failure } {
     let left = client.remaining()
     if left <= 1 { fail timed_out(last) }
     std.sys.Clock.sleep(std.time.millis(std.num.min(left,millis).to_i64()))
     if client.remaining() == 0 { fail timed_out(last) }
 }
 
-fn keep_waiting(c: Call, observed: std.json.Value) -> bool fails { Failure } {
+priv fn keep_waiting(c: Call, observed: std.json.Value) -> bool fails { Failure } {
     if !c.on("wait") { return false }
     match c.leaf.path {
         "connections poll" => !yes(observed,"passed")
@@ -32,11 +32,11 @@ fn keep_waiting(c: Call, observed: std.json.Value) -> bool fails { Failure } {
     }
 }
 
-fn delayed(e: Failure) -> bool {
+priv fn delayed(e: Failure) -> bool {
     e.code is "unavailable" | "busy" | "wait_timeout" || e.status == 429 || e.status == 502 || e.status == 503 || e.status == 504
 }
 
-fn observed_read(c: Call, client: Client, first: Reply, path: str) -> Reply needs { std.sys.Host, native.C } fails { Failure } {
+priv fn observed_read(c: Call, client: Client, first: Reply, path: str) -> Reply needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     if !keep_waiting(c,first.data)? { return first.clone() }
     // An event can close the wait early. A bounded re-read also covers a
     // change between the first answer and subscription, or a server restart.
@@ -46,7 +46,8 @@ fn observed_read(c: Call, client: Client, first: Reply, path: str) -> Reply need
     let frames = Frames {}
     let connected = false
     let ended = false
-    let delay = 200u64
+    let retry_delays = retries(200, 2_000)
+    let delay = next_wait(mut retry_delays, 2_000)
     let retry = false
     while keep_waiting(c,latest.data)? {
         let budget = client.remaining()
@@ -66,11 +67,14 @@ fn observed_read(c: Call, client: Client, first: Reply, path: str) -> Reply need
         if (ended || retry) && now < until { pause(client,until-now,latest.data)? }
         if client.remaining() == 0 { fail timed_out(latest.data) }
         retry = false
-        delay = std.num.min(2_000,delay*2)
+        delay = next_wait(mut retry_delays, 2_000)
         let fresh = exchange(client,Wire { path:path.clone() }) catch { e => {
             if !delayed(e) { fail e }
             retry = true
-            if e.retry is .Some(s) { delay = std.num.max(delay,std.num.min(s,86_400)*1000) }
+            if e.retry is .Some(s) && std.num.min(s, 86_400) * 1000 > delay {
+                delay = std.num.min(s, 86_400) * 1000
+                retry_delays = retries(delay * 2, 2_000)
+            }
             continue
         } }
         latest = fresh
@@ -78,7 +82,7 @@ fn observed_read(c: Call, client: Client, first: Reply, path: str) -> Reply need
     latest
 }
 
-fn observe_sign_in(c: Call, client: Client) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn observe_sign_in(c: Call, client: Client) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let id = c.word("ref")
     let saved = client.store.pending("si",id)?
     let last = poll_sign_in(client,id,saved)?
@@ -93,4 +97,14 @@ fn observe_sign_in(c: Call, client: Client) -> std.json.Value needs { std.sys.Ho
         } }
     }
     last
+}
+
+priv fn retries(first_ms: u64, cap_ms: u64) -> schedule.Driver {
+    let delays = schedule.exponential(first_ms * 1_000_000)
+    schedule.Driver.new(delays.capped(cap_ms * 1_000_000) ?? schedule.spaced(cap_ms * 1_000_000))
+}
+
+priv fn next_wait(mut delays: schedule.Driver, cap_ms: u64) -> u64 {
+    let .Continue { delay_ns, .. } = delays.step(0, 0, .None) else { return cap_ms }
+    delay_ns / 1_000_000
 }

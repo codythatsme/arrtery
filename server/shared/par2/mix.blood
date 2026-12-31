@@ -7,25 +7,25 @@
 namespace par2
 
 /// Something that is read. A block that is there goes in by its constant, and a recovery block as the recipe says.
-@derive(Copy) struct Input { source: u64, at: u64, long: u64, goes: Goes }
-@derive(Copy, Eq) enum Goes { Block { number: u64, constant: u16 }, Spare { nth: u64 } }
+@derive(Copy) priv struct Input { priv source: u64, priv at: u64, priv long: u64, priv goes: Goes }
+@derive(Copy, Eq) priv enum Goes { Block { number: u64, constant: u16 }, Spare { nth: u64 } }
 
 /// What was read at once, and where in it each input lies.
-struct Batch { gulps: Vec<Vec<u8>> = [], lies: Vec<(u64, u64, u64)> = [], crcs: Vec<u32> = [], bytes: u64 = 0 }
+priv struct Batch { priv gulps: Vec<Vec<u8>> = [], priv lies: Vec<(u64, u64, u64)> = [], priv crcs: Vec<u32> = [], priv bytes: u64 = 0 }
 
 /// How a pass is cut up.
-@derive(Copy, Eq, Show) struct Cut {
-    stretch: u64                               // of each block, at once
-    abreast: u64                               // so many inputs are read together
+@derive(Copy, Eq, Show) pub struct Cut {
+    pub stretch: u64                               // of each block, at once
+    pub abreast: u64                               // so many inputs are read together
 }
 /// How many strips of each missing block are in a tile.
-const TILE: u64 = 32
+priv const TILE: u64 = 32
 
 /// `reach`: how much of each block matters. Half of the memory is for what is read, because the next lot comes in while the
 /// last is worked on, and as much goes to what comes out.
-fn Cut.of(memory: u64, missing: u64, reach: u64) -> Cut {
+pub fn Cut.of(memory: u64, missing: u64, reach: u64) -> Cut {
     let gulp = std.num.clamp(memory / 8, STRIP, GULP * 2)
-    let room = std.num.max(STRIP, (memory - std.num.min(memory, gulp * 3)) / missing)
+    let room = std.num.max(STRIP, (memory.saturating_sub(gulp * 3)) / missing)
     let whole = strips((reach + 1) / 2) * STRIP
     let stretch = std.num.max(STRIP, std.num.min(whole, std.num.min(gulp, room) / STRIP * STRIP))
     // The table that says what goes where grows with both, and must not become larger than what is read.
@@ -34,19 +34,19 @@ fn Cut.of(memory: u64, missing: u64, reach: u64) -> Cut {
 }
 
 /// What the recipe makes of each input, for all the missing blocks.
-struct Mixer {
-    picker: Picker
-    powers: Vec<u16>                           // of two, twice over, and then nothing for as long again
-    parts: Vec<Vec<u32>>                       // the recipe in logarithms, with that nothing for nothing
-    exponents: Vec<u16>                        // of the recovery blocks in it
+pub struct Mixer {
+    pub picker: Picker
+    pub powers: Vec<u16>                           // of two, twice over, and then nothing for as long again
+    pub parts: Vec<Vec<u32>>                       // the recipe in logarithms, with that nothing for nothing
+    pub exponents: Vec<u16>                        // of the recovery blocks in it
 }
-fn Mixer.new(f: Field, r: Recipe, exponents: Vec<u16>) -> Mixer {
+pub fn Mixer.new(f: Field, r: Recipe, exponents: Vec<u16>) -> Mixer {
     let powers = f.powers.clone()
     powers.append_move(Vec.filled(ELEMENTS, 0))
     Mixer { picker: Picker.new(), powers, parts: [[if x == 0 { (ELEMENTS * 2).to_u32() } else { f.logs[x.to_u64()].to_u32() } for x in row] for row in r.parts], exponents: [exponents[t] for t in r.takes] }
 }
 /// How much of this input goes into each missing block.
-fn Mixer.shares(m: Mixer, i: Input) -> Vec<u16> {
+priv fn Mixer.shares(m: Mixer, i: Input) -> Vec<u16> {
     match i.goes {
         .Spare { nth } => [m.powers[row[nth].to_u64()] for row in m.parts]
         .Block { constant, .. } => {
@@ -55,13 +55,13 @@ fn Mixer.shares(m: Mixer, i: Input) -> Vec<u16> {
         }
     }
 }
-fn summed(powers: [u16], row: [u32], by: [u32]) -> u16 {
+priv fn summed(powers: [u16], row: [u32], by: [u32]) -> u16 {
     let out: u16 = 0
     for k in 0..std.num.min(row.len, by.len) { out = out ^ powers[(row[k] + by[k]).to_u64()] }
     out
 }
 /// The picks for four inputs that go abreast, one missing block after the other.
-fn Mixer.picks(m: Mixer, four: [Input]) -> Vec<u16> {
+pub fn Mixer.picks(m: Mixer, four: [Input]) -> Vec<u16> {
     let out: Vec<u16> = Vec.filled(m.parts.len() * PICKS, 0)
     for nth in 0..ABREAST {
         let shares = if nth < four.len { m.shares(four[nth]) } else { Vec.filled(m.parts.len(), 0) }
@@ -71,7 +71,7 @@ fn Mixer.picks(m: Mixer, four: [Input]) -> Vec<u16> {
 }
 
 /// Puts a batch into one tile: `first` is where its first strip stands in the stretch.
-fn stir(b: Batch, picks: Vec<Vec<u16>>, first: u64, missing: u64, mut tile: Vec<u8>) -> () {
+priv fn stir(b: Batch, picks: Vec<Vec<u16>>, first: u64, missing: u64, mut tile: Vec<u8>) -> () {
     let sums: Vec<u8> = Vec.filled(SUMS * ABREAST, 0)
     for s in 0..tile.len() / (missing * STRIP) {
         for four in 0..picks.len() {
@@ -94,7 +94,7 @@ fn stir(b: Batch, picks: Vec<Vec<u16>>, first: u64, missing: u64, mut tile: Vec<
     }
 }
 /// A strip of what was read, with zeros behind its end. Whether there is any.
-fn lay_down(b: Batch, input: u64, at: u64, mut strip: [u8]) -> bool {
+priv fn lay_down(b: Batch, input: u64, at: u64, mut strip: [u8]) -> bool {
     if input >= b.lies.len() { return false }
     let (gulp, from, long) = b.lies[input]
     if at >= long { return false }
@@ -105,9 +105,9 @@ fn lay_down(b: Batch, input: u64, at: u64, mut strip: [u8]) -> bool {
 }
 
 /// Reads the stretch from `at` on of all these. What lies behind each other in one file is read in one go.
-fn read_batch(sources: Vec<Source>, some: [Input], at: u64, stretch: u64, crcs: [u32]) -> Batch needs { Bytes } fails { arrtery.Problem } {
+priv fn read_batch(sources: Vec<Source>, some: [Input], at: u64, stretch: u64, crcs: [u32]) -> Batch needs { Bytes } fails { arrtery.Problem } {
     let out = Batch {}
-    let (source, from, long) = (0u64, 0u64, 0u64)          // what is to be read next
+    let (source, from, long): (u64, u64, u64) = (0, 0, 0)          // what is to be read next
     for i in some {
         let n = if at < i.long { std.num.min(stretch, i.long - at) } else { 0 }
         if long > 0 && (i.source != source || i.at + at != from + long || n == 0 || long + n > GULP) {

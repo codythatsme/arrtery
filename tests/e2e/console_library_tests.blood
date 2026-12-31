@@ -11,7 +11,7 @@ test "terminal library follows catalogue results through posters and title edits
     let key = "${moth.text("ids/0/key")}:${moth.text("ids/0/value")}"
     let whole = cli_data(["titles","lookup","show",key.clone()])
     assert same(whole.rows("seasons","number | units"),["1 | 8","2 | 8"])
-    let _ = eventually("the catalogue image",20) { => found_moth().said("poster").starts_with("/api/posters/x") }
+    let _ = expect_eventually("the catalogue image",20) { => found_moth().said("poster").starts_with("/api/posters/x") }
     let image = name_of(found_moth().text("poster"))
     let at = "${folder()}/poster"
     let poster = cli_data(["titles","poster",image.clone(),"--out",at.clone()])
@@ -21,7 +21,7 @@ test "terminal library follows catalogue results through posters and title edits
     let made = result_of(["titles","add","show",key.clone(),"--monitor","season","--season","2"],"",0)
     let id = made.text("data/id")
     assert made.text("next/0/3") == id
-    let _ = eventually("episodes",20) { => one(made.num("data/id")).is("seasons") }
+    let _ = expect_eventually("episodes",20) { => one(made.num("data/id")).is("seasons") }
     let seasons = cli_data(["titles","show",id.clone(),"--section","seasons"])
     assert !seasons.has("folders") && seasons.len("seasons") == 2
     assert same(seasons_are(seasons),["2: wanted","1: unwanted"])
@@ -36,7 +36,7 @@ test "terminal library follows catalogue results through posters and title edits
     assert own.is("languages/own") && own.len("languages/subtitles") == 0
     let _ = cli_data(["titles","languages",id.clone(),"--inherit"])
     assert !one(made.num("data/id")).is("languages/own")
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "terminal library assigns and removes tags without removing the files" { provide { TestEnv.Set } {
@@ -64,7 +64,7 @@ test "terminal library assigns and removes tags without removing the files" { pr
     let other = title("Two Moons over Kessel").text("id")
     let _ = cli_data(reviewed(["titles","remove",other,"--files","delete"]))
     assert on_disk(films()).len() == before.len() - 1
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "terminal library checks every video before deleting the first" { provide { TestEnv.Set } {
@@ -87,7 +87,7 @@ test "terminal library checks every video before deleting the first" { provide {
     assert failed.text("code") is "stale_review" | "changed"
     assert title("Kettle & Co.").is("id")
     assert exists(first) && size_of(second) == 777
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "terminal library respects the fixed dry run even at preview" { provide { TestEnv.Set } {
@@ -104,5 +104,5 @@ test "terminal library respects the fixed dry run even at preview" { provide { T
     let refused = result_of(["titles","remove",id.clone(),"--files","delete","--preview"],"",4)
     assert refused.text("error/code") == "dry_run" && on_disk(films()) == before
     assert title("Copperwing").text("id") == id
-    no_strangers()
+    assert_no_strangers()
 } }

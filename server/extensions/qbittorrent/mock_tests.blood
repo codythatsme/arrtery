@@ -2,33 +2,33 @@
 /// tools/mock, over the real libcurl.
 namespace qbittorrent
 
-fn with(config: arrtery.PartConfig, key: str, value: str) -> arrtery.PartConfig {
+priv fn with(config: arrtery.PartConfig, key: str, value: str) -> arrtery.PartConfig {
     let settings = config.settings.clone()
     settings.insert(key.clone(), value.clone())
     arrtery.PartConfig { settings, roots: config.roots.map({ r => arrtery.Root { id: r.id.clone(), theirs: r.theirs.clone() } }), home: "", me: config.me.clone() }
 }
 /// A download for a post of its own. `site`: 1 has .torrent files and rules, 2 has magnet links and none.
-fn download(base: str, id: str, site: str, name: str) -> arrtery.Download needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn download(base: str, id: str, site: str, name: str) -> arrtery.Download needs { arrtery.Web } fails { arrtery.Problem } {
     let p = mock.film_of(base, site, name, false) ?? fail problem(.Unclear, "no payload")
     arrtery.Download { id: id.clone(), title: "Copperwing 2025 $id", payload: p }
 }
-fn mine(id: str) -> arrtery.Job needs { arrtery.Downloader } fails { arrtery.Problem } { arrtery.Downloader.look()?.jobs.find({ j => j.id == id }) ?? arrtery.Job { id: "", title: "", state: works("gone") } }
+priv fn mine(id: str) -> arrtery.Job needs { arrtery.Downloader } fails { arrtery.Problem } { arrtery.Downloader.look()?.jobs.find({ j => j.id == id }) ?? arrtery.Job { id: "", title: "", state: works("gone") } }
 /// How each file of it is held, or the words for why nobody can say.
-fn holds(id: str) -> str needs { arrtery.Downloader } {
-    try { std.text.join(arrtery.Downloader.files(id)?.map({ f => match f.hold { .Coming => "coming", .Lent { .. } => "lent", .Yours { .. } => "yours" } }), " ") } catch { arrtery.Problem { cause, said, .. } => "$cause: $said" }
+priv fn holds(id: str) -> str needs { arrtery.Downloader } {
+    try { std.text.join(arrtery.Downloader.files(id)?.map({ f => match f.hold { .Coming => "coming", .Lent => "lent", .Yours => "yours" } }), " ") } catch { arrtery.Problem { cause, said, .. } => "$cause: $said" }
 }
-fn place_of(id: str) -> str needs { arrtery.Downloader } fails { arrtery.Problem } {
+priv fn place_of(id: str) -> str needs { arrtery.Downloader } fails { arrtery.Problem } {
     match arrtery.Downloader.files(id)?[0].hold { .Lent { at } | .Yours { at } => "/${at.path}", .Coming => "" }
 }
-fn later(base: str, how_long: str) needs { arrtery.Web } { pull(base, "clock", "{\"advance\": \"$how_long\"}") }
-fn pull(base: str, path: str, body: str) needs { arrtery.Web } {
+priv fn later(base: str, how_long: str) needs { arrtery.Web } { pull(base, "clock", "{\"advance\": \"$how_long\"}") }
+priv fn pull(base: str, path: str, body: str) needs { arrtery.Web } {
     let done: Option<str> = try mock.tell(base, path, body)
     assert done.is_some()
 }
-fn there(base: str) -> str needs { arrtery.Web } fails { arrtery.Problem } { mock.shares(base, "qbittorrent")? }
-fn added(base: str, title: str, folder: str) needs { arrtery.Web } { mock.add_by_hand(base, "qbittorrent", "1", title, folder) }
+priv fn there(base: str) -> str needs { arrtery.Web } fails { arrtery.Problem } { mock.shares(base, "qbittorrent")? }
+priv fn added(base: str, title: str, folder: str) needs { arrtery.Web } { mock.add_by_hand(mock.TorrentClient { base: base.clone(), service: "qbittorrent" }, "1", title, folder) }
 
-const EVENING: [str; 3] = ["--at", "2026-12-24T18:00:00Z", "--stopped"]
+priv const EVENING: [str; 3] = ["--at", "2026-12-24T18:00:00Z", "--stopped"]
 
 test "what is finished is shared for as long as is fair, and then it goes, and only when nobody waits for it" {
     provide { std.sys.Host, native.C } {
@@ -67,13 +67,20 @@ test "what is finished is shared for as long as is fair, and then it goes, and o
                 assert there(base)? == "theirs" && !std.sys.Fs.exists(at_of(home, "k3-2", "waiting"))?
             }
             // Another arrtery never touches what this one began.
-            provide { Qbittorrent(config) } { arrtery.Downloader.put(download(base, "k3-3", "1", "third")?)?; later(base, "20s"); arrtery.Downloader.drop("k3-3", .AfterUse)? }
+            provide { Qbittorrent(config) } {
+                arrtery.Downloader.put(download(base, "k3-3", "1", "third")?)?
+                later(base, "20s")
+                arrtery.Downloader.drop("k3-3", .AfterUse)?
+            }
             later(base, "30d")
-            provide { Qbittorrent(arrtery.PartConfig { me: "k4", ..config_for(base) }) } { let _ = arrtery.Downloader.look()?; assert there(base)? == "third stopped, theirs" }
+            provide { Qbittorrent(arrtery.PartConfig { me: "k4", ..config_for(base) }) } {
+                let _ = arrtery.Downloader.look()?
+                assert there(base)? == "third stopped, theirs"
+            }
         }
     }
 }
-fn at_of(home: str, id: str, name: str) -> str { "$home/torrents/qbittorrent/arrtery/Copperwing 2025 $id.[$id]/Copperwing.2025.$name.1080p.WEB-DL-TRIAL.mkv" }
+priv fn at_of(home: str, id: str, name: str) -> str { "$home/torrents/qbittorrent/arrtery/Copperwing 2025 $id.[$id]/Copperwing.2025.$name.1080p.WEB-DL-TRIAL.mkv" }
 
 test "a site's rules go before the owner's setting to share little, and otherwise the owner says how long" {
     let cases: Vec<(str, str, str, str)> = [
@@ -109,7 +116,7 @@ test "a site's rules go before the owner's setting to share little, and otherwis
         }
     }
 }
-fn limit_in(t: std.json.DocNode, key: str) -> str { std.text.trim_end(arrtery.text(t, key).replace(".0", "")) }
+priv fn limit_in(t: std.json.DocNode, key: str) -> str { std.text.trim_end(arrtery.text(t, key).replace(".0", "")) }
 
 test "of a season only what is needed is fetched, and two downloads for one torrent share it" {
     provide { std.sys.Host, native.C } {
@@ -145,7 +152,7 @@ test "of a season only what is needed is fetched, and two downloads for one torr
     }
 }
 test "a person's own torrent stays as it is, also when a download asks for the same" {
-    provide { std.sys.Host, native.C } {
+    provide { digest.C, std.sys.Host, native.C } {
         let (worker, base) = mock.open(EVENING.to_vec())?
         defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
@@ -172,7 +179,10 @@ test "a person's own torrent stays as it is, also when a download asks for the s
                 let off = try post(c, memory, "torrents/filePrio", [say("hash", hash), say("id", "0"), say("priority", "0")])
                 close_memory(move memory)
                 assert off? == 204
-                let said = try { arrtery.Downloader.put(arrtery.Download { id: "k3-2", title: "x", payload: half })?; "taken" } catch { arrtery.Fault { fault_kind, said } => "$fault_kind $said", arrtery.Problem { said, .. } => said }
+                let said = try {
+                    arrtery.Downloader.put(arrtery.Download { id: "k3-2", title: "x", payload: half })?
+                    "taken"
+                } catch { arrtery.Fault { fault_kind, said } => "$fault_kind $said", arrtery.Problem { said, .. } => said }
                 assert said.starts_with("FaultKind.Unclear Added by someone else") && !there(base)?.contains("tagged")
             }
         }
@@ -243,8 +253,8 @@ test "whatever is in the way is said, and nothing in it is blamed on a torrent" 
         }
     }
 }
-const ROOMY: u64 = 8
-fn cause(s: arrtery.State) -> str { match s { .Waiting { on } => "${on.cause}", .Working { doing } => doing.clone(), .Done => "done", .Failed { fault } => fault.said.clone() } }
+priv const ROOMY: u64 = 8
+priv fn cause(s: arrtery.State) -> str { match s { .Waiting { on } => "${on.cause}", .Working { doing } => doing.clone(), .Done => "done", .Failed { fault } => fault.said.clone() } }
 
 test "signing in: once, again when that is forgotten, and never five times with a wrong password" {
     provide { std.sys.Host, native.C } {
@@ -274,7 +284,7 @@ test "signing in: once, again when that is forgotten, and never five times with 
         }
     }
 }
-fn count(text: str, piece: str) -> u64 { text.split(piece).len() - 1 }
+priv fn count(text: str, piece: str) -> u64 { text.split(piece).len() - 1 }
 test "while it is starting it does not list everything, and nobody takes that for gone" {
     provide { std.sys.Host, native.C } {
         let (worker, base) = mock.open(EVENING.to_vec())?
@@ -289,7 +299,10 @@ test "while it is starting it does not list everything, and nobody takes that fo
                 mock.tell(base, "qbittorrent", "{\"starting\": 1}")?
                 assert was.len() == 1 && was[0].listed && arrtery.Downloader.look()?.jobs == [arrtery.Job { listed: false, ..was[0].clone() }]
                 // Nor is it handed over a second time.
-                let said = try { arrtery.Downloader.put(o)?; "taken" } catch { arrtery.Fault { said, .. } => said, arrtery.Problem { cause, .. } => "$cause" }
+                let said = try {
+                    arrtery.Downloader.put(o)?
+                    "taken"
+                } catch { arrtery.Fault { said, .. } => said, arrtery.Problem { cause, .. } => "$cause" }
                 assert said == "Cause.Turn"
                 mock.tell(base, "qbittorrent", "{\"starting\": 0}")?
                 assert arrtery.Downloader.look()?.jobs == was && there(base)? == "film tagged"

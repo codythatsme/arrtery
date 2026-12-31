@@ -2,10 +2,10 @@
 namespace sites
 
 /// One question. `sure`: the site itself knows which film or show is meant.
-@derive(Eq, Show) struct Way { params: str, sure: bool = false }
+@derive(Eq, Show) priv struct Way { priv params: str, priv sure: bool = false }
 
 /// The best way first.
-fn ways(q: arrtery.Query, c: Caps) -> Vec<Way> {
+priv fn ways(q: arrtery.Query, c: Caps) -> Vec<Way> {
     let out: Vec<Way> = []
     match q.want {
         .Newest => {}
@@ -34,7 +34,7 @@ fn ways(q: arrtery.Query, c: Caps) -> Vec<Way> {
     }
     out
 }
-fn Caps.episodes(c: Caps, mut out: Vec<Way>, q: arrtery.Query, numbers: str, words: str, needs: Vec<str>) {
+pub fn Caps.episodes(c: Caps, mut out: Vec<Way>, q: arrtery.Query, numbers: str, words: str, needs: Vec<str>) {
     let by = by_number(q, c.tv, [("tvdb", "tvdbid"), ("tvmaze", "tvmazeid"), ("imdb", "imdbid"), ("tmdb", "tmdbid")])
     let cat = within(c.tv_in)
     if !by.is_empty() && needs.all({ n => c.tv.contains(n) }) { out.push(Way { params: "t=tvsearch$by$numbers$cat", sure: true }) }
@@ -43,32 +43,32 @@ fn Caps.episodes(c: Caps, mut out: Vec<Way>, q: arrtery.Query, numbers: str, wor
 }
 
 /// The first number that the site can look for. One is enough, and sites differ on what several mean.
-fn by_number(q: arrtery.Query, can: Vec<str>, order: Vec<(str, str)>) -> str {
+priv fn by_number(q: arrtery.Query, can: Vec<str>, order: Vec<(str, str)>) -> str {
     for (ours, theirs) in order {
         if !can.contains(theirs) { continue }
         for id in q.ids {
             let n = digits(id.value)
             if id.key != ours || n.is_empty() { continue }
             // IMDb's have seven digits or more, and zeros in front belong to them.
-            return if ours == "imdb" { "&$theirs=${"0".repeat(7 - std.num.min(7u64, n.len()))}$n" } else { "&$theirs=$n" }
+            return if ours == "imdb" { "&$theirs=${"0".repeat(std.u64.saturating_sub(7, n.len()))}$n" } else { "&$theirs=$n" }
         }
     }
     ""
 }
-fn within(categories: Vec<u64>) -> str {
+priv fn within(categories: Vec<u64>) -> str {
     if categories.is_empty() { "" } else { "&cat=${std.text.join(categories.map({ c => "$c" }), ",")}" }
 }
-fn text(words: str) -> str {
+pub fn text(words: str) -> str {
     let q = "&q="
     std.enc.push_percent(mut q, words, .Component)
     q
 }
-fn two(n: u32) -> str { if n < 10 { "0$n" } else { "$n" } }
+priv fn two(n: u32) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// More names than this are not worth a question each.
-const NAMES: u64 = 4
+priv const NAMES: u64 = 4
 /// Names as they stand in what people post: without signs, and with plain letters.
-fn spoken(names: Vec<str>) -> Vec<str> {
+priv fn spoken(names: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     for n in names {
         let s = plain(n)
@@ -76,11 +76,11 @@ fn spoken(names: Vec<str>) -> Vec<str> {
     }
     out
 }
-const LETTERS: [(str, str); 12] = [
+priv const LETTERS: [(str, str); 12] = [
     ("a", "àáâãäåāăą"), ("c", "çćĉċč"), ("e", "èéêëēĕėęě"), ("i", "ìíîïĩīĭį"), ("n", "ñńņň"), ("o", "òóôõöøōŏő"), ("u", "ùúûüũūŭůűų"),
     ("y", "ýÿŷ"), ("s", "śŝşšș"), ("z", "źżž"), ("g", "ĝğġģ"), ("l", "ĺļľŀł"),
 ]
-pub fn plain(name: str) -> str {
+priv fn plain(name: str) -> str {
     let out = ""
     for c in name.replace("&", " and ").replace("ß", "ss").replace("æ", "ae").replace("Æ", "Ae").replace("œ", "oe").chars() {
         let one = std.text.from_scalar(c)
@@ -97,11 +97,11 @@ pub fn plain(name: str) -> str {
     std.text.join(std.text.split_whitespace(out), " ")
 }
 /// Dashes, quotes, dots and stars. Everything else beyond ASCII is taken for a letter of some language.
-fn is_sign(c: u32) -> bool { (c >= 0xA0 && c < 0xC0) || c == 0xD7 || c == 0xF7 || (c >= 0x2000 && c < 0x2C00) || (c >= 0x3000 && c < 0x3003) }
+priv fn is_sign(c: u32) -> bool { (c >= 0xA0 && c < 0xC0) || c == 0xD7 || c == 0xF7 || (c >= 0x2000 && c < 0x2C00) || (c >= 0x3000 && c < 0x3003) }
 
 /// Whether an offer is about what was asked for, as far as can be told here. A site that does not know a number may
 /// answer with another show, or with whatever is new.
-fn contradicts(i: Item, q: arrtery.Query) -> bool {
+priv fn contradicts(i: Item, q: arrtery.Query) -> bool {
     let differs = false
     for id in q.ids {
         for theirs in i.ids {
@@ -113,7 +113,7 @@ fn contradicts(i: Item, q: arrtery.Query) -> bool {
     differs
 }
 /// Every word of one of the names is in the title.
-fn is_named(title: str, names: Vec<str>) -> bool {
+priv fn is_named(title: str, names: Vec<str>) -> bool {
     let there = std.text.split_whitespace(std.text.lower(plain(title)))
     spoken(names).any({ n => std.text.split_whitespace(std.text.lower(n)).all({ w => there.contains(w) }) })
 }

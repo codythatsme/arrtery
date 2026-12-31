@@ -2,13 +2,13 @@
 /// hold are left out here, as they are by us.
 namespace unpack
 
-const SAMPLES: str = "server/shared/unpack/samples/"
+priv const SAMPLES: str = "server/shared/unpack/samples/"
 
-struct Sample { files: str, word: str = "", inside: Vec<(str, u64, u32)> }
-fn letters_a_to_d() -> Vec<(str, u64, u32)> { [("a.txt", 18, 3_998_903_893), ("b.txt", 18, 2_851_738_757), ("c.txt", 18, 2_493_136_181), ("d.txt", 18, 649_781_541)] }
-fn html() -> Vec<(str, u64, u32)> { [("LibarchiveAddingTest.html", 20_111, 1_577_428_579), ("testdir/LibarchiveAddingTest.html", 20_111, 1_577_428_579), ("testdir/test.txt", 20, 3_200_819_778)] }
+pub struct Sample { priv files: str, priv word: str = "", priv inside: Vec<(str, u64, u32)> }
+priv fn letters_a_to_d() -> Vec<(str, u64, u32)> { [("a.txt", 18, 3_998_903_893), ("b.txt", 18, 2_851_738_757), ("c.txt", 18, 2_493_136_181), ("d.txt", 18, 649_781_541)] }
+priv fn html() -> Vec<(str, u64, u32)> { [("LibarchiveAddingTest.html", 20_111, 1_577_428_579), ("testdir/LibarchiveAddingTest.html", 20_111, 1_577_428_579), ("testdir/test.txt", 20, 3_200_819_778)] }
 
-fn samples() -> Vec<Sample> {
+priv fn samples() -> Vec<Sample> {
     [
         // RAR 4, packed with codes, with a model, with filters, in more than its window, solid and locked.
         Sample { files: "rar_compress_best.rar", inside: html() }
@@ -35,14 +35,14 @@ fn samples() -> Vec<Sample> {
         Sample { files: "zip_winzip_aes256.zip", word: "password", inside: [("README", 6_818, 2_253_230_267)] }
     ]
 }
-fn Sample.came(s: Sample) -> Vec<Held> needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn Sample.came(s: Sample) -> Vec<Held> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<Held> = []
     for name in s.files.split(" ") { out.push(held(name, std.sys.Fs.read("$SAMPLES$name")?)) }
     out
 }
 
 test "what real programs packed comes out right" {
-    provide { std.sys.Host } {
+    provide { digest.C, std.sys.Host } {
         for s in samples() {
             let o = open_all(s.came()?, if s.word == "" { [] } else { ["wrong", s.word.clone(), "neither"] })
             let got = o.work.files().map({ m => "${m.name} ${m.bytes} ${crc(0, o.bytes(m.name))}" })

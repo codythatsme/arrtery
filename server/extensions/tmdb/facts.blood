@@ -2,54 +2,54 @@
 namespace tmdb
 
 /// The same shape in a list of results and by itself, where there is more of it.
-@derive(std.Json) struct Film {
-    id: u64
-    title: str
-    @std.Json(rename: "original_title") original: Option<str>
-    @std.Json(rename: "original_language") language: Option<str>
-    @std.Json(rename: "release_date") first: Option<str>          // "" when nobody knows
-    overview: Option<str>
-    @std.Json(rename: "poster_path") poster: Option<str>
-    runtime: Option<u32>
-    @std.Json(rename: "vote_count") votes: Option<u64>
-    @std.Json(rename: "imdb_id") imdb: Option<str>
-    @std.Json(rename: "origin_country") origin: Option<Vec<str>>
-    @std.Json(rename: "production_countries") made_in: Option<Vec<Country>>
-    @std.Json(rename: "alternative_titles") others: Option<Others>
-    @std.Json(rename: "release_dates") released: Option<Releases>
+@derive(std.Json) pub struct Film {
+    pub id: u64
+    pub title: str
+    @std.Json(rename: "original_title") pub original: Option<str>
+    @std.Json(rename: "original_language") pub language: Option<str>
+    @std.Json(rename: "release_date") pub first: Option<str>          // "" when nobody knows
+    pub overview: Option<str>
+    @std.Json(rename: "poster_path") pub poster: Option<str>
+    pub runtime: Option<u32>
+    @std.Json(rename: "vote_count") pub votes: Option<u64>
+    @std.Json(rename: "imdb_id") pub imdb: Option<str>
+    @std.Json(rename: "origin_country") pub origin: Option<Vec<str>>
+    @std.Json(rename: "production_countries") pub made_in: Option<Vec<Country>>
+    @std.Json(rename: "alternative_titles") pub others: Option<Others>
+    @std.Json(rename: "release_dates") pub released: Option<Releases>
 }
-@derive(std.Json) struct Country { @std.Json(rename: "iso_3166_1") code: Option<str> }
-@derive(std.Json) struct Others { titles: Option<Vec<Other>> }
-@derive(std.Json) struct Other { @std.Json(rename: "iso_3166_1") country: Option<str>, title: Option<str> }
-@derive(std.Json) struct Releases { results: Option<Vec<Release>> }
-@derive(std.Json) struct Release { @std.Json(rename: "release_dates") dates: Option<Vec<Dated>> }
-@derive(std.Json) struct Dated { @std.Json(rename: "release_date") at: Option<str>, @std.Json(rename: "type") kind: Option<u32> }
+@derive(std.Json) pub struct Country { @std.Json(rename: "iso_3166_1") pub code: Option<str> }
+@derive(std.Json) pub struct Others { pub titles: Option<Vec<Other>> }
+@derive(std.Json) pub struct Other { @std.Json(rename: "iso_3166_1") pub country: Option<str>, pub title: Option<str> }
+@derive(std.Json) pub struct Releases { pub results: Option<Vec<Release>> }
+@derive(std.Json) pub struct Release { @std.Json(rename: "release_dates") pub dates: Option<Vec<Dated>> }
+@derive(std.Json) pub struct Dated { @std.Json(rename: "release_date") pub at: Option<str>, @std.Json(rename: "type") pub kind: Option<u32> }
 
-fn some(o: Option<str>) -> str { match o { .Some(s) => s.clone(), .None => "" } }
+priv fn some(o: Option<str>) -> str { o.clone() ?? "" }
 
-fn Film.year(f: Film) -> Option<u32> {
+pub fn Film.year(f: Film) -> Option<u32> {
     let n = std.num.parse_u64(arrtery.cut(some(f.first), 0, 4)) ?? return .None
     .Some(n.to_u32())
 }
-fn Film.name(f: Film) -> arrtery.Name {
+priv fn Film.name(f: Film) -> arrtery.Name {
     let ids: Vec<arrtery.Pair> = [arrtery.Pair { key: "tmdb", value: "${f.id}" }]
     let imdb = some(f.imdb)
     if !imdb.is_empty() { ids.push(arrtery.Pair { key: "imdb", value: imdb }) }
     arrtery.Name { kind: .Film, title: f.title.clone(), year: f.year(), ids }
 }
 /// w342 is for a list, w500 for a page of its own.
-fn Film.picture(f: Film, size: str) -> str {
+priv fn Film.picture(f: Film, size: str) -> str {
     let path = some(f.poster)
     if path.is_empty() { "" } else { "$PICTURES/$size$path" }
 }
-fn Film.found(f: Film) -> arrtery.Found { arrtery.Found { name: f.name(), about: some(f.overview), poster: f.picture("w342"), votes: f.votes } }
+pub fn Film.found(f: Film) -> arrtery.Found { arrtery.Found { name: f.name(), about: some(f.overview), poster: f.picture("w342"), votes: f.votes } }
 
-fn Film.country(f: Film) -> str {
+priv fn Film.country(f: Film) -> str {
     if f.origin is .Some(all) && all.get_view(0) is .Some(c) { return c.to_owned() }
     if f.made_in is .Some(all) && all.get_view(0) is .Some(c) { return some(c.code) }
     ""
 }
-fn Film.facts(f: Film) -> arrtery.Facts {
+pub fn Film.facts(f: Film) -> arrtery.Facts {
     let country = f.country()
     let aliases: Vec<arrtery.Alias> = []
     let named: Vec<(str, str)> = [(some(f.original), country.clone())]
@@ -68,7 +68,7 @@ fn Film.facts(f: Film) -> arrtery.Facts {
 
 /// The first day on which it could be watched at home, anywhere: posts do not wait for a country. Empty when nobody
 /// says, and then the year has to do.
-fn Film.at_home(f: Film) -> str {
+pub fn Film.at_home(f: Film) -> str {
     let (home, shown) = ("", "")
     if f.released is .Some(r) && r.results is .Some(all) {
         for country in all { if country.dates is .Some(dates) { for d in dates {
@@ -85,5 +85,5 @@ fn Film.at_home(f: Film) -> str {
     // Years after the cinema it is a new edition of something people have had for long.
     if !home.is_empty() && !shown.is_empty() && year_in(home) > year_in(shown) + 1 { "" } else { home }
 }
-fn sooner(a: str, b: str) -> str { if a.is_empty() || std.text.cmp(b, a) == .Less { b.clone() } else { a.clone() } }
-fn year_in(day: str) -> u64 { std.num.parse_u64(arrtery.cut(day, 0, 4)) ?? 0 }
+priv fn sooner(a: str, b: str) -> str { if a.is_empty() || std.text.cmp(b, a) == .Less { b.clone() } else { a.clone() } }
+priv fn year_in(day: str) -> u64 { std.num.parse_u64(arrtery.cut(day, 0, 4)) ?? 0 }

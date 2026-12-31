@@ -14,15 +14,15 @@ const MAY_USE: Record<string, string[] | null> = {
   arrtery: [],
   parse: [],
   media: [],
-  captions: [],
+  captions: ['html'],
   core: ['arrtery', 'parse'],
-  native: ['arrtery', 'C'],
-  console: ['arrtery', 'native'],
-  store: ['arrtery', 'core', 'native'],
+  native: ['arrtery', 'C', 'digest'],
+  console: ['arrtery', 'native', 'digest'],
+  store: ['arrtery', 'core', 'native', 'digest'],
   trial: ['arrtery'],
   'trial/*': ['arrtery', 'trial'],
-  'shared/*': ['arrtery'],
-  'extensions/*': ['arrtery', 'sites', 'torrents', 'nzb', 'yenc', 'par2', 'unpack'],
+  'shared/*': ['arrtery', 'digest'],
+  'extensions/*': ['digest', 'arrtery', 'sites', 'torrents', 'nzb', 'yenc', 'par2', 'unpack'],
   app: null,
 }
 const FIXED =
@@ -39,7 +39,7 @@ const SECRET =
 const HOME =
   /(?<!\w)\/(?:Users|home)\/(?!(?:you|me|someone|somebody|runner|user|arrtery|name|<|\$|\{|\.|\*)\b|[<${.*])[\w.-]+\//g
 const HOSTS = /\b[\w-]+\.(?:ts\.net|duckdns\.org|myds\.me|synology\.me|plex\.direct)\b/gi
-const CHECKSUMS = /(^|\/)(?:[\w-]+\.lock|pins\.ts|released\/\d+\.sql)$/
+const CHECKSUMS = /(^|\/)(?:[\w-]+\.lock|pins\.ts|released\/\d+\.sql|digest\/package\.blood)$/
 function listed(text: string, field: string) {
   const match = new RegExp('\\b' + field + '\\s*:\\s*\\[').exec(text)
   if (!match) return []
@@ -142,6 +142,7 @@ function files() {
       (f) =>
         f &&
         !f.startsWith('server/native/vendor/') &&
+        !f.startsWith('server/native/digest/vendor/') &&
         fs.statSync(join(root, f), { throwIfNoEntry: false })?.isFile(),
     )
 }

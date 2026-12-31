@@ -1,7 +1,7 @@
 /// Pages that are open and listen for what changed, and who opened them: signing out has to end that too.
 namespace app
 
-pub shareable service Pages {
+priv shareable service Pages {
     /// A worker let somebody in on this connection. It hears nothing yet: the network has to begin its answer first.
     fn expect(conn: http.ConnId, who: str)
     /// The answer has begun. From now on it hears what everybody hears, unless it was signed out meanwhile.
@@ -13,7 +13,7 @@ pub shareable service Pages {
     fn listening() -> Vec<str>
 }
 
-struct Page { conn: http.ConnId, who: str }
+priv struct Page { priv conn: http.ConnId, priv who: str }
 
 pub layer Pages.Listening(server: http.ServerHandle): Pages needs { http.SseHub } {
     let all: std.sync.Mutex<Vec<Page>> = no_pages()
@@ -55,7 +55,7 @@ pub layer Pages.Listening(server: http.ServerHandle): Pages needs { http.SseHub 
 
 /// A local password reset can revoke access between maintenance rounds. Only send to the
 /// sessions and keys we could verify, even when another page opens while we are checking.
-fn tell_pages(frame: http.SseFrame) needs { native.Db, Now, Pages, http.SseHub } {
+priv fn tell_pages(frame: http.SseFrame) needs { native.Db, Now, Pages, http.SseHub } {
     for who in Pages.listening() {
         match (try still_in(who)) {
             .Ok(true) => { let _ = http.SseHub.publish(who, frame) }
@@ -66,12 +66,12 @@ fn tell_pages(frame: http.SseFrame) needs { native.Db, Now, Pages, http.SseHub }
 }
 
 /// "session 12" and "key 3", as `let_in` calls them. `arrtery owner reset` ends them without asking the server.
-fn still_in(who: str) -> bool needs { native.Db, Now } fails { native.DbError } {
+priv fn still_in(who: str) -> bool needs { native.Db, Now } fails { native.DbError } {
     let bits = who.split(" ")
     let id = std.num.parse_i64(bits.get_cloned(1) ?? "") ?? { return false }
     if bits[0] == "key" { return store.key(id)? is .Some(_) }
     bits[0] == "session" && live_session(id, Now.seconds())? is .Some(_)
 }
 
-fn no_pages() -> std.sync.Mutex<Vec<Page>> { std.sync.Mutex.new([]) }
-fn close_pages(move all: std.sync.Mutex<Vec<Page>>) { let _ = std.sync.Mutex.into_inner(move all) }
+priv fn no_pages() -> std.sync.Mutex<Vec<Page>> { std.sync.Mutex.new([]) }
+priv fn close_pages(move all: std.sync.Mutex<Vec<Page>>) { let _ = std.sync.Mutex.into_inner(move all) }

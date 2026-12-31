@@ -1,11 +1,11 @@
 /// The image: small, never root unless somebody insists, and all that it knows in one folder.
 namespace tests
 
-const IMAGE: str = "arrtery-test"
-const BOX: str = "arrtery-test-1"
+priv const IMAGE: str = "arrtery-test"
+priv const BOX: str = "arrtery-test-1"
 
 /// Nothing in here gets out: the program is the real one, and with an owner it would ask real sites.
-fn an_image() needs { Effects } {
+priv fn an_image() needs { Effects } {
     on_a_machine_of_its_own()
     begin_alone()
     let _ = may(["docker", "rm", "-f", BOX])
@@ -14,7 +14,7 @@ fn an_image() needs { Effects } {
     let _ = may(["docker", "network", "create", "--internal", "arrtery-test-net"])
     for d in ["config", "media/films", "media/tv"] { mkdir("${folder()}/$d") }
 }
-fn start_the_image(flags: [str]) needs { Effects } {
+priv fn start_the_image(flags: [str]) needs { Effects } {
     let _ = may(["docker", "rm", "-f", BOX])
     let words: Vec<str> = ["docker", "run", "-d", "--name", BOX, "--network", "arrtery-test-net", "-v", "${folder()}/config:/config", "-v", "${folder()}/media:/media"]
     for w in flags { words.push(w.clone()) }
@@ -22,12 +22,12 @@ fn start_the_image(flags: [str]) needs { Effects } {
     let _ = must(words)
     it_answers()
 }
-fn it_answers() needs { Effects } {
-    let _ = eventually("an answer from the container", 60) { => in_the_box("GET", "/api/state", "").has("setup") }
+priv fn it_answers() needs { Effects } {
+    let _ = expect_eventually("an answer from the container", 60) { => in_the_box("GET", "/api/state", "").has("setup") }
 }
-fn container_address(name: str) -> str needs { Effects } { must(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name.clone()]).trim() }
+priv fn container_address(name: str) -> str needs { Effects } { must(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name.clone()]).trim() }
 /// It has to answer 200.
-fn in_the_box(method: str, path: str, body: str) -> Json needs { Effects } {
+priv fn in_the_box(method: str, path: str, body: str) -> Json needs { Effects } {
     let base = "http://${container_address(BOX)}:4747"
     let more: Vec<str> = []
     if method == "PUT" && path == "/api/folders" {
@@ -35,24 +35,27 @@ fn in_the_box(method: str, path: str, body: str) -> Json needs { Effects } {
         more.append_move(["-H","X-Arrtery-Revision: ${before.header("X-Arrtery-Revision")}"])
     }
     let a = ask_by_curl(base,method,path,body,more)
-    if a.status != 200 { wrong("$method $path answered ${a.shortly()}"); return .Null }
+    if a.status != 200 {
+        wrong("$method $path answered ${a.shortly()}")
+        return .Null
+    }
     a.json()
 }
 /// "1000:1000 600", asked on the machine itself, where only the numbers count.
-fn whose_file(path: str) -> str needs { Effects } { must(["sudo", "stat", "-c", "%u:%g %a", "${folder()}/$path"]).trim() }
+priv fn whose_file(path: str) -> str needs { Effects } { must(["sudo", "stat", "-c", "%u:%g %a", "${folder()}/$path"]).trim() }
 /// "Uid", "Gid" or "Groups" of the server, which is the first process in there. The first two come four times.
-fn runs_as(what: str) -> Vec<str> needs { Effects } {
+priv fn runs_as(what: str) -> Vec<str> needs { Effects } {
     let all = between(must(["docker", "exec", BOX, "cat", "/proc/1/status"]), "\n$what:", "\n").replace("\t", " ").split(" ").filter({ x => x != "" })
     all.dedup()
     all
 }
-fn stops_well() needs { Effects } {
+priv fn stops_well() needs { Effects } {
     let _ = must(["docker", "stop", "-t", "15", BOX])
     let logs = must(["docker", "logs", BOX])
     if must(["docker", "inspect", "-f", "{{.State.ExitCode}}", BOX]).trim() != "0" || !logs.contains("arrtery stopped") { wrong("it did not stop well:\n$logs") }
 }
 /// Some of it belongs to the users that it ran as.
-fn no_image_any_more() needs { Effects } {
+priv fn no_image_any_more() needs { Effects } {
     let _ = must(["docker", "rm", "-f", BOX])
     let _ = must(["sudo", "rm", "-rf", folder()])
 }
@@ -73,24 +76,24 @@ test "the image from its first start to its second" { provide { TestEnv.Set } {
     let _ = must(["sudo", "chown", "-R", "1234:2345", "${folder()}/media"])
     assert in_the_box("PUT", "/api/folders", "{tv: '/media/tv', films: '/media/films'}").is("films/writable")
     assert whose_file("config/arrtery.db").starts_with("1234:2345 600")
-    let _ = eventually("our file in the folder", 60) { => whose_file("media/films/.arrtery-folder").starts_with("1234:2345") }
+    let _ = expect_eventually("our file in the folder", 60) { => whose_file("media/films/.arrtery-folder").starts_with("1234:2345") }
     // A command beside it is the same user, so nothing is left that the server cannot read.
     let client = json(must(["docker","exec",BOX,"arrtery","status","--json"]))
     assert client.text("data/access") == "anonymous" && client.text("meta/server") == "http://127.0.0.1:4747"
     assert must(["docker","exec",BOX,"arrtery","settings","quality","set","--help"]).contains("--films-resolution")
     assert must(["docker", "exec", BOX, "arrtery", "backup"]).contains("Backup written: ")
     assert must(["docker", "exec", BOX, "date", "+%Z"]).contains("JST")
-    let _ = eventually("Docker to call it healthy", 90) { => must(["docker", "inspect", "-f", "{{.State.Health.Status}}", BOX]).trim() == "healthy" }
+    let _ = expect_eventually("Docker to call it healthy", 90) { => must(["docker", "inspect", "-f", "{{.State.Health.Status}}", BOX]).trim() == "healthy" }
     stops_well()
     // The automatic backup can create and remove a journal between ls and stat while the server runs.
     let backups = must(["sudo", "ls", "${folder()}/config/backups"]).lines().filter({ x => x != "" })
     assert backups.any({ f => f.ends_with(".db") })
     for f in backups { assert whose_file("config/backups/$f").starts_with("1234:2345") }
     let _ = must(["docker", "start", BOX])
-    let _ = eventually("an address", 60) { => container_address(BOX) }
+    let _ = expect_eventually("an address", 60) { => container_address(BOX) }
     // The same owner, still signed in, wherever it is now.
     TestEnv.note("cookie of http://${container_address(BOX)}:4747", cookie)
-    let _ = eventually("the same owner", 60) { => in_the_box("GET", "/api/owner", "").text("name") == "rowan" }
+    let _ = expect_eventually("the same owner", 60) { => in_the_box("GET", "/api/owner", "").text("name") == "rowan" }
     assert in_the_box("GET", "/api/folders", "").text("films/path") == "/media/films"
     stops_well()
     no_image_any_more()
@@ -165,11 +168,11 @@ test "the example is one that Docker understands" { provide { TestEnv.Set } {
     assert all.names("services") == ["arrtery", "jellyfin", "sabnzbd"]
     for name in all.names("services") { assert all.at("services/$name/volumes").those("", "source=/srv/media").map({ v => v.text("target") }) == ["/media"] }
 } }
-fn services_of(more: [str]) -> Json needs { Effects } {
+priv fn services_of(more: [str]) -> Json needs { Effects } {
     let words: Vec<str> = ["docker", "compose", "-f", "${root()}/docker/compose.yaml"]
     for w in more { words.push(w.clone()) }
     for w in ["config", "--format", "json"] { words.push(w.clone()) }
-    json(run_well(program(words, [])))
+    json(expect_success(program(words, [])))
 }
 
 /// What its first lines say, on a machine that has none of the folders and whose own user is another one.
@@ -186,7 +189,10 @@ test "the example starts when it is followed to the letter" { provide { TestEnv.
         // And what it says to do for SABnzbd, which is further down.
         if line.trim().starts_with("#   sudo ") { commands.push(line.trim()["#   ".len()..].clone()) }
         // Nothing gets out, and so no port has to be free here either.
-        if line == "    ports:" { in_ports = true; continue }
+        if line == "    ports:" {
+            in_ports = true
+            continue
+        }
         if in_ports && line.starts_with("      - ") { continue }
         in_ports = false
         // Ours is the one that was just built.
@@ -197,7 +203,7 @@ test "the example starts when it is followed to the letter" { provide { TestEnv.
     for c in commands {
         let sh = program(["sh", "-c", c.replace("/srv/media", media)], [])
         sh.cwd = here.clone()
-        let _ = run_well(sh)
+        let _ = expect_success(sh)
     }
     let _ = docker_compose(compose, ["down", "-v"])
     // A failed pull from one registry cancels the other if Compose starts both together.
@@ -221,7 +227,7 @@ test "the example starts when it is followed to the letter" { provide { TestEnv.
     let _ = docker_compose(compose, ["down", "-v"])
     no_image_any_more()
 } }
-fn pull_example_image(compose: Vec<str>, service: str) needs { Effects } {
+priv fn pull_example_image(compose: Vec<str>, service: str) needs { Effects } {
     let failures: Vec<str> = []
     for delay in [0i64, 5_000, 20_000, 60_000] {
         if delay > 0 { rest(delay) }
@@ -231,7 +237,7 @@ fn pull_example_image(compose: Vec<str>, service: str) needs { Effects } {
     }
     wrong("docker compose pull $service failed:\n${std.text.join(failures, "\n")}")
 }
-fn docker_compose(compose: Vec<str>, more: [str]) -> Ran needs { Effects } {
+priv fn docker_compose(compose: Vec<str>, more: [str]) -> Ran needs { Effects } {
     let words = compose.clone()
     for w in more { words.push(w.clone()) }
     run_for(900, program(words, []))

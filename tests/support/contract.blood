@@ -2,10 +2,10 @@
 namespace tests
 
 /// contract/<name>, with what is there in place of what it invents.
-pub fn example(name: str, real: [(str, str)]) -> Json needs { Effects } { json(with_real(read_text("${root()}/contract/$name"), real)) }
+priv fn example(name: str, real: [(str, str)]) -> Json needs { Effects } { json(with_real(read_text("${root()}/contract/$name"), real)) }
 /// All at once: what was put in is long and random now and then, and one of the short numbers of the examples may well be
 /// in it. The longest is looked for first.
-pub fn with_real(text: str, real: [(str, str)]) -> str {
+priv fn with_real(text: str, real: [(str, str)]) -> str {
     let longest = real.to_vec()
     longest.sort_by_key({ r => 100_000 - r.0.len() })
     let all = std.bytes.of_str(text)
@@ -14,21 +14,35 @@ pub fn with_real(text: str, real: [(str, str)]) -> str {
     while at < all.len() {
         let put = false
         for (k, v) in longest {
-            if k != "" && all.slice(at, std.num.min(at + k.len(), all.len())) == std.bytes.of_str(k) { out.push_str(v); at += k.len(); put = true; break }
+            if k != "" && all.slice(at, std.num.min(at + k.len(), all.len())) == std.bytes.of_str(k) {
+                out.push_str(v)
+                at += k.len()
+                put = true
+                break
+            }
         }
-        if !put { out.push_byte(all[at]); at += 1 }
+        if !put {
+            out.push_byte(all[at])
+            at += 1
+        }
     }
     std.text.from_utf8_lossy(out.view_of())
 }
 
 /// It has the names of its example, in their order, and the kinds. Nothing may stand anywhere: an example shows one case.
 /// `settings` and `found` have the names of whatever part it is.
-pub fn fits_example(got: Json, wanted: Json, at: str) needs { Effects } {
+priv fn fits_example(got: Json, wanted: Json, at: str) needs { Effects } {
     if got is .Null || wanted is .Null { return }
-    if got.kind() != wanted.kind() { wrong("$at is a ${got.kind()}, and in contract/ a ${wanted.kind()}: ${cut_at(got.encode(), 300)}"); return }
+    if got.kind() != wanted.kind() {
+        wrong("$at is a ${got.kind()}, and in contract/ a ${wanted.kind()}: ${cut_at(got.encode(), 300)}")
+        return
+    }
     if got is .Object { names, of } {
         if at.ends_with("settings") || at.ends_with("found") { return }
-        if names != wanted.names("") { wrong("$at has $names, and in contract/ ${wanted.names("")}"); return }
+        if names != wanted.names("") {
+            wrong("$at has $names, and in contract/ ${wanted.names("")}")
+            return
+        }
         for i in 0..of.len() { fits_example(of.get_cloned(i) ?? .Null, wanted.all("").get_cloned(i) ?? .Null, "$at.${names.get_cloned(i) ?? ""}") }
     }
     if got is .List { of } {
@@ -37,6 +51,6 @@ pub fn fits_example(got: Json, wanted: Json, at: str) needs { Effects } {
     }
 }
 /// The questions of contract/index.json about these paths.
-pub fn questions_about(paths: [str]) -> Vec<Json> needs { Effects } {
+priv fn questions_about(paths: [str]) -> Vec<Json> needs { Effects } {
     json(read_text("${root()}/contract/index.json")).all("").filter({ row => paths.to_vec().any({ p => (row.text("ask").split(" ").get_cloned(1) ?? "").starts_with(p) }) })
 }

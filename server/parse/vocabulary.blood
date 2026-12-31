@@ -20,7 +20,7 @@ namespace parse
 @derive(Copy, Eq, Show) pub enum HdrFormat { Hdr, Hdr10Plus, DolbyVision, Hlg }
 
 /// "1080p", "1080p60", "1920x1080". "4K" and "UHD" are weaker: they are often said of the disc a 1080p copy came from.
-pub fn resolution_of(text: str) -> Option<Resolution> {
+priv fn resolution_of(text: str) -> Option<Resolution> {
     let first = digits(text, 0)
     let tall = number_in(text, 0, first)?
     let rest = digits(text, first + 1)
@@ -55,9 +55,9 @@ pub fn resolution_of(text: str) -> Option<Resolution> {
 }
 
 /// `used` is how many words it took: "Blu-ray" is two.
-@derive(Copy, Eq, Show) pub struct OriginWord { origin: Origin, used: u64 }
+@derive(Copy, Eq, Show) priv struct OriginWord { priv origin: Origin, priv used: u64 }
 
-pub fn origin_at(words: [Word], i: u64) -> Option<OriginWord> {
+priv fn origin_at(words: [Word], i: u64) -> Option<OriginWord> {
     let next = word(words, i + 1)
     let made = match word(words, i) {
         "bluray" | "bdrip" | "brrip" | "bdiso" | "bd" | "bdremux" | "bdmux" | "bdr" | "bd25" | "bd50" | "bd66" | "bd100" | "bd3d" | "bdmv" | "blurayrip" | "uhdbluray" | "bdrips" =>
@@ -83,7 +83,7 @@ pub fn origin_at(words: [Word], i: u64) -> Option<OriginWord> {
     .Some(made)
 }
 
-pub fn video_at(words: [Word], i: u64) -> Option<Video> {
+priv fn video_at(words: [Word], i: u64) -> Option<Video> {
     match word(words, i) {
         "x264" | "h264" | "avc" => .Some(.H264),
         "x265" | "h265" | "hevc" => .Some(.H265),
@@ -104,9 +104,9 @@ pub fn video_at(words: [Word], i: u64) -> Option<Video> {
 }
 
 /// `digits` is what was glued to it: "DDP5" is Dolby Digital Plus and a 5.
-@derive(Copy, Eq, Show) pub struct SoundWord { sound: Option<Sound>, atmos: bool, digits: Option<u32> }
+@derive(Copy, Eq, Show) priv struct SoundWord { priv sound: Option<Sound>, priv atmos: bool, priv digits: Option<u32> }
 
-pub fn sound_at(words: [Word], i: u64) -> Option<SoundWord> {
+priv fn sound_at(words: [Word], i: u64) -> Option<SoundWord> {
     let text = word(words, i)
     if text is "ac3" | "eac3" | "mp3" {
         return .Some(SoundWord { sound: .Some(match text { "ac3" => .Ac3, "eac3" => .Eac3, _ => .Mp3 }), atmos: false, digits: .None })
@@ -132,7 +132,7 @@ pub fn sound_at(words: [Word], i: u64) -> Option<SoundWord> {
     .Some(SoundWord { sound: .Some(sound), atmos: text.starts_with("ddpa"), digits: number_in(text, end, text.len()) })
 }
 
-pub fn bright_at(words: [Word], i: u64) -> Option<HdrFormat> {
+priv fn bright_at(words: [Word], i: u64) -> Option<HdrFormat> {
     match word(words, i) {
         "hdr10plus" | "hdr10p" => .Some(.Hdr10Plus),
         "hdr10" if gap(words, i + 1).starts_with("+") => .Some(.Hdr10Plus),
@@ -145,7 +145,7 @@ pub fn bright_at(words: [Word], i: u64) -> Option<HdrFormat> {
 }
 
 /// How many bits a colour has, when the name says so.
-pub fn bits_at(words: [Word], i: u64) -> Option<u32> {
+priv fn bits_at(words: [Word], i: u64) -> Option<u32> {
     match word(words, i) {
         "10bit" | "10bits" | "hi10" | "hi10p" => .Some(10),
         "8bit" | "8bits" => .Some(8),
@@ -157,7 +157,7 @@ pub fn bits_at(words: [Word], i: u64) -> Option<u32> {
 }
 
 /// A complete season or WEB release is not necessarily a copy of a disc.
-fn whole_disc_at(words: [Word], i: u64) -> bool {
+priv fn whole_disc_at(words: [Word], i: u64) -> bool {
     let w = word(words, i)
     if w is "bdmv" | "bdiso" | "iso" | "bd25" | "bd50" | "bd66" | "bd100" | "bd3d" | "dvd5" | "dvd9" | "brdisk" | "brdisc" | "fulldisc" | "fulldisk" { return true }
     let next = word(words, i + 1)
@@ -169,7 +169,7 @@ fn whole_disc_at(words: [Word], i: u64) -> bool {
 }
 
 /// A word that nobody puts in a title, so the title and the episode's name are over.
-pub fn technical(words: [Word], i: u64) -> bool {
+priv fn technical(words: [Word], i: u64) -> bool {
     let text = word(words, i)
     if resolution_of(text) is .Some(_) || video_at(words, i) is .Some(_) || bits_at(words, i) is .Some(_) {
         return true
@@ -192,13 +192,13 @@ pub fn technical(words: [Word], i: u64) -> bool {
 }
 
 /// Streaming services and channels, as groups shorten them.
-pub fn service(text: str) -> bool {
+priv fn service(text: str) -> bool {
     text is "amzn" | "nf" | "dsnp" | "hmax" | "max" | "atvp" | "hulu" | "pcok" | "pmtp" | "stan" | "crav" | "ip" | "itv" | "itvx" | "all4" | "roku" | "tubi" | "cr"
         | "hidive" | "bili" | "adn" | "sho" | "stz" | "vudu" | "red" | "amazon" | "netflix" | "hulu" | "hbo" | "disney" | "ma" | "viki" | "wetv" | "iqiyi" | "gplay" | "vrv" | "funi"
 }
 
 /// A word that is part of the technical end only when it stands beside something certain. In a title it is just a word.
-pub fn label(words: [Word], i: u64) -> bool {
+priv fn label(words: [Word], i: u64) -> bool {
     let text = word(words, i)
     if again_of(text) is .Some(_) || language_of(text) is .Some(_) || sound_at(words, i) is .Some(_) || bright_at(words, i) is .Some(_) || service(text) || edition(text) {
         return true
@@ -211,7 +211,7 @@ pub fn label(words: [Word], i: u64) -> bool {
 }
 
 /// PROPER, REPACK and v2 are the second try, REPACK2 and v3 the third: 1 and 2.
-pub fn again_of(text: str) -> Option<u32> {
+priv fn again_of(text: str) -> Option<u32> {
     let end = text.len()
     while end > 0 && std.text.is_ascii_digit(text.byte(end - 1)) {
         end = end - 1
@@ -232,16 +232,16 @@ pub fn again_of(text: str) -> Option<u32> {
 }
 
 /// What films are sold as. None of it changes which film it is.
-pub fn edition(text: str) -> bool {
+priv fn edition(text: str) -> bool {
     text is "extended" | "unrated" | "uncut" | "uncensored" | "theatrical" | "directors" | "director" | "cut" | "remastered" | "remaster" | "restored" | "special" | "edition" | "final"
         | "ultimate" | "imax" | "criterion" | "version" | "anniversary" | "collectors" | "dc" | "open" | "matte" | "hybrid" | "despecialized" | "roadshow" | "alternate"
 }
 
 /// One of those that no title contains by itself.
-pub fn sure_edition(text: str) -> bool { text is "extended" | "unrated" | "uncut" | "theatrical" | "remastered" | "remaster" | "restored" | "imax" | "criterion" | "despecialized" }
+priv fn sure_edition(text: str) -> bool { text is "extended" | "unrated" | "uncut" | "theatrical" | "remastered" | "remaster" | "restored" | "imax" | "criterion" | "despecialized" }
 
 /// The language a word stands for, as "en". Three letters are only sure beside other such words, which `label` sees to.
-pub fn language_of(text: str) -> Option<str> {
+priv fn language_of(text: str) -> Option<str> {
     let code = match text {
         "english" | "eng" => "en",
         "french" | "fre" | "fra" | "truefrench" | "vff" | "vfq" | "vf2" | "vfi" => "fr",
@@ -284,7 +284,7 @@ pub fn language_of(text: str) -> Option<str> {
     .Some(code)
 }
 
-@derive(Eq, Show) pub struct CountryWord { code: str, used: u64 }
+@derive(Eq, Show) pub struct CountryWord { pub code: str, pub used: u64 }
 
 /// The country at `i`, as "US". Short ones must be in capitals, unless nothing in the name is: "it" and "no" are words.
 pub fn country_at(words: [Word], i: u64) -> Option<CountryWord> {
@@ -358,26 +358,26 @@ pub fn country_at(words: [Word], i: u64) -> Option<CountryWord> {
     .Some(CountryWord { code: short, used: 1 })
 }
 
-pub fn season_word(text: str) -> bool {
+priv fn season_word(text: str) -> bool {
     text is "season" | "seasons" | "series" | "saison" | "staffel" | "temporada" | "temporadas" | "stagione" | "sezon" | "seizoen" | "sasong" | "saeson" | "сезон"
 }
-pub fn episode_word(text: str) -> bool {
+priv fn episode_word(text: str) -> bool {
     text is "episode" | "episodes" | "ep" | "eps" | "episodio" | "capitulo" | "folge" | "odcinek" | "avsnitt" | "afsnit" | "серия" | "серии" | "эпизод" | "seria" | "serija"
 }
 
 /// Things that come with a film or a season and are neither.
-pub fn extra(text: str) -> bool {
+priv fn extra(text: str) -> bool {
     text is "extras" | "extra" | "bonus" | "featurette" | "featurettes" | "trailer" | "trailers" | "teaser" | "interview" | "interviews" | "documentary" | "soundtrack" | "ost" | "making"
         | "bloopers" | "outtakes"
 }
 
 /// What people make about an episode or a season, on top of `extra`. None of it is the thing itself.
-pub fn about(text: str) -> bool {
+priv fn about(text: str) -> bool {
     extra(text) || text is "recap" | "recaps" | "aftershow" | "podcast" | "reaction" | "commentary" | "behind" | "scenes" | "sample" | "xxx" | "parody"
 }
 
 /// Says that a season is not whole: "part", "pt1", "vol2", "cour1", "disc1", "half". `i` is where it stands.
-pub fn piece(words: [Word], i: u64) -> bool {
+priv fn piece(words: [Word], i: u64) -> bool {
     let text = word(words, i)
     // "name.part1.rar" and "name.vol003+04.par2" are how a file was cut up to be sent, and say nothing of what is in it.
     let sent = i + 1 < words.len() && (gap(words, i + 1).contains("+") || word(words, i + 1) is "rar" | "zip" | "7z" | "par2" | "nzb" | "yenc")
@@ -393,7 +393,7 @@ pub fn piece(words: [Word], i: u64) -> bool {
 }
 
 /// What a file name ends in.
-pub fn file_end(text: str) -> bool {
+priv fn file_end(text: str) -> bool {
     text is "mkv" | "mp4" | "avi" | "m4v" | "wmv" | "mov" | "ts" | "m2ts" | "nzb" | "torrent" | "par2" | "rar" | "zip" | "7z" | "001" | "srt" | "nfo" | "sfv" | "iso"
         || (text.starts_with("part") && digits(text, 4) == text.len()) || (text.starts_with("vol") && digits(text, 3) == text.len())
         || (text.len() == 3 && text.starts_with("r") && digits(text, 1) == 3)

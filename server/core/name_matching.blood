@@ -6,33 +6,33 @@
 namespace core
 
 /// What is not certain about a name.
-@derive(Copy, Eq, Show) pub enum Doubt {
+@derive(Copy, Eq, Show) priv enum Doubt {
     Whose                                 // it fits this title, and something else of the same name as well
     Which                                 // it fits this title, and the ways its episodes are counted disagree
     Other                                 // whatever else. An answer is about this one name
 }
 /// How some people write a title, as the owner said. `crew`: see `crew_of`, or `everybody`.
-@derive(Eq, Show) pub struct NumberingRule { crew: str, how: str }
+@derive(Eq, Show) pub struct NumberingRule { pub crew: str, pub how: str }
 /// What one name means. No units: nothing of this title.
-@derive(Eq, Show) pub struct Answered { name: str, units: Vec<UnitId> }
+@derive(Eq, Show) pub struct Answered { pub name: str, pub units: Vec<UnitId> }
 /// How some people have counted one season so far: the ways that explain every name of theirs. None of them: they count it in
 /// a way that no list has. `crew` is empty for names that nobody signed.
-@derive(Eq, Show) pub struct Heard { crew: str, season: u32, ways: Vec<str> }
+@derive(Eq, Show) pub struct Heard { pub crew: str, pub season: u32, pub ways: Vec<str> }
 
-const YES: str = "yes"
-const NO: str = "no"
+priv const YES: str = "yes"
+priv const NO: str = "no"
 /// A name with a running number and no season.
-const NO_SEASON: u32 = 100_000
+priv const NO_SEASON: u32 = 100_000
 
 /// All that is needed to read names for one title. Making one takes longer than reading a name with it.
 pub struct NameMatcher {
-    volume: TitleUnits
-    near: parse.Known                     // with the other titles it could be taken for
-    own: parse.Known                      // as if there were no others
-    settled: Vec<Answered>
-    habits: Vec<NumberingRule>
-    heard: Vec<Heard>
-    odd: u64                              // see `oddness`. 0 also when two lists were laid side by side
+    pub volume: TitleUnits
+    pub near: parse.Known                     // with the other titles it could be taken for
+    pub own: parse.Known                      // as if there were no others
+    pub settled: Vec<Answered>
+    pub habits: Vec<NumberingRule>
+    pub heard: Vec<Heard>
+    pub odd: u64                              // see `oddness`. 0 also when two lists were laid side by side
 }
 /// `others`: titles whose names begin alike.
 pub fn NameMatcher.of(v: TitleUnits, others: Vec<TitleUnits>, settled: Vec<Answered>, habits: Vec<NumberingRule>, heard: Vec<Heard>) -> NameMatcher {
@@ -43,13 +43,13 @@ pub fn NameMatcher.of(v: TitleUnits, others: Vec<TitleUnits>, settled: Vec<Answe
 
 /// Who wrote it, and how they write the title. Empty when nobody signed it: then one name says nothing about the next.
 pub fn crew_of(name: str) -> str { crew_in(parse.read(name)) }
-fn crew_in(r: parse.Read) -> str {
+priv fn crew_in(r: parse.Read) -> str {
     if r.group == "" { return "" }
     let year = if r.year is .Some(y) { "$y" } else { "" }
     "${plain_words(r.title)}|$year|${r.country}|${std.text.lower(r.group)}"
 }
 /// Under this an answer is kept for all of whom nothing is known: about one season, or about every one of them.
-fn everybody(season: Option<u32>) -> str { if season is .Some(s) { "*$s" } else { "*" } }
+priv fn everybody(season: Option<u32>) -> str { if season is .Some(s) { "*$s" } else { "*" } }
 
 /// What a post's name means. `posted`: when it was, which often tells an episode from a namesake's. 0: not known.
 pub fn NameMatcher.read(l: NameMatcher, name: str, posted: u64) -> Match {
@@ -58,16 +58,16 @@ pub fn NameMatcher.read(l: NameMatcher, name: str, posted: u64) -> Match {
     for s in l.settled { if same_text(s.name, name) { return answered(m, s.units) } }
     l.with_memory(r, m)
 }
-fn read_at(name: str, posted: u64) -> parse.Read {
+priv fn read_at(name: str, posted: u64) -> parse.Read {
     let r = parse.read(name)
     if posted > 0 { r.posted = parse.Day.read(day_said((posted / DAY).to_i64())) }
     r
 }
-fn answered(m: Match, units: Vec<UnitId>) -> Match {
+priv fn answered(m: Match, units: Vec<UnitId>) -> Match {
     if units.is_empty() { Match { sure: .No { said: "Previously rejected as a match" }, units: [], ..m.clone() } } else { Match { sure: .Settled, units: units.clone(), ..m.clone() } }
 }
 /// "2026-12-24", from days since 1970.
-fn day_said(day: i64) -> str {
+priv fn day_said(day: i64) -> str {
     if day < 0 || day > std.time.CIVIL_MAX_DAY { return "" }
     let d = std.time.civil_from_days(day)
     "${d.year}-${two(d.month.to_u32())}-${two(d.day.to_u32())}"
@@ -83,8 +83,8 @@ pub fn NameMatcher.read_file(l: NameMatcher, path: str) -> Match {
 }
 
 /// What is known about others who write like this, where the name alone does not say it, or says it a little too easily.
-fn NameMatcher.with_memory(l: NameMatcher, r: parse.Read, move m: Match) -> Match {
-    if m.sure is .Unsure { .. } {
+priv fn NameMatcher.with_memory(l: NameMatcher, r: parse.Read, move m: Match) -> Match {
+    if m.sure is .Unsure {
         if l.by_habit(r) is .Some(h) { return Match { sure: h.sure.clone(), units: h.units.clone(), proven: h.proven, two_ways: false, ..m } }
         let others: Option<Vec<UnitId>> = if m.two_ways { l.by_others(r) } else { .None }
         if others is .None && m.two_ways { others = l.by_what_is_here(r) }
@@ -94,13 +94,13 @@ fn NameMatcher.with_memory(l: NameMatcher, r: parse.Read, move m: Match) -> Matc
     if !(m.sure is .Certain) || m.told || l.volume.title.name.kind == .Film { return m }
     let .Some(season) = season_in(r) else { return m }
     // A season that every list has a part of may be larger for these people than what all agree on.
-    if r.says is .Seasons { .. } && l.by_crew(r) is .Some(units) { return Match { units, ..m } }
+    if r.says is .Seasons && l.by_crew(r) is .Some(units) { return Match { units, ..m } }
     if l.volume.title.lists > 1 { return m }
     l.with_care(r, season, m)
 }
 /// Only one list is known, and nothing but a number says which episode this is. How much that is worth depends on the show
 /// and on what others wrote about the same season.
-fn NameMatcher.with_care(l: NameMatcher, r: parse.Read, season: u32, m: Match) -> Match {
+priv fn NameMatcher.with_care(l: NameMatcher, r: parse.Read, season: u32, m: Match) -> Match {
     let crew = crew_in(r)
     // Counted from the first one ever there is nothing to cut up.
     if season == NO_SEASON || l.counts_like_us(crew) { return m.clone() }
@@ -114,11 +114,11 @@ fn NameMatcher.with_care(l: NameMatcher, r: parse.Read, season: u32, m: Match) -
     let odd = l.odd + (if season == 0 { 2 } else { 0 })
     if odd >= 2 { unsure } else if odd == 1 { Match { bare: true, ..m.clone() } } else { m.clone() }
 }
-const COUNTED_OTHERWISE: str = "Episode number is ambiguous"
+priv const COUNTED_OTHERWISE: str = "Episode number is ambiguous"
 /// The owner said that these people count as our list does.
-fn NameMatcher.counts_like_us(l: NameMatcher, crew: str) -> bool { l.habits.any({ h => (h.crew == crew || h.crew == everybody(.None)) && h.how.split(",").contains("aired") }) }
+priv fn NameMatcher.counts_like_us(l: NameMatcher, crew: str) -> bool { l.habits.any({ h => (h.crew == crew || h.crew == everybody(.None)) && h.how.split(",").contains("aired") }) }
 
-fn season_in(r: parse.Read) -> Option<u32> {
+priv fn season_in(r: parse.Read) -> Option<u32> {
     match r.says {
         .Episodes { season, .. } => .Some(season)
         .Numbers { season, .. } => .Some(season ?? NO_SEASON)
@@ -131,16 +131,16 @@ fn season_in(r: parse.Read) -> Option<u32> {
 pub fn season_named(name: str) -> Option<u32> { season_in(parse.read(name_of(name))) }
 
 /// What is not certain, and the units it would be. `.None`: nothing is, or it is about something else altogether.
-fn NameMatcher.doubt(l: NameMatcher, r: parse.Read) -> Option<(Doubt, Vec<UnitId>)> {
+pub fn NameMatcher.doubt(l: NameMatcher, r: parse.Read) -> Option<(Doubt, Vec<UnitId>)> {
     let id = l.volume.title.id
     let (maybe, why): (Vec<parse.Guess>, str) = match l.near.fit(r) {
         .Unsure { maybe, why } => (maybe.clone(), why.clone())
         .Sure { title, units, .. } => {
             let m = l.with_memory(r, match_of(l.near, id, r))
-            if title != id.n || !(m.sure is .Unsure { .. }) { return .None }
+            if title != id.n || !(m.sure is .Unsure) { return .None }
             ([parse.Guess { title, units: units.clone(), says: r.says.clone() }], parse.TWO_WAYS)
         }
-        .No { .. } => { return .None }
+        .No => { return .None }
     }
     let mine = maybe.filter({ g => g.title == id.n && !g.units.is_empty() })
     if mine.is_empty() { return .None }
@@ -177,9 +177,9 @@ pub fn NameMatcher.learn(l: NameMatcher, name: str, units: Vec<UnitId>) -> Vec<N
     }
     out
 }
-fn same_units(a: Vec<UnitId>, b: Vec<UnitId>) -> bool { a.len() == b.len() && a.all({ u => b.contains(u) }) }
+priv fn same_units(a: Vec<UnitId>, b: Vec<UnitId>) -> bool { a.len() == b.len() && a.all({ u => b.contains(u) }) }
 
-fn NameMatcher.by_habit(l: NameMatcher, r: parse.Read) -> Option<Match> {
+priv fn NameMatcher.by_habit(l: NameMatcher, r: parse.Read) -> Option<Match> {
     let crew = crew_in(r)
     if crew == "" { return .None }
     let .Some(h) = l.habits.find({ h => h.crew == crew }) else { return .None }
@@ -193,11 +193,11 @@ fn NameMatcher.by_habit(l: NameMatcher, r: parse.Read) -> Option<Match> {
         .Sure { units, .. } => .Some(Match { units: units.map({ n => UnitId { n } }), ..settled })
         // A film without its year is never sure by itself.
         .Unsure { maybe, .. } => if l.volume.title.name.kind == .Film && r.year is .None && maybe.len() == 1 { .Some(Match { units: maybe[0].units.map({ n => UnitId { n } }), ..settled }) } else { .None }
-        .No { .. } => .None
+        .No => .None
     }
 }
 /// How the same people counted before: what the owner said of them, then what their other names showed.
-fn NameMatcher.by_crew(l: NameMatcher, r: parse.Read) -> Option<Vec<UnitId>> {
+pub fn NameMatcher.by_crew(l: NameMatcher, r: parse.Read) -> Option<Vec<UnitId>> {
     let crew = crew_in(r)
     if crew == "" { return .None }
     if l.habits.find({ h => h.crew == crew }) is .Some(h) { return if h.how == YES || h.how == NO { .None } else { l.counted_by(r.says, h.how.split(",")) } }
@@ -206,11 +206,16 @@ fn NameMatcher.by_crew(l: NameMatcher, r: parse.Read) -> Option<Vec<UnitId>> {
     // This season says most, and then what is true of all of them. Counting through is another matter.
     if theirs.find({ h => h.season == season }) is .Some(h) { return l.counted_by(r.says, h.ways) }
     theirs.retain({ h => (h.season == NO_SEASON) == (season == NO_SEASON) })
-    let ways: Vec<str> = if theirs.get_view(0) is .Some(h) { h.ways.filter({ w => theirs.all({ x => x.ways.contains(w) }) }) } else { [] }
+    let ways: Vec<str> = []
+    if theirs.get_view(0) is .Some(h) {
+        for w in h.ways {
+            if theirs.all({ x => x.ways.contains(w) }) { ways.push(w.clone()) }
+        }
+    }
     l.counted_by(r.says, ways)
 }
 /// And where nothing is known of them, how the owner said that this season is counted.
-fn NameMatcher.by_others(l: NameMatcher, r: parse.Read) -> Option<Vec<UnitId>> {
+priv fn NameMatcher.by_others(l: NameMatcher, r: parse.Read) -> Option<Vec<UnitId>> {
     if l.by_crew(r) is .Some(units) { return .Some(units) }
     let (crew, season) = (crew_in(r), season_in(r)?)
     // They have a way of their own, and it is none that was asked about.
@@ -221,7 +226,7 @@ fn NameMatcher.by_others(l: NameMatcher, r: parse.Read) -> Option<Vec<UnitId>> {
 
 /// And where nobody has said anything of it, as the videos are counted that are here: they came from people like these. Not for shows
 /// that are drawn, which those who post them cut in other ways than those who keep them. `posted`: nobody posts what was not shown yet.
-fn NameMatcher.by_what_is_here(l: NameMatcher, r: parse.Read) -> Option<Vec<UnitId>> {
+priv fn NameMatcher.by_what_is_here(l: NameMatcher, r: parse.Read) -> Option<Vec<UnitId>> {
     let t = l.volume.title
     let (crew, season) = (crew_in(r), season_in(r)?)
     if t.telling < SO_MANY || t.drawn || t.country == "JP" || t.language == "ja" || season == NO_SEASON || season == 0 { return .None }
@@ -249,18 +254,18 @@ pub fn NameMatcher.like(l: NameMatcher, path: str, units: Vec<UnitId>, others: V
     for o in others {
         let x = parse.read(name_of(o))
         if folder_of(o) != folder_of(path) || season_in(x) != season_in(r) || !place_in(l.own, l.volume, o, false).two_ways { continue }
-        if l.counted_by(x.says, ways) is .Some(units) { out.push(Answered { name: o.clone(), units }) }
+        if l.counted_by(x.says, ways) is .Some(counted) { out.push(Answered { name: o.clone(), units: counted }) }
     }
     out
 }
 
 /// Settles what is only unclear because the lists disagree, season by season, by what the others beside it are.
-fn NameMatcher.agree(l: NameMatcher, paths: Vec<str>, whole: bool, mut all: Vec<Match>) -> () {
-    if !all.any({ m => m.two_ways && m.sure is .Unsure { .. } }) { return }
+pub fn NameMatcher.agree(l: NameMatcher, paths: Vec<str>, whole: bool, mut all: Vec<Match>) -> () {
+    if !all.any({ m => m.two_ways && m.sure is .Unsure }) { return }
     let says = paths.map({ p => parse.read(name_of(p)) })
     let done: Vec<u32> = []
     for i in 0..all.len() {
-        if !all[i].two_ways || !(all[i].sure is .Unsure { .. }) { continue }
+        if !all[i].two_ways || !(all[i].sure is .Unsure) { continue }
         let .Some(season) = season_in(says[i]) else { continue }
         if done.contains(season) { continue }
         done.push(season)
@@ -277,12 +282,12 @@ fn NameMatcher.agree(l: NameMatcher, paths: Vec<str>, whole: bool, mut all: Vec<
             if !full.is_empty() { ways = full }
         }
         for j in i..all.len() {
-            if !all[j].two_ways || !(all[j].sure is .Unsure { .. }) || season_in(says[j]) != .Some(season) { continue }
+            if !all[j].two_ways || !(all[j].sure is .Unsure) || season_in(says[j]) != .Some(season) { continue }
             if l.counted_by(says[j].says, ways) is .Some(units) { all[j] = Match { sure: .Certain, units, two_ways: false, ..all[j].clone() } }
         }
     }
 }
-fn episodes_in(says: parse.EpisodeInfo) -> Vec<u32> {
+priv fn episodes_in(says: parse.EpisodeInfo) -> Vec<u32> {
     match says {
         .Episodes { episodes, .. } => episodes.clone()
         .Numbers { numbers, .. } => numbers.clone()
@@ -290,7 +295,7 @@ fn episodes_in(says: parse.EpisodeInfo) -> Vec<u32> {
     }
 }
 /// The numbers that one way of counting has in a season.
-fn NameMatcher.numbers_of(l: NameMatcher, season: u32, way: str) -> Vec<u32> {
+priv fn NameMatcher.numbers_of(l: NameMatcher, season: u32, way: str) -> Vec<u32> {
     let out: Vec<u32> = []
     for u in l.volume.units { for n in u.numbers { if n.by.word() == way && n.season == season { out.push(n.episode) } } }
     out
@@ -311,7 +316,7 @@ pub fn NameMatcher.listen(l: NameMatcher, names: Vec<(str, u64)>, before: Vec<He
         let crew = crew_in(r)
         match m.sure {
             .Certain => {
-                if r.says is .Seasons { .. } || m.units.is_empty() { continue }
+                if r.says is .Seasons || m.units.is_empty() { continue }
                 let could = ways.filter({ w => counts_through(w) == (season == NO_SEASON) })
                 let fits = could.filter({ w => l.counted(r.says, w) is .Some(x) && same_units(x, m.units) })
                 // With several lists it says something when they disagree about it, and with one when something but the number
@@ -320,7 +325,7 @@ pub fn NameMatcher.listen(l: NameMatcher, names: Vec<(str, u64)>, before: Vec<He
                 // One such name is a slip.
                 if fits.is_empty() { astray.push(DatedName { crew, season, says: r.says.clone(), posted }) } else { keep_ways(mut out, crew, season, fits) }
             }
-            .Unsure { .. } => if m.two_ways && posted > 0 && crew != "" { late.push(DatedName { crew, season, says: r.says.clone(), posted }) }
+            .Unsure => if m.two_ways && posted > 0 && crew != "" { late.push(DatedName { crew, season, says: r.says.clone(), posted }) }
             _ => {}
         }
     }
@@ -328,9 +333,9 @@ pub fn NameMatcher.listen(l: NameMatcher, names: Vec<(str, u64)>, before: Vec<He
     l.listen_to_days(late, ways, mut out)
     out
 }
-@derive(Eq, Show) struct DatedName { crew: str, season: u32, says: parse.EpisodeInfo, posted: u64 }
+@derive(Eq, Show) priv struct DatedName { priv crew: str, priv season: u32, priv says: parse.EpisodeInfo, priv posted: u64 }
 
-fn keep_ways(mut all: Vec<Heard>, crew: str, season: u32, ways: Vec<str>) -> () {
+priv fn keep_ways(mut all: Vec<Heard>, crew: str, season: u32, ways: Vec<str>) -> () {
     if all.find_index({ h => h.crew == crew && h.season == season }) is .Some(i) {
         all[i].ways = all[i].ways.filter({ w => ways.contains(w) })
         return
@@ -341,8 +346,8 @@ fn keep_ways(mut all: Vec<Heard>, crew: str, season: u32, ways: Vec<str>) -> () 
 /// Whoever posts an episode does so within hours of its being shown. One episode proves nothing, however many copies of it
 /// they made that evening. But when three of the same people were each posted right after one of the two episodes it could be,
 /// and days after the other, that is how they count.
-const SO_MANY: u64 = 3
-fn NameMatcher.listen_to_days(l: NameMatcher, late: Vec<DatedName>, ways: Vec<str>, mut out: Vec<Heard>) -> () {
+priv const SO_MANY: u64 = 3
+priv fn NameMatcher.listen_to_days(l: NameMatcher, late: Vec<DatedName>, ways: Vec<str>, mut out: Vec<Heard>) -> () {
     let done: Vec<(str, u32)> = []
     for d in late {
         if done.contains((d.crew.clone(), d.season)) { continue }
@@ -364,7 +369,7 @@ fn NameMatcher.listen_to_days(l: NameMatcher, late: Vec<DatedName>, ways: Vec<st
         if far && !fits.is_empty() { out.push(Heard { crew: d.crew.clone(), season: d.season, ways: fits }) }
     }
 }
-fn NameMatcher.just_shown(l: NameMatcher, unit: UnitId, posted: u64) -> bool {
+priv fn NameMatcher.just_shown(l: NameMatcher, unit: UnitId, posted: u64) -> bool {
     let .Some(u) = l.volume.units.find({ u => u.id == unit }) else { return false }
     match u.out {
         .At { secs } => posted >= secs && posted < secs + DAY + DAY / 2
@@ -374,13 +379,13 @@ fn NameMatcher.just_shown(l: NameMatcher, unit: UnitId, posted: u64) -> bool {
 }
 
 /// The ways this title's episodes are counted, as words that can be kept.
-fn NameMatcher.ways(l: NameMatcher) -> Vec<str> {
+pub fn NameMatcher.ways(l: NameMatcher) -> Vec<str> {
     let out: Vec<str> = []
     for u in l.volume.units { for n in u.numbers { if !out.contains(n.by.word()) { out.push(n.by.word()) } } }
     out
 }
-fn counts_through(way: str) -> bool { way == "absolute" || way.starts_with("running ") }
-fn Numbering.word(n: Numbering) -> str {
+priv fn counts_through(way: str) -> bool { way == "absolute" || way.starts_with("running ") }
+pub fn Numbering.word(n: Numbering) -> str {
     match n {
         .Aired => "aired"
         .Absolute => "absolute"
@@ -390,7 +395,7 @@ fn Numbering.word(n: Numbering) -> str {
     }
 }
 /// The units a name means when it is counted in one of these ways, where all of those that have it agree.
-fn NameMatcher.counted_by(l: NameMatcher, says: parse.EpisodeInfo, ways: Vec<str>) -> Option<Vec<UnitId>> {
+priv fn NameMatcher.counted_by(l: NameMatcher, says: parse.EpisodeInfo, ways: Vec<str>) -> Option<Vec<UnitId>> {
     let out: Option<Vec<UnitId>> = .None
     for w in ways {
         let .Some(units) = l.counted(says, w) else { continue }
@@ -400,7 +405,7 @@ fn NameMatcher.counted_by(l: NameMatcher, says: parse.EpisodeInfo, ways: Vec<str
 }
 /// The units a name's numbers mean when they are counted one way. `.None`: one of them is not in the list, or nobody knows
 /// what it is there.
-fn NameMatcher.counted(l: NameMatcher, says: parse.EpisodeInfo, way: str) -> Option<Vec<UnitId>> {
+pub fn NameMatcher.counted(l: NameMatcher, says: parse.EpisodeInfo, way: str) -> Option<Vec<UnitId>> {
     let (season, numbers): (Option<u32>, Vec<u32>) = match says {
         .Episodes { season, episodes } => (.Some(season), episodes.clone())
         .Numbers { season, numbers, .. } => (season, numbers.clone())

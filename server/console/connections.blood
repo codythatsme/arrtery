@@ -1,12 +1,12 @@
 namespace console
 
-fn available_part(client: Client, id: str) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn available_part(client: Client, id: str) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let part = one_of(exchange(client,Wire { path:"parts" })?.data,"parts",id)?
     if text(part,"not_yet") != "" { fail Failure { code:"bad_input",field:"part",said:text(part,"not_yet") } }
     part
 }
 
-fn begin_sign_in(c: Call, client: Client) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn begin_sign_in(c: Call, client: Client) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     if c.on("open") && (c.batch() || !native.terminal()) { fail usage("Use --url-out FILE for non-interactive sign-in.") }
     let part = available_part(client,c.word("part"))?
     if !yes(part,"sign_in") { fail invalid("part","This part uses the fields shown by connections fields.") }
@@ -37,7 +37,7 @@ fn begin_sign_in(c: Call, client: Client) -> std.json.Value needs { std.sys.Host
     object([("ref",string(id))])
 }
 
-fn poll_sign_in(client: Client, id: str, saved: std.json.Value) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn poll_sign_in(client: Client, id: str, saved: std.json.Value) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let ticket = segment(text(saved,"ticket"))?
     let progress = exchange(client,Wire { method:"POST",path:"connections/door/$ticket",observing:true,hidden:[text(saved,"ticket")] }) catch { e => {
         if e.code == "door_gone" { let _ = client.store.consume(id) }
@@ -52,7 +52,7 @@ fn poll_sign_in(client: Client, id: str, saved: std.json.Value) -> std.json.Valu
     object([("ref",string(id)), ("passed",at(passed,"passed")),("settings",if choices.len()>1 { .Null } else { at(passed,"settings") }),("choices",array(choices))])
 }
 
-fn test_connection(c: Call, client: Client, before: Reply) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn test_connection(c: Call, client: Client, before: Reply) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let saved = if c.has("id") { one_of(before.data,"connections",c.word("id"))? } else { std.json.Value.Null }
     let id = if c.has("part") { c.word("part") } else { text(saved,"part") }
     let part = available_part(client,id)?
@@ -90,7 +90,7 @@ fn test_connection(c: Call, client: Client, before: Reply) -> std.json.Value nee
     put(public,"test",object([("id",string(reference)),("expires_in_s",number(life))]))
 }
 
-fn tested_connection(c: Call, client: Client, before: Reply) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn tested_connection(c: Call, client: Client, before: Reply) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
     let saved = client.store.pending("cx",c.word("tested"))?
     if at(saved,"target").encode() != c.get("id").encode() || (c.has("part") && text(saved,"part") != c.word("part")) {
         fail invalid("tested","Test this connection before saving it. A test belongs to one part and connection.")

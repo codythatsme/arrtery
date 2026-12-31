@@ -1,7 +1,7 @@
 /// Shows, their episodes and when they air, from TVmaze. What it says is documented at https://www.tvmaze.com/api.
 namespace tvmaze
 
-const SITE: str = "https://api.tvmaze.com"
+priv const SITE: str = "https://api.tvmaze.com"
 
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
@@ -34,16 +34,19 @@ pub layer Tvmaze(config: arrtery.PartConfig): arrtery.Catalogue needs { Pace } {
 // ---- which show ----------------------------------------------------------------------------------
 
 /// So many questions one search may take.
-const WAYS: u64 = 4
+priv const WAYS: u64 = 4
 /// What to ask for, the most exact first. The next is only asked when nothing came of the one before. Its search is forgiving
 /// about letters and not about words: each of them has to be in the name. A stroke that stands alone means "without what follows",
 /// and it knows "K.T. Moss" and "KT Moss", and not "K T Moss".
-fn ways_to_ask(words: str) -> Vec<str> {
+priv fn ways_to_ask(words: str) -> Vec<str> {
     let all = std.text.split_whitespace(without_year(words.trim()))
     if all.is_empty() { return [] }
     let parts: Vec<Vec<str>> = [[]]
     for w in all {
-        if w is "-" | "–" | "—" | "|" | "/" | "~" { parts.push([]); continue }
+        if w is "-" | "–" | "—" | "|" | "/" | "~" {
+            parts.push([])
+            continue
+        }
         let last = parts.len() - 1
         let ends = w.ends_with(":") && w.len() > 1
         parts[last].push(if ends { w[..w.len() - 1].clone() } else { w.clone() })
@@ -71,34 +74,37 @@ fn ways_to_ask(words: str) -> Vec<str> {
     out.truncate(WAYS)
     out
 }
-fn push_way(mut out: Vec<str>, words: Vec<str>) -> () {
+priv fn push_way(mut out: Vec<str>, words: Vec<str>) -> () {
     let way = std.text.join(words, " ")
     // A letter or two find anything.
     if way.len() > 2 || out.is_empty() { if !out.contains(way) { out.push(way) } }
 }
 /// "K T Moss" as "KT Moss".
-fn glued(words: Vec<str>) -> Vec<str> {
+priv fn glued(words: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
     let open = false
     for w in words {
         let one = w.len() == 1 && std.text.is_ascii_alpha(w.byte(0))
-        if one && open { let last = out.len() - 1; out[last] = "${out[last]}$w" } else { out.push(w.clone()) }
+        if one && open {
+            let last = out.len() - 1
+            out[last] = "${out[last]}$w"
+        } else { out.push(w.clone()) }
         open = one
     }
     out
 }
-fn is_country(word: str) -> bool {
+priv fn is_country(word: str) -> bool {
     let bare = word.replace("(", "").replace(")", "").replace("[", "").replace("]", "")
     bare is "US" | "USA" | "UK" | "GB" | "AU" | "CA" | "NZ" | "IE" | "ZA" | "IN" | "JP" | "KR" | "DE" | "FR" | "ES" | "IT" | "NL" | "BE" | "SE" | "NO" | "DK" | "FI" | "IL" | "BR" | "MX" | "PL" | "TR"
 }
 /// Nobody has a year in brackets in a name, and the search takes no other.
-fn without_year(words: str) -> str {
+priv fn without_year(words: str) -> str {
     let at = words.rfind(" (") ?? return words.clone()
     let rest = words[at + 2..]
     if rest.len() == 5 && rest.ends_with(")") && (std.num.parse_u64(arrtery.cut(rest, 0, 4)) ?? 0) > 0 { words[..at].trim() } else { words.clone() }
 }
 
-fn find(words: str) -> Vec<Show> needs { Pace } fails { arrtery.Problem } {
+priv fn find(words: str) -> Vec<Show> needs { Pace } fails { arrtery.Problem } {
     let q = ""
     std.enc.push_percent(mut q, words.trim(), .Component)
     let hits = read<Vec<Hit>>("/search/shows?q=$q", 1)? ?? []
@@ -106,7 +112,7 @@ fn find(words: str) -> Vec<Show> needs { Pace } fails { arrtery.Problem } {
 }
 
 /// By a number when there is one. By name only when one show and no other fits.
-fn show_for(name: arrtery.Name) -> Option<Show> needs { Pace } fails { arrtery.Problem } {
+priv fn show_for(name: arrtery.Name) -> Option<Show> needs { Pace } fails { arrtery.Problem } {
     let known = false
     // Its own number first. A show that was merged with another is no longer there, and the others still find it.
     for (key, path, calls) in [("tvmaze", "/shows/", 1u64), ("tvdb", "/lookup/shows?thetvdb=", 2u64), ("imdb", "/lookup/shows?imdb=", 2u64)] {
@@ -127,10 +133,10 @@ fn show_for(name: arrtery.Name) -> Option<Show> needs { Pace } fails { arrtery.P
 // ---- asking --------------------------------------------------------------------------------------
 
 /// How often one question is asked while the answer is "not now".
-const TRIES: u64 = 4
+priv const TRIES: u64 = 4
 
 /// `.None`: there is no such thing. `calls`: how many TVmaze will count for this one.
-fn read<T: std.Json>(path: str, calls: u64) -> Option<T> needs { Pace } fails { arrtery.Problem } {
+priv fn read<T: std.Json>(path: str, calls: u64) -> Option<T> needs { Pace } fails { arrtery.Problem } {
     for _ in 0..TRIES {
         let a = Pace.send(arrtery.WebRequest { url: "$SITE$path", wait_ms: PATIENCE_MS, changes: false }, calls)?
         match a.status {
@@ -146,7 +152,7 @@ fn read<T: std.Json>(path: str, calls: u64) -> Option<T> needs { Pace } fails { 
     }
     fail arrtery.Problem { cause: .Offline, said: "TVmaze's request limit is reached, retrying" }
 }
-fn seconds_in(a: arrtery.WebResponse) -> u64 {
+priv fn seconds_in(a: arrtery.WebResponse) -> u64 {
     let said = std.num.parse_u64(a.header("Retry-After") ?? "") ?? 5
     std.num.clamp(said, 1, 30)
 }

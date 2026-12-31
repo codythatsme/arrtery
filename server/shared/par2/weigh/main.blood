@@ -6,31 +6,33 @@
 namespace par2.weigh
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    let args = std.os.args()
-    if args.len() < 2 { return 2 }
-    if args[0] == "mend" {
-        let memory = if args.len() > 2 { std.num.parse_u64(args[2]) ?? 256 } else { 256 }
-        std.sys.Stdio.eprintln(provide { std.tasks.PoolTasks } { mend_folder(args[1], par2.How { memory: memory * 1_048_576 }) })
-        return 0
-    }
-    let (long, block, hands) = ((std.num.parse_u64(args[0]) ?? 0) * 1_000_000, (std.num.parse_u64(args[1]) ?? 0) * 1_024, if args.len() > 2 { std.num.parse_u64(args[2]) ?? 0 } else { 0 })
-    if long == 0 || block == 0 || long / block > par2.MOST_BLOCKS { return 2 }
-    provide { std.tasks.PoolTasks } {
-        parts_of_it()
-        for missing in [1u64, 10, 100] {
-            if missing >= long / block { continue }
-            if !weigh(long, block, missing, par2.How { hands }) { return 1 }
+    provide { digest.C } {
+        let args = std.os.args()
+        if args.len() < 2 { return 2 }
+        if args[0] == "mend" {
+            let memory = if args.len() > 2 { std.num.parse_u64(args[2]) ?? 256 } else { 256 }
+            std.sys.Stdio.eprintln(provide { std.tasks.PoolTasks } { mend_folder(args[1], par2.How { memory: memory * 1_048_576 }) })
+            return 0
         }
-        read_all(long, block, par2.How { hands })
+        let (long, block, hands) = ((std.num.parse_u64(args[0]) ?? 0) * 1_000_000, (std.num.parse_u64(args[1]) ?? 0) * 1_024, if args.len() > 2 { std.num.parse_u64(args[2]) ?? 0 } else { 0 })
+        if long == 0 || block == 0 || long / block > par2.MOST_BLOCKS { return 2 }
+        provide { std.tasks.PoolTasks } {
+            parts_of_it()
+            for missing in [1u64, 10, 100] {
+                if missing >= long / block { continue }
+                if !weigh(long, block, missing, par2.How { hands }) { return 1 }
+            }
+            read_all(long, block, par2.How { hands })
+        }
+        0
     }
-    0
 }
-fn told(what: str, bytes: u64, from: u64) needs { std.sys.Stdio } {
+priv fn told(what: str, bytes: u64, from: u64) needs { std.sys.Stdio } {
     let ns = std.num.max(1, std.perf.now_ns() - from)
     std.sys.Stdio.eprintln("${bytes / (ns / 1_000 + 1)} MB/s  $what (${ns / 1_000_000} ms)")
 }
 
-fn noise(n: u64) -> Vec<u8> {
+priv fn noise(n: u64) -> Vec<u8> {
     let rng = std.rand.seeded(7)
     let out: Vec<u8> = Vec.with_capacity(n + 8)
     while out.len() < n { out.push_u64_le(rng.next()) }
@@ -39,7 +41,7 @@ fn noise(n: u64) -> Vec<u8> {
 }
 
 /// What one processor does with what lies close to it.
-fn parts_of_it() needs { std.sys.Stdio } {
+priv fn parts_of_it() needs { digest.C, std.sys.Stdio } {
     let b = noise(1_048_576)
     let n: u64 = 400
     let at = std.perf.now_ns()
@@ -56,23 +58,23 @@ fn parts_of_it() needs { std.sys.Stdio } {
     told("the CRC-32 of a window, one byte after the other", n * b.len(), at)
     at = std.perf.now_ns()
     let few = b.slice(0, 32_768)
-    for _ in 0..n * 100 { for s in 0..32u64 { par2.turn(mut few[s * 1_024..(s + 1) * 1_024]) } }
+    for _ in 0..n * 100 { for s in 0..32 { par2.turn(mut few[s * 1_024..(s + 1) * 1_024]) } }
     told("words into planes", n * 100 * few.len(), at)
     let sums: Vec<u8> = Vec.filled(16_384, 0)
     at = std.perf.now_ns()
-    for _ in 0..n * 100 { for s in 0..32u64 { par2.sum_up(few.view_of()[s * 1_024..(s + 1) * 1_024], mut sums[s % 4 * 4_096..(s % 4 + 1) * 4_096]) } }
+    for _ in 0..n * 100 { for s in 0..32 { par2.sum_up(few.view_of()[s * 1_024..(s + 1) * 1_024], mut sums[s % 4 * 4_096..(s % 4 + 1) * 4_096]) } }
     told("planes into sums", n * 100 * few.len(), at)
     let (picker, picks): (par2.Picker, Vec<u16>) = (par2.Picker.new(), Vec.filled(256, 0))
-    for i in 0..4u64 { picker.pick(i, 0x1234 + i.to_u16(), mut picks) }
+    for i in 0..4 { picker.pick(i, 0x1234 + i.to_u16(), mut picks) }
     at = std.perf.now_ns()
-    for _ in 0..n * 400 { for s in 0..32u64 { par2.add_up(sums, picks, mut few[s * 1_024..(s + 1) * 1_024]) } }
+    for _ in 0..n * 400 { for s in 0..32 { par2.add_up(sums, picks, mut few[s * 1_024..(s + 1) * 1_024]) } }
     told("sums into missing blocks, for each of those", n * 400 * few.len() * 4, at)
     std.sys.Stdio.eprintln("      (${sum & 1}${few[0] & 1})")
 }
 
 /// The film, and the recovery blocks behind each other.
-struct Film { block: u64, like: Vec<u8>, bytes: u64, volume: Vec<u8> }
-layer par2.Bytes.Film(f: Film, aside: std.sync.Shared<std.sync.Mutex<Vec<u8>>>): par2.Bytes {
+priv struct Film { priv block: u64, priv like: Vec<u8>, priv bytes: u64, priv volume: Vec<u8> }
+pub layer par2.Bytes.Film(f: Film, aside: std.sync.Shared<std.sync.Mutex<Vec<u8>>>): par2.Bytes {
     fn piece(name: str, at: u64, n: u64) -> Vec<u8> {
         if name == "volume" { return f.volume.slice(at, at + n) }
         if name.starts_with(".par2") { return std.sync.Shared.with_mutex(aside) { mut a => a.slice(at, at + n) } }
@@ -94,7 +96,7 @@ layer par2.Bytes.Film(f: Film, aside: std.sync.Shared<std.sync.Mutex<Vec<u8>>>):
     }
 }
 /// Nobody keeps what comes out, only what has to wait until all of it is there.
-layer par2.Folder.Nowhere(aside: std.sync.Shared<std.sync.Mutex<Vec<u8>>>): par2.Folder {
+pub layer par2.Folder.Nowhere(aside: std.sync.Shared<std.sync.Mutex<Vec<u8>>>): par2.Folder {
     fn create(name: str, bytes: u64) -> () { if name.starts_with(".par2") { std.sync.Shared.with_mutex(aside) { mut a => a.resize_u8(bytes, 0) } } }
     fn put(name: str, at: u64, bytes: [u8]) -> () { if name.starts_with(".par2") { std.sync.Shared.with_mutex(aside) { mut a => a.copy_from_slice(at, bytes, 0, bytes.len) } } }
     fn flush(name: str) -> () {}
@@ -102,12 +104,12 @@ layer par2.Folder.Nowhere(aside: std.sync.Shared<std.sync.Mutex<Vec<u8>>>): par2
     fn remove(name: str) -> () {}
 }
 
-fn numbered(like: Vec<u8>, k: u64) -> Vec<u8> {
+priv fn numbered(like: Vec<u8>, k: u64) -> Vec<u8> {
     let out = like.clone()
     out.put_u64_le(0, k)
     out
 }
-fn set_of(long: u64, block: u64, missing: Vec<u64>) -> (Film, par2.Set) {
+priv fn set_of(long: u64, block: u64, missing: Vec<u64>) -> (Film, par2.Set) needs { digest.C } {
     let film = Film { block, like: noise(block), bytes: long / block * block, volume: [] }
     let n = film.bytes / block
     let rest = std.hash.crc32(film.like.view_of()[8..])
@@ -129,7 +131,7 @@ fn set_of(long: u64, block: u64, missing: Vec<u64>) -> (Film, par2.Set) {
         for k in 0..n {
             let share = f.share(by[k], e.to_u16())
             all = all ^ share
-            for w in 0..4u64 { front[w] = front[w] ^ f.times(share, (k >> w * 16 & 0xFFFF).to_u16()) }
+            for w in 0..4 { front[w] = front[w] ^ f.times(share, (k >> w * 16 & 0xFFFF).to_u16()) }
         }
         let head: Vec<u8> = []
         head.push_u64_le(none.low)
@@ -147,7 +149,7 @@ fn set_of(long: u64, block: u64, missing: Vec<u64>) -> (Film, par2.Set) {
     (film, set)
 }
 
-fn weigh(long: u64, block: u64, n: u64, how: par2.How) -> bool needs { std.sys.Stdio, std.tasks.Tasks } {
+priv fn weigh(long: u64, block: u64, n: u64, how: par2.How) -> bool needs { digest.C, std.sys.Stdio, std.tasks.Tasks } {
     let blocks = long / block
     let missing: Vec<u64> = [7 + i * ((blocks - 8) / n) for i in 0..n]
     let (film, set) = set_of(long, block, missing)
@@ -160,7 +162,7 @@ fn weigh(long: u64, block: u64, n: u64, how: par2.How) -> bool needs { std.sys.S
         at += some
     }
     if block < 716_800 { pieces = pieces.filter({ p => !missing.any({ k => k * block < p.at + p.bytes && (k + 1) * block > p.at }) }) }
-    let (aside, well) = (std.sync.Shared.new_mutex(Vec.new<u8>()), false)
+    let (aside, well) = (std.sync.Shared.new_mutex<Vec<u8>>([]), false)
     provide { par2.Bytes.Film(film, aside), par2.Folder.Nowhere(aside), par2.Watch.Nobody } {
         try {
             let from = std.perf.now_ns()
@@ -181,11 +183,11 @@ fn weigh(long: u64, block: u64, n: u64, how: par2.How) -> bool needs { std.sys.S
     std.sync.Shared.release_mutex(move aside)
     well
 }
-fn read_all(long: u64, block: u64, how: par2.How) needs { std.sys.Stdio, std.tasks.Tasks } {
+priv fn read_all(long: u64, block: u64, how: par2.How) needs { digest.C, std.sys.Stdio, std.tasks.Tasks } {
     let (film, set) = set_of(long / 4, block, [])
     let n = film.bytes / block
     for k in 0..n { set.files[0].sums[k].md5 = par2.md5(numbered(film.like, k)) }
-    let aside = std.sync.Shared.new_mutex(Vec.new<u8>())
+    let aside = std.sync.Shared.new_mutex<Vec<u8>>([])
     provide { par2.Bytes.Film(film, aside), par2.Watch.Nobody } {
         let from = std.perf.now_ns()
         let l: Option<par2.Look> = try par2.look(set, [par2.There { name: "film.mkv", bytes: film.bytes }], how)

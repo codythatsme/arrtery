@@ -4,7 +4,7 @@
 namespace store.kill
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { std.tasks.PoolTasks, native.C } {
+    provide { digest.C, store.Hashed, std.tasks.PoolTasks, native.C } {
         let args = std.os.args()
         try {
             provide { native.Db.Open(args[0], .{}), store.DbDownloads } {
@@ -22,18 +22,18 @@ pub fn main() -> u8 needs { std.sys.Host } {
     }
 }
 
-const UNITS: u64 = 6
+priv const UNITS: u64 = 6
 
-fn write() needs { native.Db, core.DownloadStore, std.sys.Stdio, std.tasks.Tasks } fails { native.DbError } {
+priv fn write() needs { native.Db, core.DownloadStore, std.sys.Stdio, std.tasks.Tasks } fails { native.DbError } {
     native.write { mut tx =>
         tx.run(sql"INSERT OR IGNORE INTO title(id, kind, lead, added) VALUES (1, 'show', '', 1)")?
-        for id in 1u64..=UNITS { tx.run(sql"INSERT OR IGNORE INTO unit(id, title) VALUES ($id, 1)")? }
+        for id in 1..=UNITS { tx.run(sql"INSERT OR IGNORE INTO unit(id, title) VALUES ($id, 1)")? }
     }?
     let _ = all { lane(0), lane(1) }
 }
 
 /// Both lanes want the same units, so they are in each other's way all the time.
-fn lane(which: u64) needs { core.DownloadStore, std.sys.Stdio } {
+priv fn lane(which: u64) needs { core.DownloadStore, std.sys.Stdio } {
     let turn: u64 = which
     let payload = arrtery.Payload { kind: "text/x-kill", body: Vec.filled(2_000, 7), prints: [] }
     try {
@@ -54,8 +54,8 @@ fn lane(which: u64) needs { core.DownloadStore, std.sys.Stdio } {
         std.sys.IoError { .. } => std.sys.Stdio.eprintln("nobody listens")
     }
 }
-fn push_on(id: core.DownloadId) needs { core.DownloadStore, std.sys.Stdio } fails { arrtery.Problem, std.sys.IoError } {
-    for stage in [core.Stage.Held, core.Stage.Held, core.Stage.Leaving { how: .Bad { fault_kind: .Damaged } }, core.Stage.Closed { how: .Bad { fault_kind: .Damaged } }] {
+priv fn push_on(id: core.DownloadId) needs { core.DownloadStore, std.sys.Stdio } fails { arrtery.Problem, std.sys.IoError } {
+    for stage in [core.Stage.Held, .Held, .Leaving { how: .Bad { fault_kind: .Damaged } }, .Closed { how: .Bad { fault_kind: .Damaged } }] {
         let .Some(o) = core.DownloadStore.get(id)? else { return }
         o.stage = stage
         o.ended = o.made
@@ -63,7 +63,7 @@ fn push_on(id: core.DownloadId) needs { core.DownloadStore, std.sys.Stdio } fail
     }
 }
 
-fn check() needs { native.Db, core.DownloadStore, std.sys.Stdio } fails { native.DbError, arrtery.Problem, std.sys.IoError } {
+priv fn check() needs { native.Db, core.DownloadStore, std.sys.Stdio } fails { native.DbError, arrtery.Problem, std.sys.IoError } {
     let running = core.DownloadStore.running(.None)?
     let whole = native.column<str>(sql"PRAGMA integrity_check")? == ["ok"] && native.column<str>(sql"SELECT \"table\" FROM pragma_foreign_key_check")?.is_empty()
     // Every download came with one line of news, and so did every change. A download that runs has its payload, and no other.
@@ -79,4 +79,4 @@ fn check() needs { native.Db, core.DownloadStore, std.sys.Stdio } fails { native
     }
 }
 
-fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }

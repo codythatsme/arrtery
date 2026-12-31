@@ -7,16 +7,16 @@
 namespace par2
 
 @derive(Eq, Show) pub struct Mended {
-    blocks: u64 = 0                            // so many were worked out
-    files: Vec<str> = []                       // those that were not right before
-    left: Vec<str> = []                        // files that nobody needs any more, such as the pieces of one that was cut up
-    drawn: Vec<str> = []                       // others that blocks were taken out of. They may be more than a copy of a file: an
+    pub blocks: u64 = 0                            // so many were worked out
+    pub files: Vec<str> = []                       // those that were not right before
+    pub left: Vec<str> = []                        // files that nobody needs any more, such as the pieces of one that was cut up
+    pub drawn: Vec<str> = []                       // others that blocks were taken out of. They may be more than a copy of a file: an
                                                // archive that a file of the set lies in has all of its blocks
 }
 
 /// Makes all of it whole. `look`: what `par2.look` said of the same set. When this fails for want of recovery blocks, it
 /// goes on from there with more of them: `set` and `look` know by then what was no good.
-pub fn mend(mut set: Set, mut look: Look, how: How) -> Mended needs { Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
+pub fn mend(mut set: Set, mut look: Look, how: How) -> Mended needs { digest.C, Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
     let made: Vec<str> = []                    // files that are not finished
     errdefer { for name in made.clone() { Folder.remove(name) ?? {} } }
     let found = work_out(mut set, mut look, how, mut made)?
@@ -24,19 +24,19 @@ pub fn mend(mut set: Set, mut look: Look, how: How) -> Mended needs { Bytes, Fol
 }
 
 /// Blocks that were missing, and are not any more.
-struct Found {
-    numbers: Vec<u64> = []
-    tiles: Vec<Vec<u8>> = []                   // where they were worked out
-    parked: str = ""                           // or the file they wait in, one behind the other
-    long: u64 = 0                              // how much of each there is
+priv struct Found {
+    priv numbers: Vec<u64> = []
+    priv tiles: Vec<Vec<u8>> = []                   // where they were worked out
+    priv parked: str = ""                           // or the file they wait in, one behind the other
+    priv long: u64 = 0                              // how much of each there is
 }
 /// Some of one of them.
-fn Found.piece(f: Found, nth: u64, at: u64, n: u64) -> Vec<u8> needs { Bytes } fails { arrtery.Problem } {
+priv fn Found.piece(f: Found, nth: u64, at: u64, n: u64) -> Vec<u8> needs { Bytes } fails { arrtery.Problem } {
     if f.parked != "" { return Bytes.piece(f.parked, nth * f.long + at, n)? }
     gathered(f.tiles, f.numbers.len(), nth, at, n)
 }
 /// `n` bytes of one missing block out of the tiles.
-fn gathered(tiles: Vec<Vec<u8>>, missing: u64, nth: u64, from: u64, n: u64) -> Vec<u8> {
+priv fn gathered(tiles: Vec<Vec<u8>>, missing: u64, nth: u64, from: u64, n: u64) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(n)
     let at = from
     while at < from + n {
@@ -50,7 +50,7 @@ fn gathered(tiles: Vec<Vec<u8>>, missing: u64, nth: u64, from: u64, n: u64) -> V
 }
 
 /// A name that nothing has.
-fn unused(name: str, look: Look, made: Vec<str>) -> str {
+priv fn unused(name: str, look: Look, made: Vec<str>) -> str {
     let n: u64 = 0
     loop {
         let one = if n == 0 { "$name.mending" } else { "$name.mending$n" }
@@ -59,7 +59,7 @@ fn unused(name: str, look: Look, made: Vec<str>) -> str {
     }
 }
 
-fn work_out(mut set: Set, mut look: Look, how: How, mut made: Vec<str>) -> Found needs { Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
+priv fn work_out(mut set: Set, mut look: Look, how: How, mut made: Vec<str>) -> Found needs { digest.C, Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
     let blocks = blocks_of(set)
     let f = Field.new()
     let by = constants(blocks.len())
@@ -69,9 +69,9 @@ fn work_out(mut set: Set, mut look: Look, how: How, mut made: Vec<str>) -> Found
         let missing: Vec<u64> = [i for i in 0..blocks.len() if look.spots[i] is .None]
         if missing.is_empty() { return Found {} }
         let n = missing.len()
-        if !set.is_clear() { fail Unmendable.Lacking { missing: n, spare: 0 } }
+        if !set.is_clear() { fail .Lacking { missing: n, spare: 0 } }
         // The table that says how to do it grows with the square of them.
-        if n * n * 2 > std.num.max(how.memory, 1_048_576) { fail Unmendable.TooMuch { missing: n } }
+        if n * n * 2 > std.num.max(how.memory, 1_048_576) { fail .TooMuch { missing: n } }
         let c = choose(mut set, f, [by[i] for i in missing], hands)?
         let job = Job { missing, spares: [set.spare[i].clone() for i in c.spares], mixer: Mixer.new(f, c.recipe, c.exponents), hands, memory: how.memory }
         if job.run(set, mut look, blocks, by, mut made)? is .Some(found) { return found }
@@ -79,7 +79,7 @@ fn work_out(mut set: Set, mut look: Look, how: How, mut made: Vec<str>) -> Found
 }
 
 /// Recovery blocks that are whole and say enough together.
-fn choose(mut set: Set, f: Field, missing: Vec<u16>, hands: u64) -> Chosen needs { Bytes, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
+priv fn choose(mut set: Set, f: Field, missing: Vec<u16>, hands: u64) -> Chosen needs { digest.C, Bytes, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
     let n = missing.len()
     let (good, seen): (Vec<u64>, Vec<bool>) = ([], Vec.filled(ELEMENTS + 1, false))
     let next: u64 = 0
@@ -101,23 +101,23 @@ fn choose(mut set: Set, f: Field, missing: Vec<u16>, hands: u64) -> Chosen needs
             }
             Watch.went(.Mending, 0, 1)?
         }
-        if good.len() < n { fail Unmendable.Lacking { missing: missing.len(), spare: std.num.min(good.len(), missing.len() - 1) } }
+        if good.len() < n { fail .Lacking { missing: missing.len(), spare: std.num.min(good.len(), missing.len() - 1) } }
         let exponents = [set.spare[i].exponent for i in good]
         if solve(f, missing, exponents, hands) is .Some(r) { return Chosen { recipe: r, spares: [good[t] for t in r.takes], exponents } }
         // They say the same thing twice.
-        if next >= set.spare.len() { fail Unmendable.Lacking { missing: missing.len(), spare: missing.len() - 1 } }
+        if next >= set.spare.len() { fail .Lacking { missing: missing.len(), spare: missing.len() - 1 } }
         n += 1
     }
 }
-struct Chosen { recipe: Recipe, spares: Vec<u64>, exponents: Vec<u16> }
+priv struct Chosen { priv recipe: Recipe, priv spares: Vec<u64>, priv exponents: Vec<u16> }
 
-fn are_whole(set: Set, some: Vec<u64>, hands: u64) -> Vec<bool> needs { Bytes, std.tasks.Tasks } fails { arrtery.Problem } {
+priv fn are_whole(set: Set, some: Vec<u64>, hands: u64) -> Vec<bool> needs { digest.C, Bytes, std.tasks.Tasks } fails { arrtery.Problem } {
     let out: Vec<bool> = []
     let all = provide { Hands(hands) } { std.tasks.par_map_dynamic(some, 1) { i => try spare_is_whole(set, i) } }
     for one in move all { match move one { .Ok(yes) => out.push(yes), .Err(s) => fail s } }
     out
 }
-fn spare_is_whole(set: Set, i: u64) -> bool needs { Bytes } fails { arrtery.Problem } {
+priv fn spare_is_whole(set: Set, i: u64) -> bool needs { digest.C, Bytes } fails { arrtery.Problem } {
     let x = set.spare[i]
     // Its checksum begins in the middle of what stands in front of it.
     let (at, to) = (x.at - 36, x.at + set.block)
@@ -132,16 +132,16 @@ fn spare_is_whole(set: Set, i: u64) -> bool needs { Bytes } fails { arrtery.Prob
     h.mark() == x.mark
 }
 
-struct Job { missing: Vec<u64>, spares: Vec<Spare>, mixer: Mixer, hands: u64, memory: u64 }
+priv struct Job { priv missing: Vec<u64>, priv spares: Vec<Spare>, priv mixer: Mixer, priv hands: u64, priv memory: u64 }
 
 /// Reads everything once and works out what is missing. None when some of what it read was not what it should be: then
 /// `look` knows.
-fn Job.run(j: Job, set: Set, mut look: Look, blocks: Vec<Block>, by: Vec<u16>, mut made: Vec<str>) -> Option<Found> needs { Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
+priv fn Job.run(j: Job, set: Set, mut look: Look, blocks: Vec<Block>, by: Vec<u16>, mut made: Vec<str>) -> Option<Found> needs { digest.C, Bytes, Folder, Watch, std.tasks.Tasks } fails { Unmendable, arrtery.Problem, Stopped } {
     let n = j.missing.len()
     // What nobody has read yet is read to its end, to know that it is right. Otherwise what lies behind the end of the
     // longest missing one does not matter, but whole words do: half of one says nothing about either half of the answer.
-    let all_sure = look.spots.all({ s => match s { .Some(p) => p.sure, .None => true } })
-    let reach = if all_sure { j.missing.fold(0u64, { (most: u64, b: u64) -> u64 => std.num.max(most, (blocks[b].long + 3) / 4 * 4) }) } else { set.block }
+    let all_sure = look.spots.all({ s => !(s is .Some(p) && !p.sure) })
+    let reach = if all_sure { j.missing.fold(0, { (most: u64, b: u64) -> u64 => std.num.max(most, (blocks[b].long + 3) / 4 * 4) }) } else { set.block }
     let sources = look.sources.clone()
     let inputs: Vec<Input> = []
     for b in 0..blocks.len() { if look.spots[b] is .Some(p) { inputs.push(Input { source: p.source, at: p.at, long: std.num.min(reach, blocks[b].long), goes: .Block { number: b, constant: by[b] } }) } }
@@ -191,7 +191,7 @@ fn Job.run(j: Job, set: Set, mut look: Look, blocks: Vec<Block>, by: Vec<u16>, m
         }
         if right {
             j.turn_back(mut tiles)
-            marks = j.added(marks, tiles, [std.num.min(now, blocks[b].long - std.num.min(at, blocks[b].long)) for b in j.missing])
+            marks = j.added(marks, tiles, [std.num.min(now, blocks[b].long.saturating_sub(at)) for b in j.missing])
             if found.parked == "" { found.tiles = move tiles } else {
                 for k in 0..n { Folder.put(found.parked, k * reach + at, gathered(tiles, n, k, 0, now))? }
             }
@@ -202,32 +202,32 @@ fn Job.run(j: Job, set: Set, mut look: Look, blocks: Vec<Block>, by: Vec<u16>, m
         if found.parked != "" { Folder.remove(found.parked)? }
         return .None
     }
-    if !proven(set, blocks, found, marks)? { fail Unmendable.Unsound }
+    if !proven(set, blocks, found, marks)? { fail .Unsound }
     .Some(found)
 }
 /// Nothing yet, for so many bytes of each missing block.
-fn Job.tiles(j: Job, stretch: u64) -> Vec<Vec<u8>> {
+priv fn Job.tiles(j: Job, stretch: u64) -> Vec<Vec<u8>> {
     let all = strips((stretch + 1) / 2)
-    [Vec.filled(std.num.min(TILE, all - i * TILE) * j.missing.len() * STRIP, 0u8) for i in 0..all / TILE + (if all % TILE > 0 { 1 } else { 0 })]
+    [Vec.filled(std.num.min(TILE, all - i * TILE) * j.missing.len() * STRIP, 0) for i in 0..all / TILE + (if all % TILE > 0 { 1 } else { 0 })]
 }
-fn Job.stir_in(j: Job, b: Batch, some: [Input], mut tiles: Vec<Vec<u8>>) -> () needs { std.tasks.Tasks } {
+priv fn Job.stir_in(j: Job, b: Batch, some: [Input], mut tiles: Vec<Vec<u8>>) -> () needs { std.tasks.Tasks } {
     let fours: Vec<u64> = [i * ABREAST for i in 0..some.len / ABREAST + (if some.len % ABREAST > 0 { 1 } else { 0 })]
     provide { Hands(j.hands) } {
         let picks = std.tasks.par_map_dynamic(fours, 1) { i => j.mixer.picks(some[i..std.num.min(i + ABREAST, some.len)]) }
         std.tasks.par_for_chunks_mut(mut tiles, 1) { i, mut one => stir(b, picks, i * TILE, j.missing.len(), mut one[0]) }
     }
 }
-fn Job.turn_back(j: Job, mut tiles: Vec<Vec<u8>>) -> () needs { std.tasks.Tasks } {
+priv fn Job.turn_back(j: Job, mut tiles: Vec<Vec<u8>>) -> () needs { std.tasks.Tasks } {
     provide { Hands(j.hands) } {
         std.tasks.par_for_chunks_mut(mut tiles, 1) { _, mut one => for s in 0..one[0].len() / STRIP { turn(mut one[0][s * STRIP..(s + 1) * STRIP]) } }
     }
 }
 /// The MD5 of each missing block goes on with these bytes of it.
-fn Job.added(j: Job, marks: Vec<Md5>, tiles: Vec<Vec<u8>>, long: Vec<u64>) -> Vec<Md5> needs { std.tasks.Tasks } {
+priv fn Job.added(j: Job, marks: Vec<Md5>, tiles: Vec<Vec<u8>>, long: Vec<u64>) -> Vec<Md5> needs { digest.C, std.tasks.Tasks } {
     let all: Vec<u64> = [i for i in 0..marks.len()]
     provide { Hands(j.hands) } { std.tasks.par_map_dynamic(all, 1) { i => with_stretch(marks[i], tiles, marks.len(), i, long[i]) } }
 }
-fn with_stretch(before: Md5, tiles: Vec<Vec<u8>>, missing: u64, nth: u64, long: u64) -> Md5 {
+priv fn with_stretch(before: Md5, tiles: Vec<Vec<u8>>, missing: u64, nth: u64, long: u64) -> Md5 needs { digest.C } {
     let h = before.clone()
     let at: u64 = 0
     while at < long {
@@ -239,7 +239,7 @@ fn with_stretch(before: Md5, tiles: Vec<Vec<u8>>, missing: u64, nth: u64, long: 
 }
 
 /// Whether what came out is what the set says it should be.
-fn proven(set: Set, blocks: Vec<Block>, found: Found, marks: Vec<Md5>) -> bool needs { Bytes } fails { arrtery.Problem } {
+priv fn proven(set: Set, blocks: Vec<Block>, found: Found, marks: Vec<Md5>) -> bool needs { digest.C, Bytes } fails { arrtery.Problem } {
     let k: u64 = 0
     while k < found.numbers.len() {
         let b = blocks[found.numbers[k]]
@@ -274,14 +274,14 @@ fn proven(set: Set, blocks: Vec<Block>, found: Found, marks: Vec<Md5>) -> bool n
 // ---- where it goes
 
 /// Puts every file where it belongs.
-fn place(set: Set, look: Look, found: Found, mut made: Vec<str>) -> Mended needs { Bytes, Folder, Watch } fails { arrtery.Problem, Stopped } {
+priv fn place(set: Set, look: Look, found: Found, mut made: Vec<str>) -> Mended needs { Bytes, Folder, Watch } fails { arrtery.Problem, Stopped } {
     let blocks = blocks_of(set)
     let nth: Vec<Option<u64>> = Vec.filled(blocks.len(), .None)
     for k in 0..found.numbers.len() { nth[found.numbers[k]] = .Some(k) }
     let out = Mended { blocks: found.numbers.len() }
     let names: Vec<(str, str)> = []            // what is there now, and what it is to be called
     let (homes, taken) = (homes_of(set, look, blocks, nth), Vec.filled(look.sources.len(), false))
-    let (done, all_of) = (0u64, 0u64)
+    let (done, all_of): (u64, u64) = (0, 0)
     for i in 0..set.files.len() { if homes[i] is .None { all_of += set.files[i].bytes } }
     // Those that are put together come first, because they may take something out of the others.
     for i in 0..set.files.len() {
@@ -292,7 +292,7 @@ fn place(set: Set, look: Look, found: Found, mut made: Vec<str>) -> Mended needs
         made.push(name.clone())
         for k in 0..f.blocks {
             let b = blocks[f.first + k]
-            let (at, crc) = (0u64, 0u32)
+            let (at, crc): (u64, u32) = (0, 0)
             while at < b.long {
                 let n = std.num.min(GULP / 4, b.long - at)
                 let some = match nth[f.first + k] {
@@ -319,7 +319,7 @@ fn place(set: Set, look: Look, found: Found, mut made: Vec<str>) -> Mended needs
         for k in 0..f.blocks {
             let .Some(m) = nth[f.first + k] else { continue }
             let b = blocks[f.first + k]
-            let (at, crc) = (0u64, 0u32)
+            let (at, crc): (u64, u32) = (0, 0)
             while at < b.long {
                 let n = std.num.min(GULP / 4, b.long - at)
                 let some = found.piece(m, at, n)?
@@ -358,7 +358,7 @@ pub fn put_names_right(set: Set, look: Look) -> () needs { Folder } fails { arrt
     rename_all(names, look, mut made)?
 }
 /// For each file the one that only needs a few blocks put into it, or another name, or nothing.
-fn homes_of(set: Set, look: Look, blocks: Vec<Block>, nth: Vec<Option<u64>>) -> Vec<Option<u64>> {
+priv fn homes_of(set: Set, look: Look, blocks: Vec<Block>, nth: Vec<Option<u64>>) -> Vec<Option<u64>> {
     let out: Vec<Option<u64>> = []
     for f in set.files {
         let home: Option<u64> = .None
@@ -378,7 +378,7 @@ fn homes_of(set: Set, look: Look, blocks: Vec<Block>, nth: Vec<Option<u64>>) -> 
     out
 }
 /// Files may have swapped their names. Whatever has a name that another one is to get goes out of its way first.
-fn rename_all(names: Vec<(str, str)>, look: Look, mut made: Vec<str>) -> () needs { Folder } fails { arrtery.Problem } {
+priv fn rename_all(names: Vec<(str, str)>, look: Look, mut made: Vec<str>) -> () needs { Folder } fails { arrtery.Problem } {
     let from = [n.0.clone() for n in names]
     for i in 0..names.len() {
         for k in i + 1..names.len() {

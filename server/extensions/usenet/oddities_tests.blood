@@ -2,11 +2,11 @@
 /// folder that is handed over.
 namespace usenet
 
-@derive(std.Json) struct Oddity { what: str, files: Vec<str>, gone: Vec<str>, said: str, there: Option<Vec<str>>, room: u64 }
+@derive(std.Json) priv struct Oddity { priv what: str, priv files: Vec<str>, priv gone: Vec<str>, priv said: str, priv there: Option<Vec<str>>, priv room: u64 }
 
 /// What came of it, as `said` and `there` have it. `free`: so much room there is on the disk. `want`: what should be said. That
 /// is waited for, and on a machine with much else to do it takes as long as it takes.
-fn made_of(files: Vec<(str, Vec<u8>)>, gone: Vec<str>, free: u64, want: str) -> (str, Vec<str>) needs { std.sys.Clock, std.tasks.Tasks } {
+priv fn made_of(files: Vec<(str, Vec<u8>)>, gone: Vec<str>, free: u64, want: str) -> (str, Vec<str>) needs { digest.C, std.sys.Clock, std.tasks.Tasks } {
     let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
     if free > 0 { std.sync.Shared.with_mutex(disk) { mut d => { d.free = free } } }
     let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", files, 3_000, OLD) }
@@ -18,7 +18,7 @@ fn made_of(files: Vec<(str, Vec<u8>)>, gone: Vec<str>, free: u64, want: str) -> 
     there.sort()
     (said, there)
 }
-fn handed_over(d: arrtery.MockDisk) -> Vec<str> {
+priv fn handed_over(d: arrtery.MockDisk) -> Vec<str> {
     let (out, top): (Vec<str>, str) = ([], "Work/Paper Lanterns.[k1-1]/")
     for n in d.names() {
         if !n.starts_with(top) { continue }
@@ -28,7 +28,7 @@ fn handed_over(d: arrtery.MockDisk) -> Vec<str> {
     out
 }
 test "posts that nobody thinks of first come out as they should" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { digest.C, std.sys.Host, std.tasks.PoolTasks } {
         let folder = std.r#test.TempDir.with_prefix("arrtery-oddities")?
         defer folder.close()?
         let worker = std.sys.command("node")

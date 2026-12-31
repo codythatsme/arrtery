@@ -9,15 +9,15 @@
 namespace usenet.weigh
 
 /// As large as most are today.
-const ARTICLE: u64 = 716_800
-fn rate(bytes: u64, ns: u64) -> str { "${bytes * 1_000 / std.num.max(ns, 1)} MB/s" }
-fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+priv const ARTICLE: u64 = 716_800
+priv fn rate(bytes: u64, ns: u64) -> str { "${bytes * 1_000 / std.num.max(ns, 1)} MB/s" }
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
 
-fn text_of(raw: Vec<u8>) -> Vec<u8> { yenc.write(yenc.Piece { name: "film.part01.rar", size: raw.len(), number: 1, of: 1, bytes: raw.len() }, raw, 128) }
+priv fn text_of(raw: Vec<u8>) -> Vec<u8> { yenc.write(yenc.Piece { name: "film.part01.rar", size: raw.len(), number: 1, of: 1, bytes: raw.len() }, raw, 128) }
 /// Reads one article as it comes off a line, and hands on what is in it. Answers how much that was.
-fn read_one(text: Vec<u8>, mut palm: Vec<u8>, sheet: Option<arrtery.OpenFile>, at: u64) -> u64 needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn read_one(text: Vec<u8>, mut palm: Vec<u8>, sheet: Option<arrtery.OpenFile>, at: u64) -> u64 needs { arrtery.Workspace } fails { arrtery.Problem } {
     let r = yenc.Reader.new()
-    let (from, made, wrote) = (0u64, 0u64, 0u64)
+    let (from, made, wrote): (u64, u64, u64) = (0, 0, 0)
     while from < text.len() && !r.is_over() {
         let end = std.num.min(text.len(), from + 65_536)
         while from < end && !r.is_over() {
@@ -35,13 +35,13 @@ fn read_one(text: Vec<u8>, mut palm: Vec<u8>, sheet: Option<arrtery.OpenFile>, a
     if r.trouble() is .Some(t) { fail arrtery.Problem { cause: .Unclear, said: t.said.clone() } }
     wrote
 }
-fn some_of(text: Vec<u8>, sheet: Option<arrtery.OpenFile>, first: u64, n: u64) -> u64 needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn some_of(text: Vec<u8>, sheet: Option<arrtery.OpenFile>, first: u64, n: u64) -> u64 needs { arrtery.Workspace } fails { arrtery.Problem } {
     let palm: Vec<u8> = Vec.filled(262_144, 0)
-    let all = 0u64
+    let all: u64 = 0
     for i in 0..n { all += read_one(text, mut palm, sheet, (first + i) * ARTICLE)? }
     all
 }
-fn memory(mb: u64) needs { std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks, arrtery.Workspace } fails { arrtery.Problem } {
+priv fn memory(mb: u64) needs { std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks, arrtery.Workspace } fails { arrtery.Problem } {
     let text = text_of(std.sys.Random.bytes(ARTICLE) ?? [])
     let n = std.num.max(mb * 1_000_000 / ARTICLE, 4)
     let spot = arrtery.WorkPath { shelf: .Work, path: "weighed" }
@@ -53,12 +53,15 @@ fn memory(mb: u64) needs { std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tas
             let all = std.tasks.par_map([ i for i in 0..hands ], { h => (try some_of(text, sheet, h * each, each)).ok() ?? 0 })
             let took = std.sys.Clock.now() - began
             say("$hands at once, ${if writes { "decoded, summed and written" } else { "decoded and summed" }}: ${rate(all.fold(0u64, { a, x => a + x }), took)}")
-            if sheet is .Some(s) { arrtery.Workspace.close(s); arrtery.Workspace.remove(spot)? }
+            if sheet is .Some(s) {
+                arrtery.Workspace.close(s)
+                arrtery.Workspace.remove(spot)?
+            }
         }
     }
 }
 
-fn fetch(folder: str) -> str needs { arrtery.Downloader, std.sys.Clock, std.sys.Fs, std.tasks.Tasks, std.sys.Stdio } {
+priv fn fetch(folder: str) -> str needs { arrtery.Downloader, std.sys.Clock, std.sys.Fs, std.tasks.Tasks, std.sys.Stdio } {
     scope {
         let work = fork { arrtery.Downloader.work() }
         let r: str = try {
@@ -66,7 +69,7 @@ fn fetch(folder: str) -> str needs { arrtery.Downloader, std.sys.Clock, std.sys.
             let bytes = nzb.read(body).bytes()
             let began = std.sys.Clock.now()
             arrtery.Downloader.put(arrtery.Download { id: "w1-1", title: "Weighed", payload: arrtery.Payload { kind: nzb.KIND.clone(), body, prints: [], bytes } })?
-            let (last, came) = ("", 0u64)
+            let (last, came): (str, u64) = ("", 0)
             while last != "Done" && !last.starts_with("failed") {
                 std.sys.Clock.sleep(std.time.millis(20))
                 let v = arrtery.Downloader.look()?
@@ -86,11 +89,14 @@ fn fetch(folder: str) -> str needs { arrtery.Downloader, std.sys.Clock, std.sys.
     }
 }
 
-fn nothing(seconds: u64) needs { arrtery.Downloader, std.sys.Clock, std.tasks.Tasks } {
+priv fn nothing(seconds: u64) needs { arrtery.Downloader, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio } {
     scope {
         let work = fork { arrtery.Downloader.work() }
         // The core looks every fifty seconds when there is nothing to look for.
-        for i in 0..seconds { if i % 50 == 0 { let _: Option<arrtery.DownloaderView> = try arrtery.Downloader.look() }; std.sys.Clock.sleep(std.time.seconds(1)) }
+        for i in 0..seconds {
+            if i % 50 == 0 && (try arrtery.Downloader.look()) is .Err(e) { say("Poll failed: ${e.cause}") }
+            std.sys.Clock.sleep(std.time.seconds(1))
+        }
         std.tasks.Task.cancel<(), std.tasks.NoError>(move work)
     }
 }
@@ -101,7 +107,10 @@ pub fn main() -> u8 needs { std.sys.Host } {
     provide { native.C, std.tasks.PoolTasks } {
         if a[0] == "memory" {
             let folder = std.sys.Env.var("TMPDIR") ?? "/tmp"
-            provide { native.WorkspaceFolders(folder, folder) } { try { memory(std.num.parse_u64(a.get(1) ?? "500") ?? 500)? } catch { arrtery.Problem { said, .. } => { say(said); return 1 } } }
+            provide { native.WorkspaceFolders(folder, folder) } { try { memory(std.num.parse_u64(a.get(1) ?? "500") ?? 500)? } catch { arrtery.Problem { said, .. } => {
+                say(said)
+                return 1
+            } } }
             return 0
         }
         if a[0] == "idle" && a.len() > 2 {

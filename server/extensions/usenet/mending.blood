@@ -3,14 +3,14 @@
 namespace usenet
 
 /// So much of a disk is left alone, whatever happens.
-const SPARE_ROOM: u64 = 1_000_000_000
+priv const SPARE_ROOM: u64 = 1_000_000_000
 /// How much there may be written to it. Of a small one a twentieth is left.
-fn left_on(r: arrtery.DiskSpace) -> u64 { r.free - std.num.min(r.free, std.num.min(SPARE_ROOM, r.all / 20)) }
+priv fn left_on(r: arrtery.DiskSpace) -> u64 { r.free.saturating_sub(std.num.min(SPARE_ROOM, r.all / 20)) }
 /// What repairing may hold in memory at once.
-const MEMORY: u64 = 134_217_728
+priv const MEMORY: u64 = 134_217_728
 
 /// How it ended.
-enum End {
+priv enum End {
     Whole { folder: str, size: u64 }
     /// So many more blocks are needed for repairs, how large they are, and which file they are for. `needed`: without them it
     /// is no good. Otherwise it goes on as it is when nobody has any, and what is `torn` is left out.
@@ -21,19 +21,25 @@ enum End {
 }
 /// Mending may take so long, and a second more for each megabyte. Whoever is slower than that by himself has a disk that is of no
 /// use, and somebody who wants to keep us busy for days with a few kilobytes cannot.
-const LONGEST_NS: u64 = 1_800_000_000_000
+priv const LONGEST_NS: u64 = 1_800_000_000_000
 /// `bytes` is what a list says, and that may be any number.
-fn longest_for(bytes: u64) -> u64 { LONGEST_NS + std.num.min(bytes, 1_000_000_000_000_000) / 1_000 * 1_000_000 }
+priv fn longest_for(bytes: u64) -> u64 { LONGEST_NS + std.num.min(bytes, 1_000_000_000_000_000) / 1_000 * 1_000_000 }
 /// Time that nobody asked for in between is not counted: a laptop may have slept.
-const GLANCE_NS: u64 = 10_000_000_000
+priv const GLANCE_NS: u64 = 10_000_000_000
 
 /// Mends and unpacks whatever is ready for it, for as long as there is a shift.
-fn mend_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) needs { arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
+priv fn mend_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<bool>) needs { digest.C, arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
     while board.with({ mut b => !b.closing }) && !std.tasks.scope_cancelled() {
         let next = board.with { mut b => b.to_mend() }
-        if next is .None { std.sys.Clock.sleep(std.time.millis(200)); continue }
+        if next is .None {
+            std.sys.Clock.sleep(std.time.millis(200))
+            continue
+        }
         if next is .Some((key, k)) {
-            if !dare(own, board, key) { ring(bell, 64); continue }
+            if !dare(own, board, key) {
+                ring(bell, 64)
+                continue
+            }
             let end = try { provide { Watched(board, key, longest_for(k.bytes)), Written(own, board, key) } {
                 let end = mend_one(own, k, board, key)?
                 if end is .Stopped && Patience.lost() { End.Bad { fault: arrtery.Fault { fault_kind: .Unfit, said: "Unpacking takes too long" } } } else { end }
@@ -48,9 +54,9 @@ fn mend_for_ever(own: str, board: std.sync.Mutex<Board>, bell: std.sync.Channel<
     }
 }
 /// It goes on while the job is there and nobody told us to stop.
-layer Watched(board: std.sync.Mutex<Board>, key: u64, most_ns: u64): Patience needs { std.sys.Clock } {
-    let spent: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
-    let last: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+priv layer Watched(board: std.sync.Mutex<Board>, key: u64, most_ns: u64): Patience needs { std.sys.Clock } {
+    let spent: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let last: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     fn stop() -> bool {
         let now = std.sys.Clock.now()
         let before = last.swap(now, .SeqCst)
@@ -58,25 +64,31 @@ layer Watched(board: std.sync.Mutex<Board>, key: u64, most_ns: u64): Patience ne
         std.tasks.scope_cancelled() || spent.load(.SeqCst) > most_ns || board.with({ mut b => b.closing || b.find(key) is .None })
     }
     fn lost() -> bool { spent.load(.SeqCst) > most_ns }
-    fn doing(said: str) { board.with { mut b => { if b.find(key) is .Some(i) && b.jobs[i].stage is .Mending { .. } { b.jobs[i].stage = .Mending { doing: said.clone() } } } } }
+    fn doing(said: str) { board.with { mut b => { if b.find(key) is .Some(i) && b.jobs[i].stage is .Mending { b.jobs[i].stage = .Mending { doing: said.clone() } } } } }
 }
-layer Written(own: str, board: std.sync.Mutex<Board>, key: u64): Notebook needs { arrtery.Workspace } {
+priv layer Written(own: str, board: std.sync.Mutex<Board>, key: u64): Notebook needs { arrtery.Workspace } {
     fn write(work: str) -> () fails { arrtery.Problem } {
         // It got further, so whatever ended it before did not lie here.
-        board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].kept.work = work.clone(); b.jobs[i].kept.tries = 1 } } }
+        board.with { mut b => { if b.find(key) is .Some(i) {
+            b.jobs[i].kept.work = work.clone()
+            b.jobs[i].kept.tries = 1
+        } } }
         write_down(own, board, key, "mending")?
     }
 }
 
 /// Written down before anybody touches it, so that the next life knows who was the last one at it.
-fn dare(own: str, board: std.sync.Mutex<Board>, key: u64) -> bool needs { arrtery.Workspace } {
+priv fn dare(own: str, board: std.sync.Mutex<Board>, key: u64) -> bool needs { arrtery.Workspace } {
     let fine = board.with { mut b => b.dared(key) }
     // Without having written it down nobody begins. The disk is in trouble then, and it is tried again.
     let written = (try write_down(own, board, key, "mending")) is .Ok(_)
-    if fine && !written { board.with { mut b => { if b.find(key) is .Some(i) { b.jobs[i].busy = false; b.jobs[i].not_this_time() } } } }
+    if fine && !written { board.with { mut b => { if b.find(key) is .Some(i) {
+        b.jobs[i].busy = false
+        b.jobs[i].not_this_time()
+    } } } }
     fine && written
 }
-fn Board.dared(mut b: Board, key: u64) -> bool {
+pub fn Board.dared(mut b: Board, key: u64) -> bool {
     let i = b.find(key) ?? return false
     // One that was being mended when its list was opened counts once and not twice.
     if !b.jobs[i].unproven { b.jobs[i].kept.tries += 1 }
@@ -89,26 +101,26 @@ fn Board.dared(mut b: Board, key: u64) -> bool {
     false
 }
 /// Nothing came of it, and that was not its fault.
-fn Job.not_this_time(mut j: Job) {
+pub fn Job.not_this_time(mut j: Job) {
     if !j.unproven { return }
     j.unproven = false
-    j.kept.tries -= std.num.min(j.kept.tries, 1)
+    j.kept.tries = j.kept.tries.saturating_sub(1)
     j.unwritten = true
 }
 /// It got somewhere, and did not end us.
-fn Job.proves_itself(mut j: Job) {
+pub fn Job.proves_itself(mut j: Job) {
     j.unproven = false
     j.kept.tries = 0
     j.unwritten = true
 }
-fn settle_end(own: str, board: std.sync.Mutex<Board>, key: u64, end: End) needs { arrtery.Workspace, std.sys.Clock } {
+priv fn settle_end(own: str, board: std.sync.Mutex<Board>, key: u64, end: End) needs { arrtery.Workspace, std.sys.Clock } {
     let now = wall()
     board.with { mut b => b.mended(key, end, now) }
     // When this cannot be written now, whoever keeps watch does it. After a crash it is mended once more, and found whole.
     write_down(own, board, key, "mending") ?? ()
 }
 
-fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End needs { arrtery.Workspace, Patience, Notebook, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Problem } {
+priv fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End needs { digest.C, arrtery.Workspace, Patience, Notebook, std.sys.Clock, std.tasks.Tasks } fails { arrtery.Problem } {
     if board.with({ mut b => b.will_write(key) }) is .None { return .Stopped }
     defer board.with { mut b => b.wrote(key_for(k.id)) }
     let top = coming(own, k.id)
@@ -137,7 +149,7 @@ fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End ne
     now.work = board.with { mut b => if b.find(key) is .Some(i) { b.jobs[i].kept.work.clone() } else { "" } }
     if Patience.stop() { return .Stopped }
     let kept = keep_what_counts(now, top)?
-    if kept is .Bad { .. } { return kept }
+    if kept is .Bad { return kept }
     if kept is .Whole { folder, size } {
         now.folder = folder
         now.size = size
@@ -147,7 +159,7 @@ fn mend_one(own: str, k: Kept, board: std.sync.Mutex<Board>, key: u64) -> End ne
     put_in_place(own, now, top, board)?
 }
 /// Written down first, and then done. Whatever the core changed about the download meanwhile stays as it is.
-fn remember(own: str, board: std.sync.Mutex<Board>, key: u64, k: Kept) needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn remember(own: str, board: std.sync.Mutex<Board>, key: u64, k: Kept) needs { arrtery.Workspace } fails { arrtery.Problem } {
     board.with { mut b => { if b.find(key) is .Some(i) {
         b.jobs[i].kept.touched = k.touched
         b.jobs[i].kept.mended = k.mended
@@ -160,7 +172,7 @@ fn remember(own: str, board: std.sync.Mutex<Board>, key: u64, k: Kept) needs { a
 }
 /// How a download stands, as the board has it, onto the disk. Two may do that at the same time, and then the older word may be
 /// the last. So whoever comes back and finds that the board says something else by now leaves it for the next time.
-fn write_down(own: str, board: std.sync.Mutex<Board>, key: u64, by: str) needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn write_down(own: str, board: std.sync.Mutex<Board>, key: u64, by: str) needs { arrtery.Workspace } fails { arrtery.Problem } {
     let k: Option<Kept> = board.with { mut b => if b.will_write(key) is .Some(i) { .Some(b.jobs[i].kept.clone()) } else { .None } }
     let k = k ?? return
     defer board.with { mut b => b.wrote(key_for(k.id)) }
@@ -180,7 +192,7 @@ fn write_down(own: str, board: std.sync.Mutex<Board>, key: u64, by: str) needs {
 
 /// Every file that lies there. Of those that came as they are, it is known which pieces are right. That goes by their names, so
 /// it does not hold for those that somebody who mends may have given another one, in this life or in the one before.
-fn what_is_there(at: arrtery.WorkPath, board: std.sync.Mutex<Board>, key: u64) -> Vec<par2.There> needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn what_is_there(at: arrtery.WorkPath, board: std.sync.Mutex<Board>, key: u64) -> Vec<par2.There> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let known: std.BTreeMap<str, par2.There> = std.BTreeMap.new()
     let pieces: Vec<par2.There> = board.with { mut b => if b.find(key) is .Some(i) && b.jobs[i].anew { [] } else { b.on(key, []) { mut p => p.pieces() } } }
     let stirred: Vec<str> = board.with { mut b => if b.find(key) is .Some(i) { b.jobs[i].stirred.clone() } else { [] } }
@@ -192,7 +204,7 @@ fn what_is_there(at: arrtery.WorkPath, board: std.sync.Mutex<Board>, key: u64) -
     }
     out
 }
-fn Post.pieces(p: Post) -> Vec<par2.There> {
+pub fn Post.pieces(p: Post) -> Vec<par2.There> {
     let out: Vec<par2.There> = []
     for g in p.files {
         if g.name == "" { continue }
@@ -205,23 +217,23 @@ fn Post.pieces(p: Post) -> Vec<par2.There> {
 
 /// What the sets in order vouch for: the files they describe, by their names and by their sums, and what those were put
 /// together from.
-struct Vouched { names: Vec<str> = [], sums: Vec<par2.Mark> = [] }
-fn Vouched.for_file(v: Vouched, f: par2.File) -> bool { v.sums.contains(f.whole) || v.names.contains(std.text.lower(f.name)) }
+priv struct Vouched { priv names: Vec<str> = [], priv sums: Vec<par2.Mark> = [] }
+priv fn Vouched.for_file(v: Vouched, f: par2.File) -> bool { v.sums.contains(f.whole) || v.names.contains(std.text.lower(f.name)) }
 /// `all`: it is in order, or will be. Otherwise only those count that are right as they are.
-fn Vouched.add(mut v: Vouched, set: par2.Set, look: par2.Look, all: bool) {
+priv fn Vouched.add(mut v: Vouched, set: par2.Set, look: par2.Look, all: bool) {
     for i in 0..set.files.len() {
-        if !all && !(look.files[i] is .Whole | .Named { .. }) { continue }
+        if !all && !(look.files[i] is .Whole | .Named) { continue }
         v.names.push(std.text.lower(set.files[i].name))
         v.sums.push(set.files[i].whole)
         if look.files[i] is .Named { name } { v.names.push(std.text.lower(name)) }
     }
     if !all { return }
     // Those that a set only names cannot be repaired, and whether they are right it says by itself.
-    let others: Vec<str> = [ set.others[i].name.clone() for i in 0..set.others.len() if !(look.others[i] is .Whole | .Named { .. }) ]
+    let others: Vec<str> = [ set.others[i].name.clone() for i in 0..set.others.len() if !(look.others[i] is .Whole | .Named) ]
     for name in drawn_on(look) { if !others.contains(name) { v.names.push(std.text.lower(name)) } }
 }
 /// The files that hold any of its blocks.
-fn drawn_on(look: par2.Look) -> Vec<str> {
+priv fn drawn_on(look: par2.Look) -> Vec<str> {
     let used: Vec<bool> = Vec.filled(look.sources.len(), false)
     for s in look.spots { if s is .Some(spot) { used[spot.source] = true } }
     let out: Vec<str> = []
@@ -230,18 +242,18 @@ fn drawn_on(look: par2.Look) -> Vec<str> {
 }
 
 /// What a check comes to.
-enum Checked { Ends { end: End }, Right { torn: Vec<str> } }
+priv enum Checked { Ends { end: End }, Right { torn: Vec<str> } }
 /// A set that has too little to repair all that it describes, and what it would take.
-struct Short { set: par2.Set, look: par2.Look, end: End }
+priv struct Short { priv set: par2.Set, priv look: par2.Look, priv end: End }
 
 /// Whether all of it is right, and makes it so when it can. Every set is looked at before more is asked for, because one that
 /// is too small may stand beside one that is not. What has a hole in it is right only when a set says so: a film with noughts
 /// in the middle says how long it is and opens like any other.
-fn check(at: arrtery.WorkPath, board: std.sync.Mutex<Board>, key: u64) -> Checked needs { arrtery.Workspace, par2.Bytes, par2.Folder, par2.Watch, std.tasks.Tasks } fails { arrtery.Problem } {
+priv fn check(at: arrtery.WorkPath, board: std.sync.Mutex<Board>, key: u64) -> Checked needs { digest.C, arrtery.Workspace, par2.Bytes, par2.Folder, par2.Watch, std.tasks.Tasks } fails { arrtery.Problem } {
     let how = par2.How { memory: MEMORY }
     let there = what_is_there(at, board, key)?
     let left: Vec<par2.Set> = par2.read_sets(there)?.filter({ s => s.is_clear() })
-    let (alone, vouched, some, short) = (left.len() < 2, Vouched {}, false, Vec.new<Short>())
+    let (alone, vouched, some, short): (bool, Vouched, bool, Vec<Short>) = (left.len() < 2, Vouched {}, false, [])
     let again = true
     // What one set puts right may be what another lacked.
     while again && !left.is_empty() {
@@ -268,11 +280,14 @@ fn check(at: arrtery.WorkPath, board: std.sync.Mutex<Board>, key: u64) -> Checke
                     for name in done.left { par2.Folder.remove(name)? }
                     for name in done.drawn { if !unpack.is_archive(name, par2.Bytes.piece(name, 0, 16)?) { par2.Folder.remove(name)? } }
                     some = true
-                    if !calm { again = true; there = what_is_there(at, board, key)? }
+                    if !calm {
+                        again = true
+                        there = what_is_there(at, board, key)?
+                    }
                 }
                 Option<Checked>.None
             } catch {
-                par2.Unmendable.Lacking { missing, spare } => .Some(.Ends { end: .More { blocks: missing - std.num.min(missing, spare), each: s.block, of: name_in(s), needed: true, torn: [] } })
+                par2.Unmendable.Lacking { missing, spare } => .Some(.Ends { end: .More { blocks: missing.saturating_sub(spare), each: s.block, of: name_in(s), needed: true, torn: [] } })
                 par2.Unmendable.Unsound => .Some(.Ends { end: .Bad { fault: arrtery.Fault { fault_kind: .Damaged, said: "Repair files contradict each other" } } })
                 par2.Unmendable.TooMuch { missing } => .Some(.Ends { end: .Bad { fault: arrtery.Fault { fault_kind: .Damaged, said: "$missing blocks missing, too many to repair" } } })
                 par2.Stopped {} => .Some(.Ends { end: .Stopped })
@@ -299,9 +314,9 @@ fn check(at: arrtery.WorkPath, board: std.sync.Mutex<Board>, key: u64) -> Checke
     .Right { torn }
 }
 /// The first thing it describes, to know its volumes by.
-fn name_in(s: par2.Set) -> str { if s.files.is_empty() { "" } else { s.files[0].name.clone() } }
+priv fn name_in(s: par2.Set) -> str { if s.files.is_empty() { "" } else { s.files[0].name.clone() } }
 /// What this set touches may have other names from now on, or something else in it. It is said before anything happens.
-fn stir(board: std.sync.Mutex<Board>, key: u64, set: par2.Set, look: par2.Look) {
+priv fn stir(board: std.sync.Mutex<Board>, key: u64, set: par2.Set, look: par2.Look) {
     let names = drawn_on(look)
     for f in set.files { names.push(f.name.clone()) }
     board.with { mut b => { if b.find(key) is .Some(i) { for n in names { if !b.jobs[i].stirred.contains(n) { b.jobs[i].stirred.push(n.clone()) } } } } }
@@ -309,7 +324,7 @@ fn stir(board: std.sync.Mutex<Board>, key: u64, set: par2.Set, look: par2.Look) 
 /// There is not enough to repair everything that a set describes. That matters only when something is broken, or did not come,
 /// that is worth it, and the file it is about is the answer. A set may also name a sample that was never posted, or the film
 /// inside of the archives. `torn`: files with holes in them that nobody vouches for. `blank`: of some nothing came at all.
-fn missed_in(set: par2.Set, look: par2.Look, torn: Vec<str>, blank: bool, vouched: Vouched) -> Option<str> needs { par2.Bytes } fails { arrtery.Problem } {
+priv fn missed_in(set: par2.Set, look: par2.Look, torn: Vec<str>, blank: bool, vouched: Vouched) -> Option<str> needs { par2.Bytes } fails { arrtery.Problem } {
     for i in 0..set.files.len() {
         let f = set.files[i]
         if is_trifle(f.name) || !(look.files[i] is .Broken | .Gone) || vouched.for_file(f) { continue }
@@ -324,7 +339,7 @@ fn missed_in(set: par2.Set, look: par2.Look, torn: Vec<str>, blank: bool, vouche
     .None
 }
 /// Where the blocks of this file were found.
-fn parts_of(f: par2.File, look: par2.Look) -> Vec<str> {
+priv fn parts_of(f: par2.File, look: par2.Look) -> Vec<str> {
     let (seen, out): (Vec<u64>, Vec<str>) = ([], [])
     for b in f.first..f.first + f.blocks {
         let .Some(spot) = look.spots[b] else { continue }
@@ -335,19 +350,19 @@ fn parts_of(f: par2.File, look: par2.Look) -> Vec<str> {
     out
 }
 /// Not one block of it is right, and yet there is something that goes by its name, or is as long and nothing else.
-fn is_garbled(f: par2.File, look: par2.Look) -> bool {
+priv fn is_garbled(f: par2.File, look: par2.Look) -> bool {
     let used: Vec<bool> = Vec.filled(look.sources.len(), false)
     for s in look.spots { if s is .Some(spot) { used[spot.source] = true } }
     for k in 0..used.len() { if !used[k] && f.bytes > 0 && look.sources[k].parts.any({ p => std.text.lower(p.name) == std.text.lower(f.name) || p.bytes == f.bytes }) { return true } }
     false
 }
-fn is_packed(f: par2.File, look: par2.Look) -> bool needs { par2.Bytes } fails { arrtery.Problem } {
+priv fn is_packed(f: par2.File, look: par2.Look) -> bool needs { par2.Bytes } fails { arrtery.Problem } {
     for name in parts_of(f, look) { if !unpack.is_archive(name, par2.Bytes.piece(name, 0, 16)?) { return false } }
     true
 }
 
 /// Takes every archive apart, or goes on where it was. `.None`: all of it is out, or there was none.
-fn take_apart(k: Kept, top: arrtery.WorkPath) -> Option<End> needs { arrtery.Workspace, unpack.Folder, Patience, Notebook } fails { arrtery.Problem } {
+priv fn take_apart(k: Kept, top: arrtery.WorkPath) -> Option<End> needs { digest.C, arrtery.Workspace, unpack.Folder, Patience, Notebook } fails { arrtery.Problem } {
     Patience.doing("Unpacking")
     let tight = false
     let came = all_below(top.below(IN), "", 0)?.filter({ o => par2.volume_in(o.path) is .None })
@@ -374,12 +389,12 @@ fn take_apart(k: Kept, top: arrtery.WorkPath) -> Option<End> needs { arrtery.Wor
     }
 }
 /// The files that came and were archives, or belong to one.
-fn packed_in(w: unpack.Work) -> std.BTreeMap<str, bool> {
+priv fn packed_in(w: unpack.Work) -> std.BTreeMap<str, bool> {
     let out: std.BTreeMap<str, bool> = std.BTreeMap.new()
     for j in w.jobs { for f in j.files { if !f.made { out.insert(f.name.clone(), true) } } }
     out
 }
-fn end_of(k: Kept, what: unpack.What, said: str, file: str) -> End {
+priv fn end_of(k: Kept, what: unpack.What, said: str, file: str) -> End {
     let where_ = if file == "" { said.clone() } else { "$said ($file)" }
     let (fault_kind, words): (arrtery.FaultKind, str) = match what {
         .Stopped => return .Stopped
@@ -393,18 +408,18 @@ fn end_of(k: Kept, what: unpack.What, said: str, file: str) -> End {
     }
     .Bad { fault: arrtery.Fault { fault_kind, said: words } }
 }
-fn no_room(more: u64) -> arrtery.Problem { arrtery.Problem { cause: .Storage, said: "${more / 1_000_000_000 + 1} GB more needed to unpack" } }
+priv fn no_room(more: u64) -> arrtery.Problem { arrtery.Problem { cause: .Storage, said: "${more / 1_000_000_000 + 1} GB more needed to unpack" } }
 
 /// After this a power cut takes back nothing of what is in there.
-fn settle_all(at: arrtery.WorkPath) needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn settle_all(at: arrtery.WorkPath) needs { arrtery.Workspace } fails { arrtery.Problem } {
     for o in all_below(at, "", 0)? { settle_there(at.below(o.path))? }
 }
 
 // ---- what is handed over
 
-struct Out { path: str, bytes: u64 }
+priv struct Out { priv path: str, priv bytes: u64 }
 /// Everything in a folder and the folders in it.
-fn all_below(at: arrtery.WorkPath, inside: str, deep: u64) -> Vec<Out> needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn all_below(at: arrtery.WorkPath, inside: str, deep: u64) -> Vec<Out> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let out: Vec<Out> = []
     for t in arrtery.Workspace.list(if inside == "" { at.clone() } else { at.below(inside) })? {
         let path = if inside == "" { t.name.clone() } else { "$inside/${t.name}" }
@@ -413,14 +428,14 @@ fn all_below(at: arrtery.WorkPath, inside: str, deep: u64) -> Vec<Out> needs { a
     out
 }
 
-const VIDEO: str = " mkv mp4 m4v avi ts m2ts mts mov wmv mpg mpeg vob iso img webm flv divx ogm "
-const WORDS: str = " srt sub idx ass ssa sup smi vtt "
+priv const VIDEO: str = " mkv mp4 m4v avi ts m2ts mts mov wmv mpg mpeg vob iso img webm flv divx ogm "
+priv const WORDS: str = " srt sub idx ass ssa sup smi vtt "
 /// What a system would start. It has no business beside a film.
-const STARTS: str = " exe com scr bat cmd msi ps1 vbs js jse wsf hta lnk url dll sh command app dmg pkg jar apk py "
-fn is_in(all: str, name: str) -> bool { all.contains(" ${nzb.ending(std.text.lower(name))} ") }
+priv const STARTS: str = " exe com scr bat cmd msi ps1 vbs js jse wsf hta lnk url dll sh command app dmg pkg jar apk py "
+priv fn is_in(all: str, name: str) -> bool { all.contains(" ${nzb.ending(std.text.lower(name))} ") }
 
 /// Puts what came unpacked beside what was unpacked, and throws away what nobody wants.
-fn keep_what_counts(k: Kept, top: arrtery.WorkPath) -> End needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
+priv fn keep_what_counts(k: Kept, top: arrtery.WorkPath) -> End needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
     let (from, to) = (top.below(IN), top.below(UNPACKED))
     let packed = packed_in(unpack.Work.read(k.work) ?? unpack.Work {})
     let taken: std.BTreeMap<str, bool> = std.BTreeMap.new()
@@ -445,7 +460,7 @@ fn keep_what_counts(k: Kept, top: arrtery.WorkPath) -> End needs { arrtery.Works
         all.push(o)
     }
     let films = all.filter({ o => is_in(VIDEO, o.path) && !is_sample(o.path) })
-    let (starts, rest) = (false, Vec.new<Out>())
+    let (starts, rest): (bool, Vec<Out>) = (false, [])
     for o in all {
         let sample = is_sample(o.path) && !films.is_empty()
         if is_in(STARTS, o.path) { starts = true }
@@ -462,11 +477,11 @@ fn keep_what_counts(k: Kept, top: arrtery.WorkPath) -> End needs { arrtery.Works
             o.path = new
         }
     }
-    let size = 0u64
+    let size: u64 = 0
     for o in rest { size = std.u64.saturating_add(size, o.bytes) }
     .Whole { folder: folder_for(k.title, k.id), size }
 }
-fn first_of(at: arrtery.WorkPath) -> Vec<u8> needs { arrtery.Workspace } fails { arrtery.Problem } {
+priv fn first_of(at: arrtery.WorkPath) -> Vec<u8> needs { arrtery.Workspace } fails { arrtery.Problem } {
     let s = arrtery.Workspace.find(at)? ?? return []
     defer arrtery.Workspace.close(s)
     let b = std.bytes.Bytes.new()
@@ -474,10 +489,10 @@ fn first_of(at: arrtery.WorkPath) -> Vec<u8> needs { arrtery.Workspace } fails {
     std.bytes.Bytes.into_vec(move b)
 }
 /// Where some formats say what they are.
-const FTYP: u64 = 4
-const KIND_OF_RIFF: u64 = 8
+priv const FTYP: u64 = 4
+priv const KIND_OF_RIFF: u64 = 8
 /// What a video is called at its end, going by how it begins.
-fn true_ending(b: Vec<u8>) -> str {
+priv fn true_ending(b: Vec<u8>) -> str {
     let v = b.view_of()
     if begins(v, b"\x1A\x45\xDF\xA3") { return "mkv" }
     if v.len > 12 && begins(v[FTYP..], b"ftyp") { return "mp4" }
@@ -488,28 +503,31 @@ fn true_ending(b: Vec<u8>) -> str {
     ""
 }
 /// Without its ending, and with the folder it is in.
-fn stem_of(path: str) -> str {
+priv fn stem_of(path: str) -> str {
     let end = nzb.ending(path)
     if end == "" { path.clone() } else { path[..path.len() - end.len() - 1].clone() }
 }
 /// "a8f3e2d190bc.mkv", or "abc.xyz.7f3e2d190bc4a8f3e2.mkv": letters and digits in no order, which nobody calls a film.
-fn is_scrambled(path: str) -> bool {
+priv fn is_scrambled(path: str) -> bool {
     let s = arrtery.last_of(stem_of(path))
     let (longest, word) = ("", "")
     for c in "$s ".chars() {
-        if c < 128 && std.text.is_alphanumeric(c) { std.text.push_scalar(mut word, c); continue }
+        if c < 128 && std.text.is_alphanumeric(c) {
+            std.text.push_scalar(mut word, c)
+            continue
+        }
         if word.len() > longest.len() { longest = word.clone() }
         word = ""
     }
-    let turns = 0u64
+    let turns: u64 = 0
     for i in 1..longest.len() { if std.text.is_ascii_digit(longest.byte(i)) != std.text.is_ascii_digit(longest.byte(i - 1)) { turns += 1 } }
     // Alone it may be shorter. Among others, which may well be a name, it has to be most of it.
     if longest.len() == s.len() { s.len() >= 10 && turns >= 3 || s.len() >= 24 } else { longest.len() >= 16 && turns >= 3 && longest.len() * 2 > s.len() }
 }
 
 /// What the folder is called that is handed over. SABnzbd's habit, so that a person finds the way in either.
-fn folder_for(title: str, id: str) -> str { "${clean_title(title)}.[$id]" }
-fn clean_title(title: str) -> str {
+priv fn folder_for(title: str, id: str) -> str { "${clean_title(title)}.[$id]" }
+priv fn clean_title(title: str) -> str {
     let out = ""
     for c in title.chars() {
         if out.len() >= 160 { break }
@@ -523,7 +541,7 @@ fn clean_title(title: str) -> str {
 }
 
 /// The last step is one rename, so at any moment there is a whole folder in its place or none.
-fn put_in_place(own: str, k: Kept, top: arrtery.WorkPath, board: std.sync.Mutex<Board>) -> End needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
+priv fn put_in_place(own: str, k: Kept, top: arrtery.WorkPath, board: std.sync.Mutex<Board>) -> End needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } {
     let target = arrtery.WorkPath { shelf: .Work, path: k.folder.clone() }
     if arrtery.Workspace.list(top.below(UNPACKED))?.is_empty() {
         // That was done already, and nobody had time to write it down.

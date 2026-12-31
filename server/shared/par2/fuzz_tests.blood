@@ -2,7 +2,7 @@
 namespace par2
 
 /// Something is wrong with this packet, and it is signed all the same.
-fn stirred(mut rng: std.rand.Rng, p: Vec<u8>) -> Vec<u8> {
+priv fn stirred(mut rng: std.rand.Rng, p: Vec<u8>) -> Vec<u8> needs { digest.C } {
     let out = p.clone()
     for _ in 0..1 + rng.below(4) {
         let n = out.len()
@@ -26,41 +26,51 @@ fn stirred(mut rng: std.rand.Rng, p: Vec<u8>) -> Vec<u8> {
     out
 }
 test "stirred sets never trap, and whatever is said to be mended is right" (seed: u64) {
-    let rng = std.rand.seeded(seed)
-    provide { std.tasks.PoolTasks } {
-        for _ in 0..12 {
-            let block = [4u64, 100, 1_024][rng.below(3)]
-            let files: Vec<(str, Vec<u8>)> = [("a.bin", noise(rng.next(), 1 + rng.below(block * 12))), ("b.bin", noise(rng.next(), rng.below(block * 3)))]
-            let m = write_set(Field.new(), files, block, some_of(mut rng, 1 + rng.below(6), 100))
-            let all = hurt(mut rng, m, rng.below(6))
-            let volume: Vec<u8> = []
-            for p in m.packets { for _ in 0..1 + rng.below(2) { if rng.below(3) == 0 { volume.push_bytes(stirred(mut rng, p)) } else { volume.push_bytes(p) } } }
-            for p in m.spares { if rng.below(4) == 0 { volume.push_bytes(stirred(mut rng, p)) } else { volume.push_bytes(p) } }
-            for _ in 0..rng.below(4) { volume[rng.below(volume.len())] = rng.below(256).to_u8() }
-            all.push(("x.par2", volume))
-            if rng.below(4) == 0 { all[0].0 = "3f9c" }
-            let there = listing(all)
-            if rng.below(3) == 0 { there[0] = fetched(all[0].0, all[0].1, 1 + rng.below(block * 2), [rng.below(20)]) }
-            let a = put_right(all, there, [0u64, 5_000, 1_000_000][rng.below(3)], 0)
-            assert a.said.is_empty()
-            if a.end is .Fine { mended } {
-                // Whatever the set says by now, and be it two things at once, this is one of them.
-                let set = sets_in([all[all.len() - 1].clone()]).get_cloned(0) ?? continue
-                for name in mended.files {
-                    let f = set.files.find({ f => f.name == name }) ?? { assert false; return }
-                    let is = (a.files.find({ x => x.0 == name }) ?? ("", [])).1
-                    assert is.len() == f.bytes && (md5(is) == f.whole || md5(is) == f.front || sums_in(is, set.block, 1) == f.sums)
+    provide { digest.C } {
+        let rng = std.rand.seeded(seed)
+        provide { std.tasks.PoolTasks } {
+            for _ in 0..12 {
+                let block = [4u64, 100, 1_024][rng.below(3)]
+                let files: Vec<(str, Vec<u8>)> = [("a.bin", noise(rng.next(), 1 + rng.below(block * 12))), ("b.bin", noise(rng.next(), rng.below(block * 3)))]
+                let m = write_set(Field.new(), files, block, some_of(mut rng, 1 + rng.below(6), 100))
+                let all = hurt(mut rng, m, rng.below(6))
+                let volume: Vec<u8> = []
+                for p in m.packets { for _ in 0..1 + rng.below(2) { if rng.below(3) == 0 { volume.push_bytes(stirred(mut rng, p)) } else { volume.push_bytes(p) } } }
+                for p in m.spares { if rng.below(4) == 0 { volume.push_bytes(stirred(mut rng, p)) } else { volume.push_bytes(p) } }
+                for _ in 0..rng.below(4) { volume[rng.below(volume.len())] = rng.below(256).to_u8() }
+                all.push(("x.par2", volume))
+                if rng.below(4) == 0 { all[0].0 = "3f9c" }
+                let there = listing(all)
+                if rng.below(3) == 0 { there[0] = fetched(all[0].0, all[0].1, 1 + rng.below(block * 2), [rng.below(20)]) }
+                let a = put_right(all, there, [0u64, 5_000, 1_000_000][rng.below(3)], 0)
+                assert a.said.is_empty()
+                if a.end is .Fine { mended } {
+                    // Whatever the set says by now, and be it two things at once, this is one of them.
+                    let set = sets_in([all[all.len() - 1].clone()]).get_cloned(0) ?? continue
+                    for name in mended.files {
+                        let f = set.files.find({ f => f.name == name }) ?? {
+                            assert false
+                            return
+                        }
+                        let is = (a.files.find({ x => x.0 == name }) ?? ("", [])).1
+                        assert is.len() == f.bytes && (md5(is) == f.whole || md5(is) == f.front || sums_in(is, set.block, 1) == f.sums)
+                    }
                 }
+                assert !a.files.any({ x => x.0.contains("mending") })
             }
-            assert !a.files.any({ x => x.0.contains("mending") })
         }
     }
 }
 test "stirred bytes that are no set at all" (seed: u64) {
-    let rng = std.rand.seeded(seed)
-    for _ in 0..200 {
-        let b = noise(rng.next(), rng.below(600))
-        for _ in 0..rng.below(4) { if b.len() > 80 { let at = rng.below(b.len() - 72); for i in 0..8u64 { b[at + i] = magic()[i] } } }
-        for s in sets_in([("x.par2", b)]) { assert !s.is_clear() }
+    provide { digest.C } {
+        let rng = std.rand.seeded(seed)
+        for _ in 0..200 {
+            let b = noise(rng.next(), rng.below(600))
+            for _ in 0..rng.below(4) { if b.len() > 80 {
+                let at = rng.below(b.len() - 72)
+                for i in 0..8 { b[at + i] = magic()[i] }
+            } }
+            for s in sets_in([("x.par2", b)]) { assert !s.is_clear() }
+        }
     }
 }

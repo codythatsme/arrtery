@@ -4,7 +4,7 @@
 ///         provide { TestEnv.Set } {
 ///             fetching()                                          // a household with folders, one site and one client
 ///             let id = ask_for("copperwing")
-///             eventually("it to be here", 60) { => unit(id).show("status") == "here" }
+///             expect_eventually("it to be here", 60) { => unit(id).show("status") == "here" }
 ///             advance_clock("6h")                                    // docs/mock-server.md has the rest
 ///             Server.die_when("sabnzbd", "addfile", "after", 0)
 ///             Server.inject(["die after order.held 2"])             // server/app/fault_injection.blood has the rest
@@ -19,7 +19,7 @@
 /// database and every request in out/e2e/<test>/.
 namespace tests
 
-pub shareable service TestEnv {
+priv shareable service TestEnv {
     /// Remembers something for the rest of the test.
     fn note(key: str, value: str)
     fn noted(key: str) -> str
@@ -47,12 +47,12 @@ pub shareable service TestEnv {
 }
 
 /// All that a helper may need.
-pub bundle Effects = { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.test.Asserts, native.C, TestEnv }
+priv bundle Effects = { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.test.Asserts, native.C, TestEnv }
 
-struct Noted { key: str, value: str }
-struct Child { name: str, io: std.sys.IoChild }
-struct Open { n: u64, fd: std.os.Fd }
-struct State { notes: Vec<Noted>, children: Vec<Child>, lines: Vec<Open>, last: u64 }
+priv struct Noted { priv key: str, priv value: str }
+priv struct Child { priv name: str, priv io: std.sys.IoChild }
+priv struct Open { priv n: u64, priv fd: std.os.Fd }
+priv struct State { priv notes: Vec<Noted>, priv children: Vec<Child>, priv lines: Vec<Open>, priv last: u64 }
 
 /// What every test provides.
 pub layer TestEnv.Set = { std.sys.Host, native.C, TestEnv.Bare }
@@ -75,63 +75,66 @@ pub layer TestEnv.Bare: TestEnv needs { std.sys.Process, std.sys.Fs, std.sys.Net
     fn hang_up(line: u64) { hang_up_on(state, line) }
 }
 
-fn empty_stage() -> std.sync.Mutex<State> { std.sync.Mutex.new(State { notes: [], children: Vec.new_linear<Child>(), lines: Vec.new_linear<Open>(), last: 0 }) }
+priv fn empty_stage() -> std.sync.Mutex<State> { std.sync.Mutex.new(State { notes: [], children: Vec.new_linear<Child>(), lines: Vec.new_linear<Open>(), last: 0 }) }
 
 /// The test ended well. The last to begin goes first, so the mock server outlives the server.
-fn clear_stage(move state: std.sync.Mutex<State>) needs { std.sys.Process, std.sys.Fs, std.sys.Net } {
+priv fn clear_stage(move state: std.sync.Mutex<State>) needs { std.sys.Process, std.sys.Fs, std.sys.Net } {
     let State { notes, children, lines, .. } = std.sync.Mutex.into_inner(move state)
     Vec.drain_with(move lines) { move l => close_line(move l) }
     children.reverse()
     Vec.drain_with(move children) { move c => abort_child(move c) }
     for n in notes { if n.key == "folder" { remove_all(n.value) } }
 }
-fn abort_child(move c: Child) needs { std.sys.Process } {
+priv fn abort_child(move c: Child) needs { std.sys.Process } {
     let Child { io, .. } = move c
     io.abort()
 }
 /// A folder that nobody may write in cannot be emptied, and some tests make one.
-fn remove_all(folder: str) needs { std.sys.Process, std.sys.Fs } {
+priv fn remove_all(folder: str) needs { std.sys.Process, std.sys.Fs } {
     if (try std.sys.Fs.remove_tree(folder)).is_ok() { return }
     let sh = std.sys.command("sh")
     sh.args = ["-c", "chmod -R u+rwX \"$$1\"; rm -rf \"$$1\"", "sh", folder.clone()]
     let _ = try std.sys.Process.run_status(sh)
 }
 
-fn write_down(mut s: State, key: str, value: str) {
-    for n in mut s.notes { if n.key == key { n.value = value.clone(); return } }
+priv fn write_down(mut s: State, key: str, value: str) {
+    for n in mut s.notes { if n.key == key {
+        n.value = value.clone()
+        return
+    } }
     s.notes.push(Noted { key: key.clone(), value: value.clone() })
 }
-fn what_was_noted(state: std.sync.Mutex<State>, key: str) -> str { state.with { mut s => note_of(mut s, key) } }
-fn note_of(mut s: State, key: str) -> str {
+priv fn what_was_noted(state: std.sync.Mutex<State>, key: str) -> str { state.with { mut s => note_of(mut s, key) } }
+priv fn note_of(mut s: State, key: str) -> str {
     for n in s.notes { if n.key == key { return n.value.clone() } }
     ""
 }
 
-fn begin_child(state: std.sync.Mutex<State>, name: str, cmd: std.sys.Command, log: str) -> u32 needs { std.sys.Process } {
+priv fn begin_child(state: std.sync.Mutex<State>, name: str, cmd: std.sys.Command, log: str) -> u32 needs { std.sys.Process } {
     end_child(state, name)
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: log.clone(), append: true }, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
-    let io = std.sys.spawn_io(cmd, options) catch { _ => return 0 }
+    let io = std.sys.spawn_io(cmd, options) catch { std.sys.IoError { .. } => return 0 }
     let pid = io.pid()
     state.with { mut s => keep_child(mut s, name, move io) }
     pid
 }
-fn keep_child(mut s: State, name: str, move io: std.sys.IoChild) { s.children.push_linear(Child { name: name.clone(), io: move io }) }
-fn child_over(state: std.sync.Mutex<State>, name: str) -> Option<std.sys.Exit> { state.with { mut s => exit_of(mut s, name) } }
-fn exit_of(mut s: State, name: str) -> Option<std.sys.Exit> {
+priv fn keep_child(mut s: State, name: str, move io: std.sys.IoChild) { s.children.push_linear(Child { name: name.clone(), io: move io }) }
+priv fn child_over(state: std.sync.Mutex<State>, name: str) -> Option<std.sys.Exit> { state.with { mut s => exit_of(mut s, name) } }
+priv fn exit_of(mut s: State, name: str) -> Option<std.sys.Exit> {
     for c in mut s.children { if c.name == name { return c.io.try_wait() ?? .Some(.Unknown) } }
     .Some(.Unknown)
 }
-fn end_child(state: std.sync.Mutex<State>, name: str) needs { std.sys.Process } {
+priv fn end_child(state: std.sync.Mutex<State>, name: str) needs { std.sys.Process } {
     let gone = state.with { mut s => take_child(mut s, name) }
     if move gone is .Some(c) { abort_child(move c) }
 }
-fn take_child(mut s: State, name: str) -> Option<Child> {
+priv fn take_child(mut s: State, name: str) -> Option<Child> {
     let at = s.children.find_index({ c => c.name == name }) ?? return .None
     s.children.try_remove(at)
 }
 
-fn all_noted(state: std.sync.Mutex<State>, start: str) -> Vec<(str, str)> { state.with { mut s => notes_under(mut s, start) } }
-fn notes_under(mut s: State, start: str) -> Vec<(str, str)> {
+priv fn all_noted(state: std.sync.Mutex<State>, start: str) -> Vec<(str, str)> { state.with { mut s => notes_under(mut s, start) } }
+priv fn notes_under(mut s: State, start: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for n in s.notes { if n.key.starts_with(start) { out.push((n.key[start.len()..].clone(), n.value.clone())) } }
     out
@@ -141,44 +144,50 @@ fn notes_under(mut s: State, start: str) -> Vec<(str, str)> {
 
 /// The tests claim the number on UDP so that arrtery can still bind it on TCP.
 /// Take the claim before probing TCP, or even the probe can race another test's restart.
-fn reserve_for_test(state: std.sync.Mutex<State>, port: u16) -> bool needs { std.sys.Net } {
+priv fn reserve_for_test(state: std.sync.Mutex<State>, port: u16) -> bool needs { std.sys.Net } {
     let addr: std.sys.SocketAddr = .V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }
-    let claim = std.sys.Net.socket(.V4, .Datagram) catch { _ => return false }
-    std.sys.Net.bind(claim, addr) catch { _ => { std.sys.Net.close_quiet(move claim); return false } }
-    let probe = std.sys.Net.listen(addr, std.sys.ListenOptions {}) catch { _ => { std.sys.Net.close_quiet(move claim); return false } }
+    let claim = std.sys.Net.socket(.V4, .Datagram) catch { std.sys.IoError { .. } => return false }
+    std.sys.Net.bind(claim, addr) catch { std.sys.IoError { .. } => {
+        std.sys.Net.close_quiet(move claim)
+        return false
+    } }
+    let probe = std.sys.Net.listen(addr, std.sys.ListenOptions {}) catch { std.sys.IoError { .. } => {
+        std.sys.Net.close_quiet(move claim)
+        return false
+    } }
     std.sys.Net.close_quiet(move probe)
     let _ = keep_line(state, move claim)
     true
 }
 
-fn dial_port(state: std.sync.Mutex<State>, port: u16) -> u64 needs { std.sys.Net } {
-    let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .Some(std.os.Timespec { sec: 10, nsec: 0 })) catch { _ => return 0 }
+priv fn dial_port(state: std.sync.Mutex<State>, port: u16) -> u64 needs { std.sys.Net } {
+    let fd = std.sys.Net.connect(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .Some(std.os.Timespec { sec: 10, nsec: 0 })) catch { std.sys.IoError { .. } => return 0 }
     keep_line(state, move fd)
 }
-fn listen_somewhere(state: std.sync.Mutex<State>) -> (u64, u16) needs { std.sys.Net } {
-    let fd = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {}) catch { _ => return (0, 0) }
+priv fn listen_somewhere(state: std.sync.Mutex<State>) -> (u64, u16) needs { std.sys.Net } {
+    let fd = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {}) catch { std.sys.IoError { .. } => return (0, 0) }
     let port = std.sys.Net.local_port(fd) ?? 0
     (keep_line(state, move fd), port)
 }
-fn accept_there(state: std.sync.Mutex<State>, place: u64) -> u64 needs { std.sys.Net } { state.with { mut s => accept_one(mut s, place) } }
-fn accept_one(mut s: State, place: u64) -> u64 needs { std.sys.Net } {
+priv fn accept_there(state: std.sync.Mutex<State>, place: u64) -> u64 needs { std.sys.Net } { state.with { mut s => accept_one(mut s, place) } }
+priv fn accept_one(mut s: State, place: u64) -> u64 needs { std.sys.Net } {
     let at = s.lines.find_index({ l => l.n == place }) ?? return 0
-    let fd = std.sys.Net.accept_nonblocking(s.lines[at].fd) catch { _ => return 0 }
+    let fd = std.sys.Net.accept_nonblocking(s.lines[at].fd) catch { std.sys.IoError { .. } => return 0 }
     add_line(mut s, move fd)
 }
 /// Nobody may wait inside the lock, so nothing here waits: whoever wants more asks again.
-fn keep_line(state: std.sync.Mutex<State>, move fd: std.os.Fd) -> u64 needs { std.sys.Net } {
+priv fn keep_line(state: std.sync.Mutex<State>, move fd: std.os.Fd) -> u64 needs { std.sys.Net } {
     std.sys.Net.set_nonblocking(fd, true) ?? ()
     state.with { mut s => add_line(mut s, move fd) }
 }
-fn add_line(mut s: State, move fd: std.os.Fd) -> u64 {
+priv fn add_line(mut s: State, move fd: std.os.Fd) -> u64 {
     s.last += 1
     let n = s.last
     s.lines.push_linear(Open { n, fd: move fd })
     n
 }
-fn send_on(state: std.sync.Mutex<State>, line: u64, bytes: [u8]) -> Option<u64> needs { std.sys.Net } { state.with { mut s => send_some(mut s, line, bytes) } }
-fn send_some(mut s: State, line: u64, bytes: [u8]) -> Option<u64> needs { std.sys.Net } {
+priv fn send_on(state: std.sync.Mutex<State>, line: u64, bytes: [u8]) -> Option<u64> needs { std.sys.Net } { state.with { mut s => send_some(mut s, line, bytes) } }
+priv fn send_some(mut s: State, line: u64, bytes: [u8]) -> Option<u64> needs { std.sys.Net } {
     let none: [u8] = []
     for l in mut s.lines {
         if l.n != line { continue }
@@ -186,8 +195,8 @@ fn send_some(mut s: State, line: u64, bytes: [u8]) -> Option<u64> needs { std.sy
     }
     .None
 }
-fn take_from(state: std.sync.Mutex<State>, line: u64, most: u64) -> Option<Vec<u8>> needs { std.sys.Net } { state.with { mut s => take_some(mut s, line, most) } }
-fn take_some(mut s: State, line: u64, most: u64) -> Option<Vec<u8>> needs { std.sys.Net } {
+priv fn take_from(state: std.sync.Mutex<State>, line: u64, most: u64) -> Option<Vec<u8>> needs { std.sys.Net } { state.with { mut s => take_some(mut s, line, most) } }
+priv fn take_some(mut s: State, line: u64, most: u64) -> Option<Vec<u8>> needs { std.sys.Net } {
     for l in mut s.lines {
         if l.n != line { continue }
         let got = std.bytes.Bytes.new()
@@ -196,22 +205,22 @@ fn take_some(mut s: State, line: u64, most: u64) -> Option<Vec<u8>> needs { std.
     }
     .None
 }
-fn hang_up_on(state: std.sync.Mutex<State>, line: u64) needs { std.sys.Net } {
+priv fn hang_up_on(state: std.sync.Mutex<State>, line: u64) needs { std.sys.Net } {
     let gone = state.with { mut s => take_line(mut s, line) }
     if move gone is .Some(l) { close_line(move l) }
 }
-fn take_line(mut s: State, line: u64) -> Option<Open> {
+priv fn take_line(mut s: State, line: u64) -> Option<Open> {
     let at = s.lines.find_index({ l => l.n == line }) ?? return .None
     s.lines.try_remove(at)
 }
-fn close_line(move l: Open) needs { std.sys.Net } {
+priv fn close_line(move l: Open) needs { std.sys.Net } {
     let Open { fd, .. } = move l
     std.sys.Net.close_quiet(move fd)
 }
 
 /// A server is ended by the mock server when a test did not clear up. This does it for any other program that was begun, and for
 /// all that it started.
-pub fn watch_over(pid: u32) needs { Effects } {
+priv fn watch_over(pid: u32) needs { Effects } {
     // Use the same shell as dev. Dash's kill rejects -- before a process group.
     let c = std.sys.command("bash")
     c.args = ["-c", "while kill -0 $$0 2>/dev/null; do sleep 0.5; done; kill -TERM -- -$$1; sleep 5; kill -KILL -- -$$1", "${std.sys.Process.pid()}", "$pid"]
@@ -221,39 +230,42 @@ pub fn watch_over(pid: u32) needs { Effects } {
 // ---- saying that something is wrong
 
 /// It is not as it should be. That ends the test, unless somebody is waiting for it to become so.
-pub fn wrong(said: str) needs { Effects } {
-    if TestEnv.noted("patient") == "yes" { TestEnv.note("last trouble", said); return }
+priv fn wrong(said: str) needs { Effects } {
+    if TestEnv.noted("patient") == "yes" {
+        TestEnv.note("last trouble", said)
+        return
+    }
     give_up(said)
 }
 /// Ends the test there and then. The runner shows no more than the beginning of what an assert has to say.
-pub fn give_up(said: str) needs { std.sys.Stdio, std.test.Asserts } {
+priv fn give_up(said: str) needs { std.sys.Stdio, std.test.Asserts } {
     std.sys.Stdio.eprintln(said)
     std.r#test.fail_msg("see above")
 }
 
 /// Whether two lists are the same. If not it says what is in them, which an assert does not: `assert same(names, ["a", "b"])`.
-pub fn same(got: Vec<str>, wanted: [str]) -> bool needs { std.sys.Stdio } {
+priv fn same(got: Vec<str>, wanted: [str]) -> bool needs { std.sys.Stdio } {
     let want = wanted.to_vec()
     if got == want { return true }
     std.sys.Stdio.eprintln("these are there:${one_a_line(got)}\nand these should be:${one_a_line(want)}")
     false
 }
-fn one_a_line(all: Vec<str>) -> str { if all.is_empty() { " none" } else { "\n    ${std.text.join(all, "\n    ")}" } }
+priv fn one_a_line(all: Vec<str>) -> str { if all.is_empty() { " none" } else { "\n    ${std.text.join(all, "\n    ")}" } }
 
 /// None of these is anywhere in what was said.
-pub fn keeps_quiet(said: str, secrets: [str]) needs { Effects } {
+priv fn keeps_quiet(said: str, secrets: [str]) needs { Effects } {
     for s in secrets {
         if s == "" { wrong("one of the secrets to look for is empty") }
-        let from = said.find(s) catch { _ => continue }
+        let from = said.find(s) catch { std.NotFound { .. } => continue }
         wrong("\"$s\" was given away: …${std.text.from_utf8_lossy(std.bytes.of_str(said).slice(if from > 200 { from - 200 } else { 0 }, from + s.len()))}")
     }
 }
 
 /// A shared machine without a GPU, with fewer processors than tests that run at once, needs longer for everything.
-pub fn slowly() -> u64 needs { std.sys.Env } { if std.sys.Env.var("CI") is .Some(_) { 3 } else { 1 } }
+priv fn slowly() -> u64 needs { std.sys.Env } { if std.sys.Env.var("CI") is .Some(_) { 3 } else { 1 } }
 
 /// What a test waits for: true, or something, or at least one.
-pub trait Yes { fn yes(x: Self) -> bool }
+priv trait Yes { fn yes(x: Self) -> bool }
 impl Yes for bool { fn yes(x: bool) -> bool { x } }
 impl Yes for str { fn yes(x: str) -> bool { x != "" } }
 impl Yes for u64 { fn yes(x: u64) -> bool { x != 0 } }
@@ -262,10 +274,10 @@ impl<T> Yes for Option<T> { fn yes(x: Option<T>) -> bool { x.is_some() } }
 
 /// Waits until `look()` gives something, and answers that. Whatever goes wrong on the way counts as not yet.
 ///
-///     let q = eventually("a question", 60) { => questions("name") }
-pub fn eventually<T: Yes>(what: str, secs: u64, look: () -> T from { look }) -> T needs { Effects } { eventually_every(100, what, secs) { => look() } }
+///     let q = expect_eventually("a question", 60) { => questions("name") }
+priv fn expect_eventually<T: Yes>(what: str, secs: u64, look: () -> T from { look }) -> T needs { Effects } { expect_eventually_every(100, what, secs) { => look() } }
 /// The same, with fewer milliseconds between one look and the next: for moments that are soon over.
-pub fn eventually_every<T: Yes>(ms: i64, what: str, secs: u64, look: () -> T from { look }) -> T needs { Effects } {
+priv fn expect_eventually_every<T: Yes>(ms: i64, what: str, secs: u64, look: () -> T from { look }) -> T needs { Effects } {
     let end = std.sys.Clock.now() + secs * slowly() * 1_000_000_000
     let was = TestEnv.noted("patient")
     loop {
@@ -284,33 +296,42 @@ pub fn eventually_every<T: Yes>(ms: i64, what: str, secs: u64, look: () -> T fro
     }
 }
 /// `look()` must give nothing for all that time.
-pub fn never<T: Yes>(what: str, secs: u64, look: () -> T from { look }) needs { Effects } {
+priv fn assert_never<T: Yes>(what: str, secs: u64, look: () -> T from { look }) needs { Effects } {
     let end = std.sys.Clock.now() + secs * 1_000_000_000
     while std.sys.Clock.now() < end {
-        if look().yes() { wrong("that should not have happened: $what${last_seen()}"); return }
+        if look().yes() {
+            wrong("that should not have happened: $what${last_seen()}")
+            return
+        }
         std.sys.Clock.sleep(std.time.millis(100))
     }
 }
 /// Waits until `look()` has said the same for `still` seconds, and answers that. For what comes to its end by itself: a
 /// slow machine takes longer for that than any number somebody could write down.
-pub fn settles(what: str, still: u64, look: () -> str from { look }) -> str needs { Effects } {
+priv fn settles(what: str, still: u64, look: () -> str from { look }) -> str needs { Effects } {
     let end = std.sys.Clock.now() + 40 * slowly() * 1_000_000_000
     let last = look()
     let since = std.sys.Clock.now()
     while std.sys.Clock.now() < since + still * 1_000_000_000 {
         std.sys.Clock.sleep(std.time.millis(200))
         let now = look()
-        if now != last { last = move now; since = std.sys.Clock.now() }
-        if std.sys.Clock.now() > end { wrong("it goes on and on: $what. Last seen: $last"); return last }
+        if now != last {
+            last = move now
+            since = std.sys.Clock.now()
+        }
+        if std.sys.Clock.now() > end {
+            wrong("it goes on and on: $what. Last seen: $last")
+            return last
+        }
     }
     last
 }
-pub fn rest(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+priv fn rest(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
 /// Milliseconds, for how long something takes.
-pub fn tick() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+priv fn tick() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 
 /// The last answers to have been read, so that a test that gave up says what it saw.
-fn last_seen() -> str needs { Effects } {
+priv fn last_seen() -> str needs { Effects } {
     let seen = TestEnv.noted("last answer")
     if seen == "" { "" } else { "\nThe last answer: $seen" }
 }

@@ -3,12 +3,12 @@ namespace parse
 
 /// Letters and digits with nothing between them.
 @derive(Eq, Show) pub struct Word {
-    text: str                     // lower case, without accents or apostrophes
-    from: u64                     // where it stands in the name, in bytes
-    to: u64
-    gap: str                      // what stands between it and the word before
-    bracket: u64                  // the innermost bracket around it, counted from 1. 0 = none
-    loud: bool                    // written in capitals: "US" and not "us"
+    pub text: str                     // lower case, without accents or apostrophes
+    pub from: u64                     // where it stands in the name, in bytes
+    pub to: u64
+    pub gap: str                      // what stands between it and the word before
+    pub bracket: u64                  // the innermost bracket around it, counted from 1. 0 = none
+    pub loud: bool                    // written in capitals: "US" and not "us"
 }
 
 /// More than any real name has. It keeps a hostile one from taking long.
@@ -33,7 +33,7 @@ pub fn words(name: str) -> Vec<Word> {
             next = after_escapes(name, next)
             // An escaped quote or apostrophe came through as "&#39;" or "&quot;".
             if next > at + 1 && name.byte(next - 1) == ';' && !name[at..next].ends_with("amp;") {
-                mark = if name[at..next].ends_with("quot;") { Mark.Gap } else { Mark.Skip }
+                mark = if name[at..next].ends_with("quot;") { .Gap } else { .Skip }
             }
         } else if c.c >= 0xC3 && c.c <= 0xC5 && next < name.len() {
             // "Ã©" is an "é" that was read with the wrong alphabet on its way here.
@@ -181,15 +181,15 @@ priv fn mark_of(c: u32) -> Mark {
 }
 
 /// The word at `i`, or nothing past the end.
-pub fn word(words: [Word], i: u64) -> view str {
+priv fn word(words: [Word], i: u64) -> view str {
     if i < words.len() { words[i].text } else { "" }
 }
-pub fn gap(words: [Word], i: u64) -> view str {
+priv fn gap(words: [Word], i: u64) -> view str {
     if i < words.len() { words[i].gap } else { "" }
 }
 
 /// How many digits `text` has from `from` on, as the index behind the last one.
-pub fn digits(text: str, from: u64) -> u64 {
+priv fn digits(text: str, from: u64) -> u64 {
     let at = from
     while at < text.len() && std.text.is_ascii_digit(text.byte(at)) {
         at = at + 1
@@ -198,7 +198,7 @@ pub fn digits(text: str, from: u64) -> u64 {
 }
 
 /// The number between two places. Nothing when there is none, or one too long to mean anything.
-pub fn number_in(text: str, from: u64, to: u64) -> Option<u32> {
+priv fn number_in(text: str, from: u64, to: u64) -> Option<u32> {
     if from >= to || to > text.len() || to - from > 8 {
         return .None
     }
@@ -215,7 +215,7 @@ pub fn number_in(text: str, from: u64, to: u64) -> Option<u32> {
 pub fn number(text: str) -> Option<u32> { number_in(text, 0, text.len()) }
 
 /// A year people have made films in.
-pub fn year(text: str) -> Option<u32> {
+priv fn year(text: str) -> Option<u32> {
     if text.len() != 4 {
         return .None
     }
@@ -233,7 +233,7 @@ pub fn year_at(words: [Word], i: u64) -> Option<u32> {
 }
 
 /// All the words run together, which is how titles are compared: "S.A.B.L.E." is "SABLE".
-pub fn squash(words: [Word]) -> str {
+priv fn squash(words: [Word]) -> str {
     let out = ""
     for w in words {
         out.push(w.text)

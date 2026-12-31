@@ -6,22 +6,22 @@ namespace core
 
 /// What a name on disk makes of the title it is about. `country`: where a show is from, when that stands there as "US". `whole`:
 /// all that stands there, where that is more than the title: "Slow Thunder 2099" and "Larder USA" may be what it is called.
-@derive(Eq, Show) pub struct Guess { title: str, year: Option<u32> = .None, ids: Vec<arrtery.Pair> = [], country: str = "", whole: str = "" }
+@derive(Eq, Show) pub struct Guess { pub title: str, pub year: Option<u32> = .None, pub ids: Vec<arrtery.Pair> = [], pub country: str = "", pub whole: str = "" }
 pub fn Guess.names(g: Guess) -> Vec<str> { if g.whole == "" { [g.title.clone()] } else { [g.title.clone(), g.whole.clone()] } }
 
 /// Videos that are one title's, as far as their names say, and are looked up together.
 pub struct VideoGroup {
-    folder: str                           // the folder they share, below the root. "": they lie at its top
-    name: str = ""                        // the title, when the folder holds several
-    guesses: Vec<Guess> = []              // the likeliest first
-    videos: Vec<Entry> = []
-    beside: Vec<Entry> = []               // samples, trailers and the like. They are left alone
+    pub folder: str                           // the folder they share, below the root. "": they lie at its top
+    pub name: str = ""                        // the title, when the folder holds several
+    pub guesses: Vec<Guess> = []              // the likeliest first
+    pub videos: Vec<Entry> = []
+    pub beside: Vec<Entry> = []               // samples, trailers and the like. They are left alone
 }
 
 /// Every video of one root, sorted into video groups. `kind`: what the root is for.
 pub fn video_groups_of(kind: arrtery.Kind, seen: Vec<Entry>) -> Vec<VideoGroup> {
     let piles: Vec<VideoGroup> = []
-    let index: Map<str, u64> = Map.new()
+    let index: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for e in seen {
         let folder = folder_of_title(kind, e.path)
         let at = index.get_cloned(folder) ?? {
@@ -37,7 +37,7 @@ pub fn video_groups_of(kind: arrtery.Kind, seen: Vec<Entry>) -> Vec<VideoGroup> 
 }
 
 /// "Harbour Lights (2021)" for "Harbour Lights (2021)/Season 01/x.mkv": the folder that is about the title.
-fn folder_of_title(kind: arrtery.Kind, path: str) -> str {
+priv fn folder_of_title(kind: arrtery.Kind, path: str) -> str {
     let parts = path.split("/")
     let end = parts.len() - 1
     while end > 1 && is_part_of(kind, parts[end - 1], parts[end - 2]) { end -= 1 }
@@ -50,7 +50,7 @@ fn folder_of_title(kind: arrtery.Kind, path: str) -> str {
 }
 
 /// Whether a folder only divides up what is in the one around it.
-fn is_part_of(kind: arrtery.Kind, folder: str, around: str) -> bool {
+priv fn is_part_of(kind: arrtery.Kind, folder: str, around: str) -> bool {
     let low = std.text.lower(folder)
     if is_sidecar(folder) || low == "bdmv" || low == "stream" || part_of(low) > 0 { return true }
     let r = parse.read(folder)
@@ -63,7 +63,7 @@ fn is_part_of(kind: arrtery.Kind, folder: str, around: str) -> bool {
 
 /// The season with which the name of a folder begins, whatever stands behind it: "Season 1 (2009)", "S01 - The Beginning",
 /// "Specials". "Season 1-3" is about several.
-fn season_in_front(folder: str) -> Option<u32> {
+priv fn season_in_front(folder: str) -> Option<u32> {
     let w = parse.words(folder)
     if w.is_empty() { return .None }
     if w[0].text == "specials" { return if w.len() == 1 || w[1].bracket != 0 || w[1].gap == " - " { .Some(0) } else { .None } }
@@ -78,7 +78,7 @@ fn season_in_front(folder: str) -> Option<u32> {
 }
 
 /// A folder may be one title's own, or a drawer with many.
-fn split_pile(kind: arrtery.Kind, pile: VideoGroup, mut out: Vec<VideoGroup>) -> () {
+priv fn split_pile(kind: arrtery.Kind, pile: VideoGroup, mut out: Vec<VideoGroup>) -> () {
     let own = guess_of(kind, name_of(pile.folder), true)
     let biggest: u64 = 0
     for v in pile.videos { biggest = std.num.max(biggest, v.bytes) }
@@ -107,13 +107,16 @@ fn split_pile(kind: arrtery.Kind, pile: VideoGroup, mut out: Vec<VideoGroup>) ->
         }
         let rest: Vec<Entry> = []
         for k in 0..mains.len() { if !editions.contains(said[k].country) { rest.push(mains[k].clone()) } }
-        if rest.is_empty() { out[first].beside.append_move(move beside); return }
+        if rest.is_empty() {
+            out[first].beside.append_move(move beside)
+            return
+        }
         mains = rest
         said = mains.map({ v => guess_of(kind, name_of(v.path), false) })
     }
     // A file that names no title, or its folder's, is the folder's. There may be ten thousand films in one folder, so nothing
     // here compares each of them with all the others.
-    let names: Set<str> = Set.new()
+    let names: std.BTreeSet<str> = std.BTreeSet.new()
     let ours: u64 = 0
     let mine = parse.plain_name(own.title)
     for i in 0..said.len() {
@@ -140,14 +143,14 @@ fn split_pile(kind: arrtery.Kind, pile: VideoGroup, mut out: Vec<VideoGroup>) ->
         return
     }
     let video_groups: Vec<VideoGroup> = []
-    let index: Map<str, u64> = Map.new()
+    let index: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for i in 0..mains.len() {
         let g = said[i].clone()
         // Each film is asked about by itself. Of shows, videos that name no episode are one question for the folder.
         let lost = kind == .Show && pile.folder != "" && parse.read(name_of(mains[i].path)).says is .Nothing
         let key = if lost { "" } else if g.title == "" { name_of(mains[i].path) } else { named(kind, g) }
         if lost { g = own.clone() }
-        if index.lookup(key) is .Some(at) {
+        if index.get_cloned(key) is .Some(at) {
             video_groups[at].videos.push(mains[i].clone())
             continue
         }
@@ -161,11 +164,11 @@ fn split_pile(kind: arrtery.Kind, pile: VideoGroup, mut out: Vec<VideoGroup>) ->
     video_groups[0].beside.append_move(move beside)
     out.append_move(move video_groups)
 }
-const MOST_GUESSES: u64 = 4
+priv const MOST_GUESSES: u64 = 4
 
 /// The countries of which there is a show of its own in this folder beside the one that the folder is about: "Larder" and "Larder USA"
 /// that both have a first episode. Where they have none in common it is one show, and somebody has written it in two ways.
-fn editions_in(own: Guess, videos: Vec<Entry>, said: Vec<Guess>) -> Vec<str> {
+priv fn editions_in(own: Guess, videos: Vec<Entry>, said: Vec<Guess>) -> Vec<str> {
     let mine = parse.plain_name(own.title)
     if mine == "" || !said.any({ g => g.country != "" && g.country != own.country }) { return [] }
     let there: Vec<Edition> = []
@@ -173,7 +176,10 @@ fn editions_in(own: Guess, videos: Vec<Entry>, said: Vec<Guess>) -> Vec<str> {
         let g = said[i]
         if g.title != "" && parse.plain_name(g.title) != mine { continue }
         let from = if g.country == "" { own.country } else { g.country }
-        let at = there.find_index({ x => x.country == from }) ?? { there.push(Edition { country: from.clone(), episodes: Set.new() }); there.len() - 1 }
+        let at = there.find_index({ x => x.country == from }) ?? {
+            there.push(Edition { country: from.clone(), episodes: std.BTreeSet.new() })
+            there.len() - 1
+        }
         there[at].videos += 1
         for (s, e) in label_of(videos[i].path).counted { let _ = there[at].episodes.insert("${s}x$e") }
     }
@@ -182,9 +188,12 @@ fn editions_in(own: Guess, videos: Vec<Entry>, said: Vec<Guess>) -> Vec<str> {
     for x in there {
         if x.country == own.country { continue }
         // Two that both say another one are never one.
-        let .Some(h) = home else { if there.len() > 1 { out.push(x.country.clone()) }; continue }
-        let both = 0u64
-        for e in x.episodes.items_view() { if there[h].episodes.contains(e) { both += 1 } }
+        let .Some(h) = home else {
+            if there.len() > 1 { out.push(x.country.clone()) }
+            continue
+        }
+        let both: u64 = 0
+        for e in x.episodes.to_vec_cloned() { if there[h].episodes.contains(e) { both += 1 } }
         // One or two may be there twice, from somebody who writes the country and from somebody who does not.
         if both >= TWICE_IS_ANOTHER || (both > 0 && there[h].videos >= x.videos) { out.push(x.country.clone()) }
     }
@@ -201,17 +210,17 @@ pub fn is_other_edition(folder: str, these: Vec<Entry>, there: Vec<Entry>) -> bo
     !sides.slice(these.len(), sides.len()).contains(sides[0])
 }
 /// The videos in the folder of a show that say one country, or none.
-struct Edition { country: str, videos: u64 = 0, episodes: Set<str> }
-const TWICE_IS_ANOTHER: u64 = 3
+priv struct Edition { priv country: str, priv videos: u64 = 0, priv episodes: std.BTreeSet<str> }
+priv const TWICE_IS_ANOTHER: u64 = 3
 
-fn named(kind: arrtery.Kind, g: Guess) -> str {
+priv fn named(kind: arrtery.Kind, g: Guess) -> str {
     let plain = plain_words(g.title)
     // "Larder" and "Larder USA" are two shows.
     if kind == .Film && g.year is .Some(y) { "$plain $y" } else if g.country != "" { "$plain ${std.text.lower(g.country)}" } else { plain }
 }
 
 /// "Harbour Lights" and "Harbour Lights (2021)" are one guess, and the fuller one goes first.
-fn complete(all: Vec<Guess>) -> Vec<Guess> {
+priv fn complete(all: Vec<Guess>) -> Vec<Guess> {
     let out: Vec<Guess> = []
     for g in all {
         if out.find_index({ o => same_name(o.title, g.title) }) is .Some(i) {
@@ -226,18 +235,18 @@ fn complete(all: Vec<Guess>) -> Vec<Guess> {
     out
 }
 
-fn below(folder: str, path: str) -> str { if folder == "" { path.clone() } else { path[folder.len() + 1..].clone() } }
+priv fn below(folder: str, path: str) -> str { if folder == "" { path.clone() } else { path[folder.len() + 1..].clone() } }
 
 // ---- one name
 
 /// `folder`: it is the name of a folder, where a number belongs to the title: "Slow Thunder 2".
-pub fn guess_of(kind: arrtery.Kind, name: str, folder: bool) -> Guess {
-    let name = nfc(name)
+pub fn guess_of(kind: arrtery.Kind, raw_name: str, folder: bool) -> Guess {
+    let name = nfc(raw_name)
     let (bare, ids) = without_ids(if folder { name } else { without_ending(name) })
     let text = article_first(bare)
     let r = parse.read(text)
     let words = parse.words(text)
-    let title = as_written(r)
+    let title = format_release(r)
     if folder && r.year is .None && r.says is .Numbers { marked: false, .. } {
         let end = parse.first_technical(words, 1)
         if end > 0 && end <= words.len() { title = spaced(text[words[0].from..words[end - 1].to].clone()) }
@@ -249,7 +258,10 @@ pub fn guess_of(kind: arrtery.Kind, name: str, folder: bool) -> Guess {
     let g = Guess { title, year: r.year, ids, country: if kind == .Show { r.country.clone() } else { "" } }
     // "(1999) Slow Thunder"
     if g.year is .None && words.len() > 1 && words[0].bracket != 0 && words[1].bracket == 0 { g.year = parse.year_at(words, 0) }
-    if kind == .Show && g.country == "" && country_behind(g.title, words) is .Some((title, code)) { g.title = title; g.country = code }
+    if kind == .Show && g.country == "" && country_behind(g.title, words) is .Some((title, code)) {
+        g.title = title
+        g.country = code
+    }
     // All of it, when a year or a country that nobody put into brackets may be part of the name.
     if r.says is .Nothing && words.len() > 1 && words[0].bracket == 0 {
         let end = parse.first_technical(words, 1)
@@ -263,14 +275,14 @@ pub fn guess_of(kind: arrtery.Kind, name: str, folder: bool) -> Guess {
     g
 }
 /// The title with the signs it has there. Where dots or lines stand for spaces nobody can tell what else they stand for.
-fn as_written(r: parse.Read) -> str {
+priv fn format_release(r: parse.Read) -> str {
     let w = r.written
     let signs = w.contains("(") || w.contains(")") || w.contains("[") || w.contains("]") || w.contains("{") || w.contains("}") || w.contains("_")
     if w.contains(" ") && !signs { w.clone() } else { r.title.clone() }
 }
 /// "Harbour Lights (US)" without a year or an episode behind it: the title, and "US". Only what is in brackets or in capitals is
 /// about a country.
-fn country_behind(title: str, words: Vec<parse.Word>) -> Option<(str, str)> {
+priv fn country_behind(title: str, words: Vec<parse.Word>) -> Option<(str, str)> {
     let own = parse.words(title)
     if own.len() < 2 { return .None }
     let last = own.len() - 1
@@ -282,7 +294,7 @@ fn country_behind(title: str, words: Vec<parse.Word>) -> Option<(str, str)> {
     .Some((std.text.trim(title[..own[last - 1].to]), c.code))
 }
 /// "Larder USA" of "Larder USA - S01E02". "": the country stands in brackets, and then it is no part of the name.
-fn with_country(text: str, words: Vec<parse.Word>, g: Guess) -> str {
+priv fn with_country(text: str, words: Vec<parse.Word>, g: Guess) -> str {
     for i in 1..words.len() {
         if words[i].bracket != 0 || !(parse.country_at(words, i) is .Some(c) && c.code == g.country && c.used == 1) { continue }
         if plain_words(text[words[0].from..words[i - 1].to].clone()) == plain_words(g.title) { return spaced(text[words[0].from..words[i].to].clone()) }
@@ -290,7 +302,7 @@ fn with_country(text: str, words: Vec<parse.Word>, g: Guess) -> str {
     ""
 }
 /// "(3) Slow Thunder" may be the third of somebody's collection, and "(700) Days of Drizzle" is not. Whoever looks it up tries both.
-fn without_counter(kind: arrtery.Kind, name: str, folder: bool) -> Option<Guess> {
+priv fn without_counter(kind: arrtery.Kind, name: str, folder: bool) -> Option<Guess> {
     let w = parse.words(name)
     if !parse.counts_in_front(w) { return .None }
     .Some(guess_of(kind, name[w[1].from..].clone(), folder))
@@ -310,12 +322,12 @@ pub fn names_here(kind: arrtery.Kind, videos: Vec<Entry>) -> Vec<str> {
 }
 
 /// "Slow.Thunder.2" as "Slow Thunder 2".
-fn spaced(text: str) -> str { std.text.join(text.replace(".", " ").replace("_", " ").split(" ").filter({ x => x != "" }), " ") }
+priv fn spaced(text: str) -> str { std.text.join(text.replace(".", " ").replace("_", " ").split(" ").filter({ x => x != "" }), " ") }
 
-const ID_WORDS: [(str, str); 8] = [("tmdbid", "tmdb"), ("tmdb", "tmdb"), ("tvdbid", "tvdb"), ("tvdb", "tvdb"), ("imdbid", "imdb"), ("imdb", "imdb"), ("tvmazeid", "tvmaze"), ("tvmaze", "tvmaze")]
+priv const ID_WORDS: [(str, str); 8] = [("tmdbid", "tmdb"), ("tmdb", "tmdb"), ("tvdbid", "tvdb"), ("tvdb", "tvdb"), ("imdbid", "imdb"), ("imdb", "imdb"), ("tvmazeid", "tvmaze"), ("tvmaze", "tvmaze")]
 
 /// "{tmdb-123}", "[tvdbid-456]" and "[imdbid=tt789]" are how people tell a media server which title it is.
-pub fn without_ids(name: str) -> (str, Vec<arrtery.Pair>) {
+priv fn without_ids(name: str) -> (str, Vec<arrtery.Pair>) {
     let out = ""
     let ids: Vec<arrtery.Pair> = []
     let at: u64 = 0
@@ -341,7 +353,7 @@ pub fn without_ids(name: str) -> (str, Vec<arrtery.Pair>) {
     }
     (std.text.trim(out), ids)
 }
-fn id_in(text: str) -> Option<arrtery.Pair> {
+priv fn id_in(text: str) -> Option<arrtery.Pair> {
     let low = std.text.lower(std.text.trim(text))
     for w in ID_WORDS {
         if !low.starts_with(w.0) || low.len() < w.0.len() + 2 { continue }
@@ -380,10 +392,10 @@ pub fn ids_in_note(kind: arrtery.Kind, text: str) -> Vec<arrtery.Pair> {
     if low.contains("<movie") || low.contains("<tvshow") || low.contains("<episodedetails") {
         if !low.contains(own) || low.contains("<episodedetails") { return [] }
         for w in ID_WORDS {
-            put_id(mut out, w.1, between(low, "type=\"${w.0}\"", ">", "<"))
-            put_id(mut out, w.1, between(low, "<${w.0}", ">", "<"))
+            put_id(mut out, w.1, between(low, "type=\"${w.0}\""))
+            put_id(mut out, w.1, between(low, "<${w.0}"))
         }
-        put_id(mut out, "imdb", between(low, "<id", ">", "<"))
+        put_id(mut out, "imdb", between(low, "<id"))
     }
     let there = if kind == .Film { "themoviedb.org/movie/" } else { "themoviedb.org/tv/" }
     for (key, mark) in [("imdb", "imdb.com/title/"), ("tmdb", there), ("tvdb", "thetvdb.com/?tab=series&id=")] {
@@ -399,25 +411,25 @@ pub fn ids_in_note(kind: arrtery.Kind, text: str) -> Vec<arrtery.Pair> {
     for w in ["tmdb", "tvdb", "imdb", "tvmaze"] { if out.count({ p => p.key == w }) > 1 { out.retain({ p => p.key != w }) } }
     out
 }
-/// What stands between `open` and `close`, behind the first `mark`.
-fn between(text: str, mark: str, open: str, close: str) -> str {
+/// Text after the tag containing the first `mark`.
+priv fn between(text: str, mark: str) -> str {
     let at = text.find(mark) ?? { return "" }
-    let from = text.find_from(open, at) ?? { return "" }
-    let to = text.find_from(close, from) ?? { return "" }
+    let from = text.find_from(">", at) ?? { return "" }
+    let to = text.find_from("<", from) ?? { return "" }
     std.text.trim(text[from + 1..to])
 }
-fn put_id(mut out: Vec<arrtery.Pair>, key: str, value: str) -> () {
+priv fn put_id(mut out: Vec<arrtery.Pair>, key: str, value: str) -> () {
     if id_in("$key-$value") is .Some(p) && (std.num.parse_u64(value.replace("tt", "")) ?? 0) > 0 && !out.contains(p) { out.push(p) }
 }
 
 /// "Quiet Harbour, The (2010)" as "The Quiet Harbour (2010)". In "Harbour - S01E02 - Salt, The Tide" it belongs to what follows.
-fn article_first(name: str) -> str {
+priv fn article_first(name: str) -> str {
     for a in ["The", "A", "An"] {
         let at = name.find(", $a") ?? continue
         let behind = at + 2 + a.len()
         if at == 0 || (behind < name.len() && !(name.byte(behind) is 32 | 40 | 91)) { continue }
         let next = parse.words(name[behind..]).get_cloned(0)
-        if next is .Some(w) && !w.gap.contains("-") && w.bracket == 0 && !std.text.is_ascii_digit(w.text.byte(0)) && !(parse.read(w.text).says is .Episodes { .. } | .Seasons { .. }) { continue }
+        if next is .Some(w) && !w.gap.contains("-") && w.bracket == 0 && !std.text.is_ascii_digit(w.text.byte(0)) && !(parse.read(w.text).says is .Episodes | .Seasons) { continue }
         return "$a ${name[..at]}${name[behind..]}"
     }
     name.clone()
@@ -429,7 +441,7 @@ pub fn same_name(a: str, b: str) -> bool {
     x != "" && x == parse.plain_name(nfc(b))
 }
 /// All that a title may be called on a disk.
-pub struct TitleNames { kind: arrtery.Kind, names: Vec<str>, year: Option<u32> = .None, ids: Vec<arrtery.Pair> = [], country: str = "", priv plain: Vec<str> }
+pub struct TitleNames { pub kind: arrtery.Kind, pub names: Vec<str>, pub year: Option<u32> = .None, pub ids: Vec<arrtery.Pair> = [], pub country: str = "", priv plain: Vec<str> }
 pub fn title_names(kind: arrtery.Kind, names: Vec<str>, year: Option<u32>, ids: Vec<arrtery.Pair>) -> TitleNames {
     TitleNames { kind, names: names.clone(), year, ids: ids.clone(), plain: names.map({ n => parse.plain_name(nfc(n)) }).filter({ n => n != "" }) }
 }
@@ -457,11 +469,11 @@ pub fn TitleNames.are_like(c: TitleNames, name: str) -> bool {
 }
 /// Whether a folder has just the name of the title, with or without the year and a number: "Series 7" is a show that is called
 /// so, whatever else it might say.
-fn TitleNames.name(c: TitleNames, folder: str) -> bool {
+pub fn TitleNames.name(c: TitleNames, folder: str) -> bool {
     let (bare, _) = without_ids(nfc(name_of(folder)))
     c.names.any({ n => same_name(bare, n) || (c.year is .Some(y) && same_name(bare, "$n $y")) })
 }
-fn nearly_same(a: str, b: str) -> bool { same_name(a, b) || (sort_words(a) != "" && parse.plain_name(sort_words(a)) == parse.plain_name(sort_words(b))) }
+priv fn nearly_same(a: str, b: str) -> bool { same_name(a, b) || (sort_words(a) != "" && parse.plain_name(sort_words(a)) == parse.plain_name(sort_words(b))) }
 
 // ---- which episode a file is
 
@@ -470,8 +482,8 @@ pub fn known_here(v: TitleUnits) -> parse.Known { known_of([TitleUnits { title: 
 
 /// What one file in the folder of a title holds. `path` may have the folders above it, which often say the season.
 /// `alone`: there is no other video in its folder.
-pub fn place_in(k: parse.Known, v: TitleUnits, path: str, alone: bool) -> Match {
-    let path = nfc(path)
+pub fn place_in(k: parse.Known, v: TitleUnits, raw_path: str, alone: bool) -> Match {
+    let path = nfc(raw_path)
     let id = v.title.id
     let (file, _) = without_ids(without_ending(name_of(path)))
     let r = parse.read(file)
@@ -481,23 +493,23 @@ pub fn place_in(k: parse.Known, v: TitleUnits, path: str, alone: bool) -> Match 
     let resolution = if m.resolution.is_some() { m.resolution } else { resolution_above(folders) }
     if v.title.name.kind == .Film {
         // The folder says which film it is. A name that says it is another one is believed.
-        return Match { sure: if m.sure is .No { .. } && r.title != "" && r.year.is_some() { m.sure } else { .Certain }, units: v.units.map({ u => u.id }), resolution, ..m }
+        return Match { sure: if m.sure is .No && r.title != "" && r.year.is_some() { m.sure } else { .Certain }, units: v.units.map({ u => u.id }), resolution, ..m }
     }
     // By its day alone an episode is easily taken for the one of the night before: a list may have the day of another
     // part of the world. Where the name is there as well, it settles it.
     if r.says is .Days(_) && named_in(v, file) is .Some(u) { return Match { sure: .Certain, units: [u], resolution, ..m } }
-    let whole = r.says is .Seasons { .. } | .Everything
+    let whole = r.says is .Seasons | .Everything
     if m.sure == .Certain && !whole { return Match { resolution, ..m } }
     let best = m.clone()
     let season = season_above(folders)
     let title = v.title.name.title
     let tries: Vec<str> = []
     // "02 - Low Water" in "Season 1", and "S01E02" in a folder that has the title.
-    if season is .Some(s) && !(r.says is .Episodes { .. }) { tries.push("$title - Season $s - $file") }
+    if season is .Some(s) && !(r.says is .Episodes) { tries.push("$title - Season $s - $file") }
     if r.title == "" || !same_name(r.title, title) { tries.push("$title - $file") }
     for t in tries {
         let again = parse.read(t)
-        if again.says is .Seasons { .. } | .Everything { continue }
+        if again.says is .Seasons | .Everything { continue }
         let x = match_of(k, id, again)
         if x.sure == .Certain { return Match { resolution, group: m.group.clone(), repack: m.repack, ..x } }
         if best.units.is_empty() || whole { best = x }
@@ -510,19 +522,19 @@ pub fn place_in(k: parse.Known, v: TitleUnits, path: str, alone: bool) -> Match 
     if alone && r.says is .Nothing && folders.len() > 0 {
         let f = parse.read(folders[folders.len() - 1])
         let x = match_of(k, id, f)
-        if x.sure == .Certain && f.says is .Episodes { .. } | .Days(_) { return Match { resolution, ..x } }
+        if x.sure == .Certain && f.says is .Episodes | .Days(_) { return Match { resolution, ..x } }
     }
     if whole { best.units = [] }
-    Match { resolution, sure: match best.sure { .No { .. } => .Unsure { said: "Could not identify the episode from the filename" }, _ => best.sure.clone() }, ..best }
+    Match { resolution, sure: match best.sure { .No => .Unsure { said: "Could not identify the episode from the filename" }, _ => best.sure.clone() }, ..best }
 }
 /// The one unit whose name is somewhere in this one.
-fn named_in(v: TitleUnits, file: str) -> Option<UnitId> {
+priv fn named_in(v: TitleUnits, file: str) -> Option<UnitId> {
     let said = " ${plain_words(file)} "
     let fits = v.units.filter({ u => plain_words(u.name).len() >= 6 && said.contains(" ${plain_words(u.name)} ") })
     if fits.len() == 1 { .Some(fits[0].id) } else { .None }
 }
 /// The one unit with this very name behind this very number.
-fn numbered_and_named(v: TitleUnits, file: str) -> Option<UnitId> {
+priv fn numbered_and_named(v: TitleUnits, file: str) -> Option<UnitId> {
     let said = plain_words(file)
     let gap = said.find(" ") ?? { return .None }
     let number = std.num.parse_u64(said[..gap]) ?? { return .None }
@@ -531,7 +543,7 @@ fn numbered_and_named(v: TitleUnits, file: str) -> Option<UnitId> {
     if fits.len() == 1 { .Some(fits[0].id) } else { .None }
 }
 /// The one unit with this very name, without a number to go by.
-fn by_name(v: TitleUnits, file: str) -> Option<UnitId> {
+priv fn by_name(v: TitleUnits, file: str) -> Option<UnitId> {
     let said = plain_words(file)
     let title = plain_words(v.title.name.title)
     if said.starts_with("$title ") { said = said[title.len() + 1..].clone() }
@@ -539,7 +551,7 @@ fn by_name(v: TitleUnits, file: str) -> Option<UnitId> {
     let fits = v.units.filter({ u => plain_words(u.name) == said })
     if fits.len() == 1 { .Some(fits[0].id) } else { .None }
 }
-fn season_above(folders: Vec<str>) -> Option<u32> {
+pub fn season_above(folders: Vec<str>) -> Option<u32> {
     for i in 0..folders.len() {
         let f = folders[folders.len() - 1 - i]
         if season_in_front(f) is .Some(s) { return .Some(s) }
@@ -547,7 +559,7 @@ fn season_above(folders: Vec<str>) -> Option<u32> {
     }
     .None
 }
-fn resolution_above(folders: Vec<str>) -> Option<Resolution> {
+priv fn resolution_above(folders: Vec<str>) -> Option<Resolution> {
     for i in 0..folders.len() {
         if resolution_said(parse.read(folders[folders.len() - 1 - i])) is .Some(l) { return .Some(l) }
     }
@@ -603,7 +615,7 @@ pub fn may_be_drawer(kind: arrtery.Kind, blind: str) -> bool {
         let (g, r) = (guess_of(kind, s, true), parse.read(s))
         // "2013" is a year of films, and no film.
         if !g.ids.is_empty() || (g.year.is_some() && g.title != "") || (r.group != "" && r.title != "") { return false }
-        if r.title != "" && r.says is .Seasons { .. } | .Episodes { .. } | .Days(_) { return false }
+        if r.title != "" && r.says is .Seasons | .Episodes | .Days(_) { return false }
     }
     true
 }
@@ -612,7 +624,7 @@ pub fn may_be_drawer(kind: arrtery.Kind, blind: str) -> bool {
 
 /// Subtitles lying beside a video that is ours. `language` is empty when the name does not say it. `sure`: they can
 /// be nobody else's, and may go where the video goes.
-@derive(Eq, Show) pub struct SidecarSubtitle { file: FileId, path: str, language: str, for_sdh: bool, foreign_only: bool, sure: bool = false }
+@derive(Eq, Show) pub struct SidecarSubtitle { pub file: FileId, pub path: str, pub language: str, pub for_sdh: bool, pub foreign_only: bool, pub sure: bool = false }
 
 pub fn is_captions(path: str) -> bool { sort_of(path) == .Captions }
 
@@ -620,12 +632,12 @@ pub fn is_captions(path: str) -> bool { sort_of(path) == .Captions }
 /// `files` and `captions` are of one root.
 pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<SidecarSubtitle> {
     let halls: Vec<FolderStems> = []
-    let index: Map<str, u64> = Map.new()
+    let index: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for i in 0..files.len() {
         let folder = folder_of(files[i].place.path)
-        let at = index.lookup(folder) ?? {
+        let at = index.get_cloned(folder) ?? {
             index.insert(folder, halls.len())
-            halls.push(FolderStems { stems: Map.new() })
+            halls.push(FolderStems { stems: std.BTreeMap.new() })
             halls.len() - 1
         }
         let stem = without_ending(name_of(files[i].place.path))
@@ -637,7 +649,7 @@ pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<SidecarSubti
     let out: Vec<SidecarSubtitle> = []
     // Many thousands of subtitles can share a suffix such as ".en.forced".
     // Only cache tails that are unambiguous even in a folder with several films.
-    let suffixes: Map<str, str> = Map.new()
+    let suffixes: std.BTreeMap<str, str> = std.BTreeMap.new()
     for c in captions {
         let name = name_of(without_ending(c))
         let folder = folder_of(c)
@@ -648,16 +660,16 @@ pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<SidecarSubti
         let best: Option<u64> = .None
         let sure = false
         for f in around {
-            let at = index.lookup(f) ?? continue
+            let at = index.get_cloned(f) ?? continue
             let alone = halls[at].many == 1
             // The longest name that fits. What a video is called stands in front, or is what the folder is called.
             for stem in names_in(name, inner) {
-                let i = halls[at].stems.lookup(stem) ?? continue
+                let i = halls[at].stems.get_cloned(stem) ?? continue
                 let rest = behind(name, stem)
                 let plain = (f != folder && inner == stem) || (rest is .Some(r) && known_suffix(mut suffixes, r))
                 // "Slow Thunder and other stories.srt" may be about something else that lies there too. Behind an
                 // episode anything may follow.
-                if !plain && !((rest is .Some(_) || inner == stem) && (alone || parse.read(stem).says is .Episodes { .. })) { continue }
+                if !plain && !((rest is .Some(_) || inner == stem) && (alone || parse.read(stem).says is .Episodes)) { continue }
                 best = .Some(i)
                 sure = plain || (alone && is_about_subtitles(name, true))
                 break
@@ -678,7 +690,7 @@ pub fn captions_beside(files: Vec<File>, captions: Vec<str>) -> Vec<SidecarSubti
     }
     out
 }
-fn known_suffix(mut suffixes: Map<str, str>, tail: str) -> bool {
+priv fn known_suffix(mut suffixes: std.BTreeMap<str, str>, tail: str) -> bool {
     if suffixes.contains(tail) { return true }
     if !is_about_subtitles(tail, false) { return false }
     suffixes.insert(tail.clone(), language_behind(tail))
@@ -686,10 +698,10 @@ fn known_suffix(mut suffixes: Map<str, str>, tail: str) -> bool {
 }
 /// The videos in one folder, by their names without the ending. All films of a household may lie in one, with as many
 /// subtitles beside them.
-struct FolderStems { stems: Map<str, u64>, many: u64 = 0, last: u64 = 0 }
+priv struct FolderStems { priv stems: std.BTreeMap<str, u64>, priv many: u64 = 0, priv last: u64 = 0 }
 /// What a video may be called whose subtitles have this name and lie in this folder, the longest first: all of it, what stands
 /// before each sign in it, and the folder.
-fn names_in(name: str, folder: str) -> Vec<str> {
+priv fn names_in(name: str, folder: str) -> Vec<str> {
     let out: Vec<str> = [name.clone()]
     for i in 0..name.len() {
         let at = name.len() - 1 - i
@@ -699,8 +711,8 @@ fn names_in(name: str, folder: str) -> Vec<str> {
     out.sort_by({ (a: str, b: str) -> Ordering => b.len().cmp(a.len()) })
     out
 }
-fn is_subs(folder: str) -> bool { std.text.lower(folder) is "subs" | "sub" | "subtitles" }
-fn folder_of(path: str) -> str {
+priv fn is_subs(folder: str) -> bool { std.text.lower(folder) is "subs" | "sub" | "subtitles" }
+pub fn folder_of(path: str) -> str {
     let at = std.text.rfind(path, "/") ?? { return "" }
     path[..at].clone()
 }
@@ -709,15 +721,15 @@ fn folder_of(path: str) -> str {
 
 /// What a file's name says about the copy, whatever it holds.
 @derive(Eq, Show) pub struct Label {
-    resolution: Option<Resolution> = .None
-    group: str = ""
-    repack: u32 = 0
-    post: str = ""                        // the name it was posted under, if it still has that
-    counted: Vec<(u32, u32)> = []         // the seasons and episodes that it says itself
-    loosely: bool = false                 // only by a number somewhere in it, in a folder that is a season's
+    pub resolution: Option<Resolution> = .None
+    pub group: str = ""
+    pub repack: u32 = 0
+    pub post: str = ""                        // the name it was posted under, if it still has that
+    pub counted: Vec<(u32, u32)> = []         // the seasons and episodes that it says itself
+    pub loosely: bool = false                 // only by a number somewhere in it, in a folder that is a season's
 }
-pub fn label_of(path: str) -> Label {
-    let path = nfc(path)
+pub fn label_of(raw_path: str) -> Label {
+    let path = nfc(raw_path)
     let (file, _) = without_ids(without_ending(name_of(path)))
     let r = parse.read(file)
     let folders = path.split("/")
@@ -732,7 +744,7 @@ pub fn label_of(path: str) -> Label {
     l
 }
 /// Fewer than this say nothing about a whole root.
-const ENOUGH: u64 = 5
+priv const ENOUGH: u64 = 5
 /// Whether a root for one kind is full of the other: somebody chose the two folders the wrong way round. A few films in
 /// three parts among shows are no reason to ask, and nor is one show among films.
 pub fn looks_swapped(kind: arrtery.Kind, seen: Vec<Entry>) -> bool {
@@ -743,7 +755,7 @@ pub fn looks_swapped(kind: arrtery.Kind, seen: Vec<Entry>) -> bool {
         let folders = e.path.split("/")
         let _ = folders.try_pop()
         let one = match says {
-            .Episodes { .. } | .Days { .. } | .Seasons { .. } => true
+            .Episodes | .Days | .Seasons => true
             // "Ember 2" is a film, and "Harbour Lights - 02" is not.
             .Numbers { marked, .. } => kind == .Show || marked
             _ => season_above(folders) is .Some(_)

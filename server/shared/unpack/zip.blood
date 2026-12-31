@@ -2,24 +2,24 @@
 /// file has to say the same, and no two files may lie on top of each other: small zips that come to petabytes are made so.
 namespace unpack
 
-struct Zipped {
-    name: str
-    about: u64 = 0
-    unix: bool = false
-    flags: u64
-    how: u64
-    sum: u32
-    packed: u64
-    size: u64
-    at: u64
-    strong: u64 = 0                   // WinZip's AES: 1 to 3
-    checked: bool = true              // whether the checksum counts. In AE-2 it is left out
+priv struct Zipped {
+    priv name: str
+    priv about: u64 = 0
+    priv unix: bool = false
+    priv flags: u64
+    priv how: u64
+    priv sum: u32
+    priv packed: u64
+    priv size: u64
+    priv at: u64
+    priv strong: u64 = 0                   // WinZip's AES: 1 to 3
+    priv checked: bool = true              // whether the checksum counts. In AE-2 it is left out
 }
 
 /// The end of the list. It has a comment behind it that may be anything. `disk` is the file that the list begins in and `last`
 /// the one it ends in, where a zip program cut it.
-@derive(Copy) struct End { count: u64, size: u64, at: u64, disk: u64, last: u64 }
-fn end_of(all: Joined, files: Vec<File>) -> End needs { Folder } fails { Trouble } {
+@derive(Copy) priv struct End { priv count: u64, priv size: u64, priv at: u64, priv disk: u64, priv last: u64 }
+priv fn end_of(all: Joined, files: Vec<File>) -> End needs { Folder } fails { Trouble } {
     let last = files[files.len() - 1].name
     let n = least(all.size, 65_557)
     let b = all.read(files, all.size - n, n)?
@@ -41,7 +41,7 @@ fn end_of(all: Joined, files: Vec<File>) -> End needs { Folder } fails { Trouble
     fail Trouble { what: if files.len() > 1 { .Missing } else { .Damaged }, said: "File list missing", file: last.clone() }
 }
 /// Where a file of the set begins. Sets that were cut by zip programs count from there, others from the very beginning.
-fn Joined.start_of(j: Joined, disk: u64, files: u64) -> u64 {
+pub fn Joined.start_of(j: Joined, disk: u64, files: u64) -> u64 {
     if disk >= files { return 0 }
     let n: u64 = 0
     for i in 0..disk { n = plus(n, j.sizes[i]) }
@@ -49,9 +49,9 @@ fn Joined.start_of(j: Joined, disk: u64, files: u64) -> u64 {
 }
 
 /// "name.zip" alone, of a set that begins with "name.z01".
-fn called_first(files: Vec<File>) -> str { "${without_end(files[files.len() - 1].name, 2)}01" }
+priv fn called_first(files: Vec<File>) -> str { "${without_end(files[files.len() - 1].name, 2)}01" }
 
-fn list_of(all: Joined, files: Vec<File>, most: u64) -> Vec<Zipped> needs { Folder } fails { Trouble } {
+priv fn list_of(all: Joined, files: Vec<File>, most: u64) -> Vec<Zipped> needs { Folder } fails { Trouble } {
     let e = end_of(all, files)?
     let cut = e.disk > 0 && e.disk < files.len()
     if e.last > 0 && e.last + 1 != files.len() { fail Trouble { what: .Missing, said: "A volume is missing", file: called_first(files) } }
@@ -102,7 +102,7 @@ fn list_of(all: Joined, files: Vec<File>, most: u64) -> Vec<Zipped> needs { Fold
     out
 }
 /// A name without a word on how it is written: UTF-8 where it can be that, else the letters of the first PCs.
-fn of_old(b: [u8]) -> str {
+priv fn of_old(b: [u8]) -> str {
     if (try std.text.from_utf8_slice(b)) is .Ok(s) { return s }
     let upper: Vec<u32> = []
     for c in PC_LETTERS.chars() {
@@ -113,9 +113,9 @@ fn of_old(b: [u8]) -> str {
     for x in b { std.text.push_scalar(mut out, if x < 0x80 { x.to_u32() } else { upper[(x & 0x7F).to_u64()] }) }
     out
 }
-const PC_LETTERS: str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{A0}"
+priv const PC_LETTERS: str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{A0}"
 
-fn unzip(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } fails { Trouble } {
+priv fn unzip(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { digest.C, Folder } fails { Trouble } {
     let files = w.jobs[j].files.clone()
     let all = joined(files)?
     let list = list_of(all, files, t.files)?
@@ -130,6 +130,7 @@ fn unzip(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } f
         end = plus(plus(list[i].at, 30), list[i].packed)
     }
     let f = Feed.new(files)
+    defer f.wipe_keys()
     let plan = Plan.new(w, j)
     for z in list {
         if z.name.ends_with("/") || (z.size == 0 && (z.name.ends_with("\\") || z.about & 16 != 0)) { continue }
@@ -151,7 +152,7 @@ fn unzip(mut w: Work, j: u64, t: Terms, mut ring: Ring) -> () needs { Folder } f
         if locked { ring.fits = true }
     }
 }
-fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut ring: Ring, memory: u64) -> () needs { Folder } fails { Trouble } {
+priv fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut ring: Ring, memory: u64) -> () needs { digest.C, Folder } fails { Trouble } {
     let name = f.files[f.files.len() - 1].name.clone()
     if plus(z.at, 30) > all.size { fail cut_off(f.files) }
     let here = all.read(f.files, z.at, 30)?
@@ -179,7 +180,7 @@ fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut
         let check = if z.flags & 8 != 0 { le(here, 10, 2) >> 8 } else { (z.sum >> 24).to_u64() }
         loop {
             f.start(packed.clone())
-            f.old = .Some(Old.new(ring.words[ring.now]))
+            f.traditional = .Some(digest.ZipReader.new(ring.words[ring.now]) ?? fail cipher_error())
             f.want(12)?
             if f.left() >= 12 && f.view()[11].to_u64() == check { break }
             if ring.fits { ring.fits = false }
@@ -193,8 +194,9 @@ fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut
     let front = all.read(f.files, from, size / 2 + 2)?
     let secret = ring.checked(.Zip { size }, front.view_of()[0..size / 2], front.view_of()[size / 2..])?
     f.start(all.pieces(from + size / 2 + 2, z.packed - size / 2 - 12))
-    f.counter = .Some(Counter.new(secret.key))
-    f.seal = .Some(Seal.new(secret.tag))
+    defer secret.wipe()
+    f.counter = .Some(new_counter(secret.key))
+    f.seal = .Some(digest.ZipMac.new(secret.tag) ?? fail cipher_error())
     // The seal at the end is over all of it, so nothing is called whole before that was read.
     d.waits = true
     unzip_how(mut f, z, mut d, mut w, memory)?
@@ -203,10 +205,11 @@ fn unzip_one(mut f: Feed, all: Joined, z: Zipped, mut d: Drain, mut w: Work, mut
         f.more()?
     }
     let end = all.read(f.files, from + z.packed - 10, 10)?
-    if f.seal is .Some(s) && s.says() != end { fail damaged("Wrong checksum for ${z.name}", name) }
+    let .Some(seal) = std.mem.take(mut f.seal) else { fail cipher_error() }
+    if !seal.verify(end) { fail damaged("Wrong checksum for ${z.name}", name) }
     d.finish(mut w)?
 }
-fn unzip_how(mut f: Feed, z: Zipped, mut d: Drain, mut w: Work, memory: u64) -> () needs { Folder } fails { Trouble } {
+priv fn unzip_how(mut f: Feed, z: Zipped, mut d: Drain, mut w: Work, memory: u64) -> () needs { digest.C, Folder } fails { Trouble } {
     d.empty_ones(mut w)?
     if d.full() { return }
     match z.how {

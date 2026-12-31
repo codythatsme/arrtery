@@ -1,11 +1,11 @@
 namespace store
 
 test "removed videos journal verifies coverage, survives retries and forgets stale work" {
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
+    provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         furnish()?
         let root = Root { id: "tv", path: "/library/tv", mark: "mine" }
         set_roots([root.clone()], false, 1)?
-        assert set_cleanup("tv", root.path, root.mark, 0, true, true, 1)?
+        assert set_cleanup("tv", root.path, root.mark, 0, CleanupPolicy { recycle: true, purge: true, days: 1 })?
         let .Some(o) = core.DownloadStore.open(a_download(1, "p"), a_payload("p"), [], [])? else { return assert false }
         let first = a_filing(o.n, 1, "old.mkv")
         let .Some(x) = first.file else { return assert false }
@@ -30,7 +30,7 @@ test "removed videos journal verifies coverage, survives retries and forgets sta
         let _ = settle_restored([])?
         assert !current_removal(job)? && removal_work(3651)?.is_empty()
         assert !cleanup()?[0].purge && !cleanup()?[0].recycle
-        assert set_cleanup("tv", root.path, root.mark, cleanup()?[0].revision, true, true, 7)?
+        assert set_cleanup("tv", root.path, root.mark, cleanup()?[0].revision, CleanupPolicy { recycle: true, purge: true, days: 7 })?
         set_roots([Root { path: "/different", ..root.clone() }], false, 3651)?
         assert !current_removal(job)? && removal_work(3651)?.is_empty()
         assert !cleanup()?[0].purge && !cleanup()?[0].recycle
@@ -42,7 +42,7 @@ test "removed videos recovered after an interrupted move never get a deadline" {
         furnish()?
         let root = Root { id: "tv", path: "/library/shows", mark: "this disk" }
         set_roots([root.clone()], false, 1)?
-        assert set_cleanup("tv", root.path, root.mark, 0, false, true, 7)?
+        assert set_cleanup("tv", root.path, root.mark, 0, CleanupPolicy { recycle: false, purge: true, days: 7 })?
         let id = put(core.TitleId { n: 1 }, 1, "old.mkv")?
         let _ = native.run(sql"UPDATE file SET stamp = 'first' WHERE id = $id")?
         let f = files_in_root("tv")?[0].clone()

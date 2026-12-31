@@ -3,19 +3,19 @@
 /// anybody outside: it writes down what the owner wants and wakes whoever does it.
 namespace app
 
-const DOWNLOADS: u32 = 5
-const DROP_DOWNLOAD: u32 = 6
-const PICK: u32 = 7
-const OFFERS: u32 = 8
-const ANOTHER: u32 = 9
-const UNTRACKED_DOWNLOADS: u32 = 11
-const UNTRACKED_DOWNLOAD: u32 = 12
-const QUESTIONS: u32 = 13
-const QUESTION: u32 = 14
-const SUGGESTIONS: u32 = 15
-const SUGGESTION: u32 = 16
+priv const DOWNLOADS: u32 = 5
+priv const DROP_DOWNLOAD: u32 = 6
+priv const PICK: u32 = 7
+priv const OFFERS: u32 = 8
+priv const ANOTHER: u32 = 9
+priv const UNTRACKED_DOWNLOADS: u32 = 11
+priv const UNTRACKED_DOWNLOAD: u32 = 12
+priv const QUESTIONS: u32 = 13
+priv const QUESTION: u32 = 14
+priv const SUGGESTIONS: u32 = 15
+priv const SUGGESTION: u32 = 16
 
-fn activity_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+priv fn activity_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(.Get, "/api/blocklist", BLOCKLIST, SHORT)?
     b.add_with_plan(.Post, "/api/blocklist", BLOCK_RELEASE, SHORT)?
     b.add_with_plan(.Delete, "/api/blocklist/{id}", UNBLOCK_RELEASE, SHORT)?
@@ -31,10 +31,10 @@ fn activity_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(.Get, "/api/suggestions", SUGGESTIONS, SHORT)?
     b.add_with_plan(.Post, "/api/suggestions/{id}", SUGGESTION, SHORT)?
 }
-bundle Asking = { native.Db, Fetching, Roots, ChangeFeed, Now }
+priv bundle Asking = { native.Db, Fetching, Roots, ChangeFeed, Now }
 
 /// `.None`: that address is not one of ours.
-fn activity_answers(route: u32, req: http.Request) -> Option<http.Response> needs { Asking, store.TitleSummaries } fails { native.DbError, ApiError } {
+priv fn activity_answers(route: u32, req: http.Request) -> Option<http.Response> needs { core.ReleaseMarks, digest.C, Asking, store.TitleSummaries } fails { native.DbError, ApiError } {
     try { provide { store.DbDownloads } { match route {
         BLOCKLIST => .Some(review_blocks(req)?)
         BLOCK_RELEASE | UNBLOCK_RELEASE => .Some(change_blocks(route, req)?)
@@ -56,14 +56,14 @@ fn activity_answers(route: u32, req: http.Request) -> Option<http.Response> need
     }
 }
 
-fn unit_in(req: http.Request) -> (core.UnitId, store.TitleRecord) needs { native.Db } fails { native.DbError, ApiError } {
+priv fn unit_in(req: http.Request) -> (core.UnitId, store.TitleRecord) needs { native.Db } fails { native.DbError, ApiError } {
     let nobody = ApiError { status: 404, code: "nothing", said: "Not in library" }
     let unit = core.UnitId { n: number_from(req.param(0) ?? "") ?? { fail nobody } }
     let t = store.title_of(unit)? ?? { fail nobody }
     (unit, store.title_record(t)? ?? { fail nobody })
 }
 /// "Season 1, episode 3", "Season 1, 8 episodes", or nothing for a film.
-fn label_for(f: store.TitleRecord, units: Vec<core.UnitId>) -> Option<str> {
+priv fn label_for(f: store.TitleRecord, units: Vec<core.UnitId>) -> Option<str> {
     let mine = f.units.filter({ u => units.contains(u.id) })
     if f.title.name.kind == .Film || mine.is_empty() { return .None }
     if mine.len() == 1 { return .Some(unit_label(mine[0])) }
@@ -71,18 +71,18 @@ fn label_for(f: store.TitleRecord, units: Vec<core.UnitId>) -> Option<str> {
     if season is .Some(s) && mine.all({ u => u.season() == season }) && !goes_by_days(season) { return .Some(if s == 0 { "${mine.len()} specials" } else { "Season $s, ${mine.len()} episodes" }) }
     .Some("${mine.len()} episodes")
 }
-fn title_ref(f: store.TitleRecord) -> TitleRef { TitleRef { id: f.title.id.n, kind: kind_said(f.title.name.kind), title: f.title.name.title.clone(), year: f.title.name.year, poster: poster_of(f.title.id.n, f.poster != "") } }
+priv fn title_ref(f: store.TitleRecord) -> TitleRef { TitleRef { id: f.title.id.n, kind: kind_said(f.title.name.kind), title: f.title.name.title.clone(), year: f.title.name.year, poster: poster_of(f.title.id.n, f.poster != "") } }
 
 // ---- downloads
 
-@derive(std.Json) struct DownloadsSaid { now: Vec<DownloadSaid>, next: Vec<NextSaid>, more: u64 }
-@derive(std.Json) struct DownloadSaid { id: str, unit: u64, title: TitleRef, label: Option<str>, name: str, status: str, said: str, got: u64, bytes: u64, left_s: Option<u64>, rate: Option<u64>, downloader: str, problem: Option<ProblemSaid>, since: u64, question: Option<str> }
-@derive(std.Json) struct NextSaid { unit: u64, title: TitleRef, label: Option<str>, status: str, said: str, next_try: Option<u64> }
+@derive(std.Json) priv struct DownloadsSaid { priv now: Vec<DownloadSaid>, priv next: Vec<NextSaid>, priv more: u64 }
+@derive(std.Json) priv struct DownloadSaid { priv id: str, priv unit: u64, priv title: TitleRef, priv label: Option<str>, priv name: str, priv status: str, priv said: str, priv got: u64, priv bytes: u64, priv left_s: Option<u64>, priv rate: Option<u64>, priv downloader: str, priv problem: Option<ProblemSaid>, priv since: u64, priv question: Option<str> }
+@derive(std.Json) priv struct NextSaid { priv unit: u64, priv title: TitleRef, priv label: Option<str>, priv status: str, priv said: str, priv next_try: Option<u64> }
 
 /// More than this nobody reads, and what is due first comes first.
-const NEXT_AT_ONCE: u64 = 40
+priv const NEXT_AT_ONCE: u64 = 40
 
-fn downloads() -> http.Response needs { Asking, store.TitleSummaries, core.DownloadStore } fails { native.DbError, arrtery.Problem } {
+priv fn downloads() -> http.Response needs { Asking, store.TitleSummaries, core.DownloadStore } fails { native.DbError, arrtery.Problem } {
     let now = Now.seconds()
     let ab = summary_context()?
     let running = core.DownloadStore.running(.None)?.filter({ o => o.is_live() })
@@ -102,14 +102,14 @@ fn downloads() -> http.Response needs { Asking, store.TitleSummaries, core.Downl
     answer(DownloadsSaid { now: out, next: looking.next, more: looking.more })
 }
 /// What moves comes first, then by how much it matters, then the oldest.
-fn place_in_line(o: core.Download) -> u64 {
+priv fn place_in_line(o: core.Download) -> u64 {
     let step = match o.job {
-        .Some(j) => match j.state { .Done | .Working { .. } => 0u64, .Failed { .. } => 1, .Waiting { .. } => 2 }
+        .Some(j) => match j.state { .Done | .Working => 0, .Failed => 1, .Waiting => 2 }
         .None => 3
     }
     step * 10_000_000_000_000 + core.rank_of(o.urgency) * 1_000_000_000_000 + std.num.min(o.id.n, 900_000_000_000)
 }
-fn download_said(o: core.Download, f: store.TitleRecord, a: core.TitleState, ahead: u64, running: Vec<core.Download>) -> DownloadSaid needs { DownloaderStates, DryRun } {
+priv fn download_said(o: core.Download, f: store.TitleRecord, a: core.TitleState, ahead: u64, running: Vec<core.Download>) -> DownloadSaid needs { DownloaderStates, DryRun } {
     let s = core.status_of(o, a) ?? core.Status { is: .Ordered, said: "" }
     let (got, bytes): (u64, u64) = if o.job is .Some(j) { (j.got, if j.bytes > 0 { j.bytes } else { o.bytes }) } else { (0, o.bytes) }
     let problem = problem_on(o, a, ahead)
@@ -120,26 +120,26 @@ fn download_said(o: core.Download, f: store.TitleRecord, a: core.TitleState, ahe
     }
 }
 /// Which of `questions` it waits for.
-fn question_of(o: core.Download, running: Vec<core.Download>) -> Option<str> {
+priv fn question_of(o: core.Download, running: Vec<core.Download>) -> Option<str> {
     if o.is_lost() { return .Some("d${o.downloader.n}") }
     if core.asks_for_password(o, running) is .Some(x) { return .Some("p${x.n}") }
     if o.unsure.get_view(0) is .Some(file) { .Some("e${o.id.n}-${short_for(file)}") } else { .None }
 }
 /// How long it will take to come in, as far as anybody can tell.
-fn seconds_left(o: core.Download) -> Option<u64> needs { DownloaderStates } {
+priv fn seconds_left(o: core.Download) -> Option<u64> needs { DownloaderStates } {
     let rate = rate_of(o)?
     if o.job is .Some(j) { .Some((j.bytes - j.got) / rate + 1) } else { .None }
 }
 /// So many bytes of it come in a second. `.None`: nothing does just now, or nobody can tell yet.
-fn rate_of(o: core.Download) -> Option<u64> needs { DownloaderStates } {
+priv fn rate_of(o: core.Download) -> Option<u64> needs { DownloaderStates } {
     // One that vanished was last seen on its way, and is not.
     if o.is_lost() { return .None }
     let .Some(j) = o.job else { return .None }
     let rate = DownloaderStates.rate(o.id.n)
-    if !(j.state is .Working { .. }) || rate < 1_000 || j.bytes <= j.got { .None } else { .Some(rate) }
+    if !(j.state is .Working) || rate < 1_000 || j.bytes <= j.got { .None } else { .Some(rate) }
 }
 /// What a download waits for.
-fn problem_on(o: core.Download, a: core.TitleState, ahead: u64) -> Option<arrtery.Problem> needs { DryRun } {
+priv fn problem_on(o: core.Download, a: core.TitleState, ahead: u64) -> Option<arrtery.Problem> needs { DryRun } {
     if o.is_lost() { return .None }
     if DryRun.only() { return .Some(arrtery.Problem { cause: .Paused, said: "Dry run" }) }
     if o.stage == .Asked {
@@ -150,12 +150,12 @@ fn problem_on(o: core.Download, a: core.TitleState, ahead: u64) -> Option<arrter
     if o.job is .Some(j) && j.state is .Waiting { on } { return .Some(if on.cause == .Turn { arrtery.Problem { cause: .Turn, said: things_ahead(ahead) } } else { on.clone() }) }
     o.last_problem.clone()
 }
-fn things_ahead(n: u64) -> str { if n == 0 { "Next" } else { "$n ahead" } }
+priv fn things_ahead(n: u64) -> str { if n == 0 { "Next" } else { "$n ahead" } }
 
 /// What is being looked for, what is due first at the top. Episodes of one season about which the same is true are one
 /// line, and no title has more than a few, so that a show of years leaves room for the others. `more`: titles beyond these.
-struct StillLooking { next: Vec<NextSaid>, more: u64 }
-fn still_looking(ab: store.SummaryContext, now: u64) -> StillLooking needs { Asking, store.TitleSummaries } fails { native.DbError } {
+priv struct StillLooking { priv next: Vec<NextSaid>, priv more: u64 }
+priv fn still_looking(ab: store.SummaryContext, now: u64) -> StillLooking needs { Asking, store.TitleSummaries } fails { native.DbError } {
     let all = store.sought()?
     let known = store.TitleSummaries.of(all.map({ t => (t.id, t.changed) }), ab, now)?
     let some = all.filter({ t => known.get_view(t.id) is .Some(g) && g.wanted > 0 }).map({ t => t.id })
@@ -166,12 +166,12 @@ fn still_looking(ab: store.SummaryContext, now: u64) -> StillLooking needs { Ask
         if !rows.is_empty() { titles.push(rows) }
     }
     let shown = fair_share(titles, NEXT_AT_ONCE)
-    StillLooking { more: some.len() - std.num.min(some.len(), std.num.min(titles.len(), NEXT_AT_ONCE)), next: shown.map({ x => x.1.clone() }) }
+    StillLooking { more: some.len().saturating_sub(std.num.min(titles.len(), NEXT_AT_ONCE)), next: shown.map({ x => x.1.clone() }) }
 }
 /// Units of one title that are looked for, and what is true of all of them.
-struct WaitingGroup { season: Option<u32>, gist: str, said: str, next_try: Option<u64>, units: Vec<core.UnitId> }
-const GROUPS: u64 = 3
-fn groups_of(f: store.TitleRecord, a: core.TitleState, now: u64) -> Vec<WaitingGroup> {
+priv struct WaitingGroup { priv season: Option<u32>, priv gist: str, priv said: str, priv next_try: Option<u64>, priv units: Vec<core.UnitId> }
+priv const GROUPS: u64 = 3
+priv fn groups_of(f: store.TitleRecord, a: core.TitleState, now: u64) -> Vec<WaitingGroup> {
     let groups: Vec<WaitingGroup> = []
     for u in f.units {
         let s = core.status(f.title, u, a, now)
@@ -198,13 +198,13 @@ fn groups_of(f: store.TitleRecord, a: core.TitleState, now: u64) -> Vec<WaitingG
     groups
 }
 /// "At 754 MB it is bigger than you want" and the same of 812 MB are one reason.
-fn without_numbers(said: str) -> str {
+priv fn without_numbers(said: str) -> str {
     let out = ""
     for word in said.split(" ") { if !(word.len() > 0 && std.text.is_ascii_digit(word.byte(0))) { out.push(" $word") } }
     out
 }
 /// Of every title its first line, and more of each only where there is room. Those that are due first come first.
-fn fair_share<T: std.Clone>(titles: Vec<Vec<(u64, T)>>, most: u64) -> Vec<(u64, T)> {
+priv fn fair_share<T: std.Clone>(titles: Vec<Vec<(u64, T)>>, most: u64) -> Vec<(u64, T)> {
     let (firsts, rest): (Vec<(u64, T)>, Vec<(u64, T)>) = ([], [])
     for rows in titles { for i in 0..rows.len() { if i == 0 { firsts.push(rows[i].clone()) } else { rest.push(rows[i].clone()) } } }
     firsts.sort_by({ (a: (u64, T), b: (u64, T)) -> Ordering => a.0.cmp(b.0) })
@@ -216,12 +216,12 @@ fn fair_share<T: std.Clone>(titles: Vec<Vec<(u64, T)>>, most: u64) -> Vec<(u64, 
     firsts
 }
 
-fn drop_download(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
+priv fn drop_download(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
     may_act("cancel_download")?
     let text = req.param(0) ?? ""
     let nobody = ApiError { status: 404, code: "nothing", said: "No longer downloading" }
     let id = core.DownloadId { n: if text.starts_with("o") { number_from(text[1..]) ?? { fail nobody } } else { fail nobody } }
-    let then = asked_in(req)?.lookup("then") ?? "next"
+    let then = asked_in(req)?.get_cloned("then") ?? "next"
     if then != "next" && then != "stop" { fail bad("then", "Expected \"next\" or \"stop\"") }
     let o = core.DownloadStore.get(id)? ?? { fail nobody }
     if !o.is_live() { fail nobody }
@@ -237,31 +237,34 @@ fn drop_download(req: http.Request) -> http.Response needs { Asking, core.Downlo
 
 // ---- copies to choose from
 
-@derive(std.Json) struct OffersSaid { unit: u64, looking: bool, at: Option<u64>, offers: Vec<OfferSaid>, problem: Option<ProblemSaid> }
-@derive(std.Json) struct OfferSaid { id: str, name: str, resolution: Option<str>, bytes: u64, posted: Option<u64>, source: str, way: Option<str>, verdict: str, said: str, block: Option<u64> }
+@derive(std.Json) priv struct OffersSaid { priv unit: u64, priv looking: bool, priv at: Option<u64>, priv offers: Vec<OfferSaid>, priv problem: Option<ProblemSaid> }
+@derive(std.Json) priv struct OfferSaid { priv id: str, priv name: str, priv resolution: Option<str>, priv bytes: u64, priv posted: Option<u64>, priv source: str, priv way: Option<str>, priv verdict: str, priv said: str, priv block: Option<u64> }
 
 /// What was found this long ago is looked for again when somebody opens the page.
-const LOOK_AGAIN: u64 = 600
+priv const LOOK_AGAIN: u64 = 600
 
-fn offers(req: http.Request) -> http.Response needs { Asking } fails { native.DbError, ApiError } {
+priv fn offers(req: http.Request) -> http.Response needs { core.ReleaseMarks, digest.C, Asking } fails { native.DbError, ApiError } {
     let (unit, f) = unit_in(req)?
     let now = Now.seconds()
     let l = OfferCache.look(unit.n) ?? OfferSearch { unit: unit.n }
     let old = l.at == 0 || now >= l.at + LOOK_AGAIN || now < l.at || (l.problem is .Some(_) && now >= l.at + 20)
-    if !l.looking && old && OfferCache.look_for(unit.n) {
+    if !l.looking && old {
+        if OfferCache.look_for(unit.n) { TaskSignals.wake(SEARCH_ONE) }
+        else if !(OfferCache.look(unit.n) is .Some(current) && current.looking) {
+            fail ApiError { status: 503, code: "busy", said: "Too many searches. Try again shortly." }
+        }
         l.looking = true
-        TaskSignals.wake(SEARCH_ONE)
     }
     answer(offers_seen(unit,f,l,now)?)
 }
 
-fn offers_seen(unit: core.UnitId, f: store.TitleRecord, l: OfferSearch, now: u64) -> OffersSaid needs { Asking } fails { native.DbError } {
+priv fn offers_seen(unit: core.UnitId, f: store.TitleRecord, l: OfferSearch, now: u64) -> OffersSaid needs { core.ReleaseMarks, digest.C, Asking } fails { native.DbError } {
     let all = store.connections()?
     let ab = summary_context()?
     let a = ab.around(f.title.name.kind, f.around)
     let b = choosing_context(f, a, all, unit, now)?
     let held = OfferCache.of(f.title.id.n, now).filter({ o => b.sources.contains(o.source) })
-    let candidates = candidates_in(held, matcher_of(f)?).filter({ c => c.read.units.contains(unit) && !(c.read.sure is .No { .. }) })
+    let candidates = candidates_in(held, matcher_of(f)?).filter({ c => c.read.units.contains(unit) && !(c.read.sure is .No) })
     let (top, rest): (Vec<OfferSaid>, Vec<OfferSaid>) = ([], [])
     // The same upload may be there twice. Which way it comes says something only where there are two.
     let parts: Vec<str> = []
@@ -272,7 +275,7 @@ fn offers_seen(unit: core.UnitId, f: store.TitleRecord, l: OfferSearch, now: u64
         let coming = f.around.downloads.any({ o => o.is_live() && o.units.contains(unit) && o.prints.contains(print) })
         let here = !coming && b.is_our_copy(c, unit)
         let block = b.blocks.matching(c.source, c.offer)
-        let word = if block.is_some() { "blocked" } else if coming { "coming" } else if here { "here" } else if v.good() { if rest.is_empty() { "best" } else { "fine" } } else if v.no.all({ n => n is .Waiting { .. } }) { "fine" } else { "no" }
+        let word = if block.is_some() { "blocked" } else if coming { "coming" } else if here { "here" } else if v.good() { if rest.is_empty() { "best" } else { "fine" } } else if v.no.all({ n => n is .Waiting }) { "fine" } else { "no" }
         let said = if block is .Some(h) { h.reason.clone() } else if coming { "Already downloading" } else if here { "In library" } else { reasons(v) }
         let x = OfferSaid { id: offer_id(c.source, c.offer.key), block: if block is .Some(h) { .Some(h.id) } else { .None }, name: core.release_label(c.offer.title, "Release name hidden"), resolution: if c.read.resolution is .Some(k) { .Some(resolution_said(.Some(k))) } else { .None }, bytes: c.offer.bytes, posted: if c.offer.posted > 0 { .Some(c.offer.posted) } else { .None }, source: name_in(a.names, c.source), way: if parts.len() > 1 { some_text(way_of(c.offer.kind)) } else { .None }, verdict: word, said }
         if coming || here { top.push(x) } else { rest.push(x) }
@@ -281,21 +284,21 @@ fn offers_seen(unit: core.UnitId, f: store.TitleRecord, l: OfferSearch, now: u64
     OffersSaid { unit: unit.n, looking: l.looking, at: if l.at > 0 { .Some(l.at) } else { .None }, offers: top, problem: if l.looking { .None } else { problem_out(l.problem) } }
 }
 /// How an upload comes, in the word that people have for it.
-fn way_of(kind: str) -> str { match kind { "application/x-nzb" => "Usenet", "application/x-bittorrent" | "x-scheme-handler/magnet" => "torrent", _ => "" } }
+priv fn way_of(kind: str) -> str { match kind { "application/x-nzb" => "Usenet", "application/x-bittorrent" | "x-scheme-handler/magnet" => "torrent", _ => "" } }
 /// As deciding sees it when somebody chooses for one unit, whatever has been asked for. One that is here is judged as if
 /// another copy were wanted.
-fn choosing_context(f: store.TitleRecord, a: core.TitleState, all: Vec<store.SavedConnection>, unit: core.UnitId, now: u64) -> core.SearchContext needs { native.Db, Roots } fails { native.DbError } {
+priv fn choosing_context(f: store.TitleRecord, a: core.TitleState, all: Vec<store.SavedConnection>, unit: core.UnitId, now: u64) -> core.SearchContext needs { native.Db, Roots } fails { native.DbError } {
     let p = purpose(f, a, now)
     if !p.units().contains(unit) { p.all.push(Wanted { unit, urgency: .Now, again: f.around.files.any({ x => x.units.contains(unit) }) }) }
     context_of(f, a, all, p, now)?
 }
 /// What is worth knowing about it. Nothing, when it is just what was asked for. Its resolution and size stand beside it.
-fn reasons(v: core.Verdict) -> str {
-    let all = if v.good() { v.why.map({ w => if w is .RightResolution { .. } { "" } else { w.said() } }) } else {
+priv fn reasons(v: core.Verdict) -> str {
+    let all = if v.good() { v.why.map({ w => if w is .RightResolution { "" } else { w.said() } }) } else {
         v.no.map({ n => match n {
             .Waiting { with: .StandIn { resolution: .Some(_) }, .. } => "Waiting for higher resolution"
-            .TooSmall { .. } => "Too small"
-            .TooBig { .. } => "Too large"
+            .TooSmall => "Too small"
+            .TooBig => "Too large"
             _ => n.said()
         } })
     }
@@ -303,8 +306,8 @@ fn reasons(v: core.Verdict) -> str {
     std.text.join(all.slice(0, std.num.min(all.len(), 3)), " · ")
 }
 
-@derive(std.Json) struct PickAsked { unit: u64, offer: str }
-fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.DbError, ApiError } {
+@derive(std.Json) priv struct PickAsked { priv unit: u64, priv offer: str }
+priv fn pick_one(req: http.Request) -> http.Response needs { core.ReleaseMarks, digest.C, Asking } fails { native.DbError, ApiError } {
     may_act("download")?
     let p = body_of<PickAsked>(req)?
     let unit = core.UnitId { n: p.unit }
@@ -335,7 +338,7 @@ fn pick_one(req: http.Request) -> http.Response needs { Asking } fails { native.
 
 /// Not this copy. What is on its way for it is stopped, and the post of what is here is not fetched again. The file stays
 /// until another has come.
-fn another(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
+priv fn another(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
     may_act("replace_copy")?
     let (unit, f) = unit_in(req)?
     if f.units.any({ u => u.id == unit && u.unlisted }) { fail ApiError { status: 409, code: "unlisted", said: "Unlisted episodes cannot be searched" } }
@@ -344,7 +347,7 @@ fn another(req: http.Request) -> http.Response needs { Asking, core.DownloadStor
     done()
 }
 /// False: there is none, and none on its way.
-fn not_this_copy(f: store.TitleRecord, unit: core.UnitId) -> bool needs { native.Db, TaskSignals, Now, core.DownloadStore } fails { native.DbError, arrtery.Problem } {
+priv fn not_this_copy(f: store.TitleRecord, unit: core.UnitId) -> bool needs { native.Db, TaskSignals, Now, core.DownloadStore } fails { native.DbError, arrtery.Problem } {
     let now = Now.seconds()
     let stopped = false
     for o in f.around.downloads {
@@ -369,12 +372,12 @@ fn not_this_copy(f: store.TitleRecord, unit: core.UnitId) -> bool needs { native
 
 // ---- finished jobs nobody ordered
 
-@derive(std.Json) struct UntrackedDownloadsSaid { untracked_downloads: Vec<UntrackedDownloadSaid> }
-@derive(std.Json) struct UntrackedDownloadSaid { id: str, name: str, bytes: u64, downloader: str, title: Option<TitleRef>, label: Option<str>, said: str, can_file: bool, guess: Option<str> }
+@derive(std.Json) priv struct UntrackedDownloadsSaid { priv untracked_downloads: Vec<UntrackedDownloadSaid> }
+@derive(std.Json) priv struct UntrackedDownloadSaid { priv id: str, priv name: str, priv bytes: u64, priv downloader: str, priv title: Option<TitleRef>, priv label: Option<str>, priv said: str, priv can_file: bool, priv guess: Option<str> }
 
 /// What a job is, going by its name. `.None`: no title we have, or not for certain.
-struct JobMatch { f: store.TitleRecord, units: Vec<core.UnitId>, here: bool }
-fn meant_by(name: str, names: Vec<store.Called>) -> Option<JobMatch> needs { native.Db } fails { native.DbError } {
+priv struct JobMatch { priv f: store.TitleRecord, priv units: Vec<core.UnitId>, priv here: bool }
+priv fn meant_by(name: str, names: Vec<store.Called>) -> Option<JobMatch> needs { native.Db } fails { native.DbError } {
     let text = squashed(core.plain_words(name))
     let seen: Vec<u64> = []
     for c in names {
@@ -389,7 +392,7 @@ fn meant_by(name: str, names: Vec<store.Called>) -> Option<JobMatch> needs { nat
     }
     .None
 }
-fn untracked_downloads() -> http.Response needs { Asking } fails { native.DbError } {
+priv fn untracked_downloads() -> http.Response needs { Asking } fails { native.DbError } {
     let names = store.connections()?.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
     let out: Vec<UntrackedDownloadSaid> = []
     let known = store.all_names()?
@@ -405,8 +408,8 @@ fn untracked_downloads() -> http.Response needs { Asking } fails { native.DbErro
     } }
     answer(UntrackedDownloadsSaid { untracked_downloads: out })
 }
-@derive(std.Json) struct UntrackedDownloadAsked { @std.Json(rename: "do") what: str, units: Option<Vec<u64>> }
-fn answer_untracked_download(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
+@derive(std.Json) priv struct UntrackedDownloadAsked { @std.Json(rename: "do") priv what: str, priv units: Option<Vec<u64>> }
+priv fn answer_untracked_download(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
     let nobody = ApiError { status: 404, code: "nothing", said: "Download no longer listed. Refresh Activity." }
     let id = ""
     std.enc.push_percent_decode_lossy(mut id, req.param(0) ?? "")
@@ -417,7 +420,10 @@ fn answer_untracked_download(req: http.Request) -> http.Response needs { Asking,
     let j = t.untracked_downloads.find({ j => j.id == job }) ?? { fail nobody }
     let a = body_of<UntrackedDownloadAsked>(req)?
     let now = Now.seconds()
-    if a.what == "file" { may_act("file_download")?; file_untracked_download(core.ConnectionId { n: downloader_status }, j, a.units ?? [], now)? } else if a.what != "forget" { fail bad("do", "Expected \"file\" or \"forget\"") }
+    if a.what == "file" {
+        may_act("file_download")?
+        file_untracked_download(core.ConnectionId { n: downloader_status }, j, a.units ?? [], now)?
+    } else if a.what != "forget" { fail bad("do", "Expected \"file\" or \"forget\"") }
     store.settle_untracked_download(downloader_status, job, now)?
     t.untracked_downloads.retain({ x => x.id != job })
     DownloaderStates.put(t)
@@ -426,7 +432,7 @@ fn answer_untracked_download(req: http.Request) -> http.Response needs { Asking,
     done()
 }
 /// `units`: what the owner says it is, when its name does not.
-fn file_untracked_download(downloader_status: core.ConnectionId, j: arrtery.Job, units: Vec<u64>, now: u64) needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
+priv fn file_untracked_download(downloader_status: core.ConnectionId, j: arrtery.Job, units: Vec<u64>, now: u64) needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
     let said = units.map({ n => core.UnitId { n } })
     let unclear = ApiError { status: 422, code: "unclear", said: "Not recognised. Choose a film or episode.", field: "units" }
     let m: JobMatch = if said.get_cloned(0) is .Some(first) {
@@ -444,11 +450,11 @@ fn file_untracked_download(downloader_status: core.ConnectionId, j: arrtery.Job,
 
 // ---- what only the owner can say
 
-@derive(std.Json) struct QuestionsSaid { questions: Vec<QuestionSaid> }
+@derive(std.Json) priv struct QuestionsSaid { priv questions: Vec<QuestionSaid> }
 /// `download`: what waits for the answer. `kind`: "downloads" and "files" vanished at once, "password", "episode" of a finished video, "name" of an upload, "spoilt", and "unread" folders that may hold what is waited for.
-@derive(std.Json) struct QuestionSaid { id: str, kind: str, said: str, title: Option<TitleRef>, label: Option<str>, name: Option<str>, files: Vec<str>, count: u64, could_be: Vec<UnitNamed>, download: Option<str> = .None }
+@derive(std.Json) priv struct QuestionSaid { priv id: str, priv kind: str, priv said: str, priv title: Option<TitleRef>, priv label: Option<str>, priv name: Option<str>, priv files: Vec<str>, priv count: u64, priv could_be: Vec<UnitNamed>, priv download: Option<str> = .None }
 
-fn questions() -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem } {
+priv fn questions() -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem } {
     let out: Vec<QuestionSaid> = []
     let names = store.connections()?.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
     let running = core.DownloadStore.running(.None)?
@@ -491,7 +497,7 @@ fn questions() -> http.Response needs { Asking, core.DownloadStore } fails { nat
     answer(QuestionsSaid { questions: out })
 }
 /// Whether to go on with something of which every copy was no good, and with everything when that is much in one day.
-fn spoilt() -> Vec<QuestionSaid> needs { Asking } fails { native.DbError } {
+priv fn spoilt() -> Vec<QuestionSaid> needs { Asking } fails { native.DbError } {
     let out: Vec<QuestionSaid> = []
     let now = Now.seconds()
     let all = store.thrown(now)?
@@ -510,7 +516,7 @@ fn spoilt() -> Vec<QuestionSaid> needs { Asking } fails { native.DbError } {
     out
 }
 /// Whether to fetch what may be in a folder that cannot be read. Nobody is asked while nothing waits for it.
-fn unread_folders() -> Vec<QuestionSaid> needs { native.Db } fails { native.DbError } {
+priv fn unread_folders() -> Vec<QuestionSaid> needs { native.Db } fails { native.DbError } {
     let out: Vec<QuestionSaid> = []
     for r in store.roots()? {
         let open = store.unread(r.id)?.filter({ u => u.asked && u.answer is .None }).map({ u => u.path.clone() })
@@ -527,15 +533,15 @@ fn unread_folders() -> Vec<QuestionSaid> needs { native.Db } fails { native.DbEr
     out
 }
 /// Something short that stands for a file's name in an address.
-fn short_for(file: str) -> str { offer_id(core.ConnectionId { n: 0 }, file) }
-fn named_units(f: store.TitleRecord, units: Vec<core.UnitId>) -> Vec<UnitNamed> {
+priv fn short_for(file: str) -> str { offer_id(core.ConnectionId { n: 0 }, file) }
+priv fn named_units(f: store.TitleRecord, units: Vec<core.UnitId>) -> Vec<UnitNamed> {
     let out: Vec<UnitNamed> = []
     for i in units { if f.units.find({ u => u.id == i }) is .Some(u) { out.push(UnitNamed { unit: i.n, label: if f.title.name.kind == .Film { "The film" } else { unit_label(u) }, title: if u.name == unit_label(u) { .None } else { some_text(u.name) }, here: f.around.files.any({ x => x.units.contains(i) }) }) } }
     out
 }
 
-@derive(std.Json) struct QuestionAnswer { removed: Option<bool>, password: Option<str>, units: Option<Vec<u64>>, never: Option<bool>, go_on: Option<bool> }
-fn answer_question(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
+@derive(std.Json) priv struct QuestionAnswer { priv removed: Option<bool>, priv password: Option<str>, priv units: Option<Vec<u64>>, priv never: Option<bool>, priv go_on: Option<bool> }
+priv fn answer_question(req: http.Request) -> http.Response needs { Asking, core.DownloadStore } fails { native.DbError, arrtery.Problem, ApiError } {
     let nobody = ApiError { status: 404, code: "nothing", said: "This question is closed. Refresh the list." }
     let id = req.param(0) ?? ""
     let a = body_of<QuestionAnswer>(req)?
@@ -580,7 +586,7 @@ fn answer_question(req: http.Request) -> http.Response needs { Asking, core.Down
     } else if id.starts_with("b") {
         let on = a.go_on ?? { fail bad("go_on", "\"go_on\" is required") }
         // While something is asked the answer is to that. Otherwise it is what they think now of what they said before.
-        if !store.answer_unread(rest, on, !unread_folders()?.any({ q => q.id == id }))? { fail nobody }
+        if !store.answer_unread(rest, on, if unread_folders()?.any({ q => q.id == id }) { .Unanswered } else { .All })? { fail nobody }
         for name in [SEEK_NOW, SEEK_LATER] { TaskSignals.wake(name) }
         ChangeFeed.changed(["health", "folders"])
     } else if id.starts_with("n") {
@@ -594,7 +600,7 @@ fn answer_question(req: http.Request) -> http.Response needs { Asking, core.Down
     ChangeFeed.changed(["downloads"])
     done()
 }
-fn units_said(a: QuestionAnswer) -> Vec<core.UnitId> fails { ApiError } {
+priv fn units_said(a: QuestionAnswer) -> Vec<core.UnitId> fails { ApiError } {
     if a.never == .Some(true) { return [] }
     let units = a.units ?? []
     if units.is_empty() { fail bad("units", "\"units\" or \"never\" is required") }
@@ -602,7 +608,7 @@ fn units_said(a: QuestionAnswer) -> Vec<core.UnitId> fails { ApiError } {
 }
 /// Keeps what the owner says a name means, and what that says about all that the same people write. What was found is read
 /// again with it. False: those are not units of this title.
-fn settle_match(f: store.TitleRecord, name: str, units: Vec<core.UnitId>, now: u64) -> bool needs { native.Db, OfferCache } fails { native.DbError } {
+priv fn settle_match(f: store.TitleRecord, name: str, units: Vec<core.UnitId>, now: u64) -> bool needs { native.Db, OfferCache } fails { native.DbError } {
     let l = matcher_of(f)?
     let habits: Vec<core.NumberingRule> = if name.contains("/") { [] } else { l.learn(name, units) }
     let could = store.unsure_names(f.title.id)?
@@ -615,7 +621,7 @@ fn settle_match(f: store.TitleRecord, name: str, units: Vec<core.UnitId>, now: u
     // What the same answer settles is not asked any more.
     if !habits.is_empty() {
         let wiser = matcher_of(f)?
-        store.drop_names(f.title.id, could.filter({ x => !x.name.contains("/") && !(wiser.read(x.name, 0).sure is .Unsure { .. }) }).map({ x => x.name.clone() }))?
+        store.drop_names(f.title.id, could.filter({ x => !x.name.contains("/") && !(wiser.read(x.name, 0).sure is .Unsure) }).map({ x => x.name.clone() }))?
     }
     let soon = units.clone()
     for x in could { if x.name == name { soon.append_cloned(x.could_be) } }
@@ -626,11 +632,11 @@ fn settle_match(f: store.TitleRecord, name: str, units: Vec<core.UnitId>, now: u
 
 // ---- better copies
 
-@derive(std.Json) struct SuggestionsSaid { suggestions: Vec<SuggestionSaid> }
-@derive(std.Json) struct SuggestionSaid { id: u64, title: TitleRef, label: Option<str>, said: str, now: CopySaid, then: CopySaid, goes: Vec<str>, at: u64 }
-@derive(std.Json) struct CopySaid { name: Option<str>, resolution: str, bytes: u64 }
+@derive(std.Json) priv struct SuggestionsSaid { priv suggestions: Vec<SuggestionSaid> }
+@derive(std.Json) priv struct SuggestionSaid { priv id: u64, priv title: TitleRef, priv label: Option<str>, priv said: str, priv now: CopySaid, priv then: CopySaid, priv goes: Vec<str>, priv at: u64 }
+@derive(std.Json) priv struct CopySaid { priv name: Option<str>, priv resolution: str, priv bytes: u64 }
 
-fn suggestions() -> http.Response needs { Asking } fails { native.DbError } {
+priv fn suggestions() -> http.Response needs { Asking } fails { native.DbError } {
     let out: Vec<SuggestionSaid> = []
     for s in store.suggestions()? {
         let .Some(f) = store.title_record(s.title)? else { continue }
@@ -646,9 +652,9 @@ fn suggestions() -> http.Response needs { Asking } fails { native.DbError } {
     }
     answer(SuggestionsSaid { suggestions: out })
 }
-@derive(std.Json) struct SuggestionAnswer { @std.Json(rename: "do") what: str }
+@derive(std.Json) priv struct SuggestionAnswer { @std.Json(rename: "do") priv what: str }
 /// Nothing is deleted before the better copy is in its place.
-fn answer_suggestion(req: http.Request) -> http.Response needs { Asking } fails { native.DbError, ApiError } {
+priv fn answer_suggestion(req: http.Request) -> http.Response needs { core.ReleaseMarks, digest.C, Asking } fails { native.DbError, ApiError } {
     let id = number_from(req.param(0) ?? "") ?? 0
     let a = body_of<SuggestionAnswer>(req)?
     if a.what != "yes" && a.what != "no" { fail bad("do", "Expected \"yes\" or \"no\"") }

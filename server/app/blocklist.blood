@@ -1,20 +1,20 @@
 namespace app
 
-const BLOCKLIST: u32 = 130
-const BLOCK_RELEASE: u32 = 131
-const UNBLOCK_RELEASE: u32 = 132
+priv const BLOCKLIST: u32 = 130
+priv const BLOCK_RELEASE: u32 = 131
+priv const UNBLOCK_RELEASE: u32 = 132
 
-@derive(std.Json) struct BlocksSaid { blocks: Vec<BlockSaid>, next: Option<str> }
-@derive(std.Json) struct BlockSaid {
-    id: u64, title: u64, name: str, release: str, reason: str, origin: str, way: str, site: str, at: Option<u64>
+@derive(std.Json) priv struct BlocksSaid { priv blocks: Vec<BlockSaid>, priv next: Option<str> }
+@derive(std.Json) priv struct BlockSaid {
+    priv id: u64, priv title: u64, priv name: str, priv release: str, priv reason: str, priv origin: str, priv way: str, priv site: str, priv at: Option<u64>
 }
-@derive(std.Json) struct BlockAsked { unit: u64, offer: str, reason: str }
+@derive(std.Json) priv struct BlockAsked { priv unit: u64, priv offer: str, priv reason: str }
 
-fn review_blocks(req: http.Request) -> http.Response needs { native.Db } fails { native.DbError, ApiError } {
+priv fn review_blocks(req: http.Request) -> http.Response needs { native.Db } fails { native.DbError, ApiError } {
     let q = asked_in(req)?
-    let words = (q.lookup("words") ?? "").trim()
+    let words = (q.get_cloned("words") ?? "").trim()
     if words.len() > 512 || !one_line(words) { fail bad("words", "Shorten your search.") }
-    let before = number_from(q.lookup("after") ?? "$LARGEST_NUMBER") ?? { fail bad("after", "Invalid page. Start the search again.") }
+    let before = number_from(q.get_cloned("after") ?? "$LARGEST_NUMBER") ?? { fail bad("after", "Invalid page. Start the search again.") }
     let rows = store.blocked_releases(words, before, 51)?
     let more = rows.len() > 50
     rows.truncate(50)
@@ -25,9 +25,9 @@ fn review_blocks(req: http.Request) -> http.Response needs { native.Db } fails {
     answer(BlocksSaid { next: if more { .Some("${rows[49].id}") } else { .None }, blocks })
 }
 
-fn release_blocked() -> ApiError { ApiError { status: 409, code: "blocked", said: "This release is blocked. Unblock it first.", field: "offer" } }
+priv fn release_blocked() -> ApiError { ApiError { status: 409, code: "blocked", said: "This release is blocked. Unblock it first.", field: "offer" } }
 
-fn change_blocks(route: u32, req: http.Request) -> http.Response needs { Asking } fails { native.DbError, ApiError } {
+priv fn change_blocks(route: u32, req: http.Request) -> http.Response needs { core.ReleaseMarks, digest.C, Asking } fails { native.DbError, ApiError } {
     let title = if route == UNBLOCK_RELEASE {
         let id = number_from(req.param(0) ?? "") ?? { fail bad("id", "Choose a blocked release.") }
         store.unblock_release(id)? ?? { fail ApiError { status: 404, code: "nothing", said: "Already unblocked. Refresh the list." } }
@@ -42,7 +42,7 @@ fn change_blocks(route: u32, req: http.Request) -> http.Response needs { Asking 
         let now = Now.seconds()
         let o = OfferCache.of(t.n, now).find({ o => offer_id(o.source, o.offer.key) == p.offer }) ?? { fail gone }
         let read = matcher_of(f)?.read(o.offer.title, o.offer.posted)
-        if !read.units.contains(unit) || read.sure is .No { .. } { fail gone }
+        if !read.units.contains(unit) || read.sure is .No { fail gone }
         let all = store.connections()?
         let site = all.find({ c => is_source(c) && c.connection.id == o.source }) ?? { fail gone }
         let marks = core.offer_marks(o.source, o.offer)

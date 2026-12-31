@@ -3,32 +3,38 @@
 namespace tests
 
 /// A still mock server with four films and three shows, which the servers have read.
-fn media_there() needs { Effects } {
+priv fn media_there() needs { Effects } {
     start_stopped_mock()
     let _ = mock_set("shelve", "{folder: ${quoted(films())}, titles: [slow-thunder, harbour-nine-2017, harbour-nine-2025, two-moons]}")
     let _ = mock_set("shelve", "{folder: ${quoted(tv())}, titles: [kettle-and-co, beekeepers-route-9, glass-parish-2021]}")
     servers_look()
 }
 
-fn plex_raw(path: str, headers: str = "Accept: application/json | X-Plex-Token: mock-plex-token", method: str = "GET") -> Answer needs { Effects } { submit("/plex$path", "", headers, method) }
-fn plex(path: str, method: str = "GET") -> Json needs { Effects } {
+priv fn plex_raw(path: str, headers: str = "Accept: application/json | X-Plex-Token: mock-plex-token", method: str = "GET") -> Answer needs { Effects } { submit("/plex$path", "", headers, method) }
+priv fn plex(path: str, method: str = "GET") -> Json needs { Effects } {
     let a = plex_raw(path, "Accept: application/json | X-Plex-Token: mock-plex-token", method)
     if a.status != 200 { wrong("Plex answers $method $path with ${a.shortly()}") }
     if a.body.len() == 0 { .Null } else { a.json().at("MediaContainer") }
 }
-fn plex_films() -> Vec<str> needs { Effects } { let all = plex("/library/sections/1/all"); if all.has("Metadata") { all.rows("Metadata", "title") } else { [] } }
+priv fn plex_films() -> Vec<str> needs { Effects } {
+    let all = plex("/library/sections/1/all")
+    if all.has("Metadata") { all.rows("Metadata", "title") } else { [] }
+}
 /// The name of every element right below the first one, each once.
-fn elements_in(xml: str) -> Vec<str> {
+priv fn elements_in(xml: str) -> Vec<str> {
     let out: Vec<str> = []
     let depth: u64 = 0
     let at: u64 = 0
     loop {
-        let from = xml.find_from("<", at) catch { _ => break }
-        let to = xml.find_from(">", from) catch { _ => break }
+        let from = xml.find_from("<", at) catch { std.NotFound { .. } => break }
+        let to = xml.find_from(">", from) catch { std.NotFound { .. } => break }
         at = to
         let t = xml[from + 1..to].clone()
         if t.starts_with("?") { continue }
-        if t.starts_with("/") { depth -= 1; continue }
+        if t.starts_with("/") {
+            depth -= 1
+            continue
+        }
         let name = t.replace("/", " ").split(" ")[0].clone()
         if depth == 1 && !out.contains(name) { out.push(name) }
         if !t.ends_with("/") { depth += 1 }
@@ -156,7 +162,7 @@ test "Plex in a container or on Windows calls every folder something else" { pro
     let name = "Midnight at the Button Museum (2025)"
     for (theirs, stroke) in [("/data/films", "/"), ("D:\\Films", "\\")] {
         let _ = mock_set("library", "{films: ${quoted(films())}, films_as: ${quoted(theirs)}, server: plex}")
-        if plex("/library/sections").text("Directory/0/Location/0/path") != theirs { wrong("it should call its folder $theirs: ${plex("/library/sections").encode()}") }
+        assert plex("/library/sections").text("Directory/0/Location/0/path") == theirs
         let _ = mock_set("shelve", "{folder: ${quoted(films())}, titles: [button-museum]}")
         let _ = plex("/library/sections/1/refresh?path=${in_url("$theirs$stroke$name")}")
         advance_clock("2s")
@@ -169,10 +175,10 @@ test "Plex in a container or on Windows calls every folder something else" { pro
 
 // ---- plex.tv
 
-fn plex_tv(host: str, path: str, headers: str = "Accept: application/json | X-Plex-Token: mock-plex-token", method: str = "GET") -> Answer needs { Effects } { submit("/at/$host$path", "", headers, method) }
-const PLEX_APP: str = "Accept: application/json | X-Plex-Client-Identifier: test | X-Plex-Product: arrtery"
+priv fn plex_tv(host: str, path: str, headers: str = "Accept: application/json | X-Plex-Token: mock-plex-token", method: str = "GET") -> Answer needs { Effects } { submit("/at/$host$path", "", headers, method) }
+priv const PLEX_APP: str = "Accept: application/json | X-Plex-Client-Identifier: test | X-Plex-Product: arrtery"
 /// Signs somebody in with a pin, as an app does. Answers their token.
-fn signed_in_at_plex(who: str) -> str needs { Effects } {
+priv fn signed_in_at_plex(who: str) -> str needs { Effects } {
     let pin = plex_tv("plex.tv", "/api/v2/pins?strong=true", PLEX_APP, "POST").json()
     assert mock_set("signin", "{service: plex, who: $who, code: '${pin.text("code")}'}").whole() == json("{let_in: 1}").whole()
     plex_tv("plex.tv", "/api/v2/pins/${pin.num("id")}", PLEX_APP).json().text("authToken")
@@ -222,7 +228,7 @@ test "plex.tv lists people in XML, and a watchlist in pages without the numbers 
     let whole = plex_tv("discover.provider.plex.tv", "/library/metadata/${first.text("Metadata/1/ratingKey")}").json()
     assert whole.rows("MediaContainer/Metadata/0/Guid", "id").contains("tvdb://8900004")
 } }
-fn watchlist_page(from: u64, n: u64) -> Answer needs { Effects } { plex_tv("discover.provider.plex.tv", "/library/sections/watchlist/all?X-Plex-Container-Start=$from&X-Plex-Container-Size=$n") }
+priv fn watchlist_page(from: u64, n: u64) -> Answer needs { Effects } { plex_tv("discover.provider.plex.tv", "/library/sections/watchlist/all?X-Plex-Container-Start=$from&X-Plex-Container-Size=$n") }
 
 test "the feed of a watchlist has not every number of everything" { provide { TestEnv.Set } {
     start_stopped_mock()
@@ -241,7 +247,7 @@ test "the feed of a watchlist has not every number of everything" { provide { Te
 
 // ---- Jellyfin
 
-fn jelly(path: str, key: str = "mock-jellyfin-key") -> Json needs { Effects } {
+priv fn jelly(path: str, key: str = "mock-jellyfin-key") -> Json needs { Effects } {
     let a = visit("/jellyfin$path", "Authorization: MediaBrowser Token=\"$key\"")
     if a.status != 200 { wrong("Jellyfin answers $path with ${a.shortly()}") }
     a.json()
@@ -259,7 +265,7 @@ test "the key of Jellyfin goes in two places, and in four more only where its ow
             ("", "X-Emby-Token: $key", false), ("", "X-MediaBrowser-Token: $key", false), ("?api_key=$key", "", false), ("", "X-Emby-Authorization: MediaBrowser Token=\"$key\"", false)
         ] {
             let status = visit("/jellyfin/System/Info$query", headers).status
-            if status != (if always || allowed { 200u64 } else { 401 }) { wrong("a key as \"$query$headers\" is answered with $status, while the older ways are ${if allowed { "" } else { "not " }}allowed") }
+            if status != (if always || allowed { 200 } else { 401 }) { wrong("a key as \"$query$headers\" is answered with $status, while the older ways are ${if allowed { "" } else { "not " }}allowed") }
         }
     }
 } }

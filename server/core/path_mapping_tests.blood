@@ -1,14 +1,14 @@
 namespace core
 
-fn a_household() -> Vec<arrtery.Place> {
+priv fn a_household() -> Vec<arrtery.Place> {
     let out: Vec<arrtery.Place> = []
-    for i in 1u64..=12 { out.push(arrtery.Place { root: "films", path: "Film Number $i (20${i + 10})/Film Number $i (20${i + 10}).mkv" }) }
-    for s in ["Harbour Lights", "Tin Orchard", "Été"] { for e in 1u64..=4 { out.push(arrtery.Place { root: "tv", path: "$s/Season 1/$s - S01E0$e.mkv" }) } }
+    for i in 1..=12 { out.push(arrtery.Place { root: "films", path: "Film Number $i (20${i + 10})/Film Number $i (20${i + 10}).mkv" }) }
+    for s in ["Harbour Lights", "Tin Orchard", "Été"] { for e in 1..=4 { out.push(arrtery.Place { root: "tv", path: "$s/Season 1/$s - S01E0$e.mkv" }) } }
     out.push(arrtery.Place { root: "films", path: "Loose Ends (2011).mkv" })
     out
 }
 /// The same files, as somebody else calls the folders they are in.
-fn seen_from(films: str, tv: str) -> PathMappingCounts {
+priv fn seen_from(films: str, tv: str) -> PathMappingCounts {
     let b = path_mapping_of(a_household())
     let mark = if films.contains("\\") { "\\" } else { "/" }
     for p in a_household() { b.saw("${if p.root == "films" { films } else { tv }}$mark${nfd(p.path).replace("/", mark)}", if p.root == "films" { .Film } else { .Show }) }
@@ -29,17 +29,17 @@ test "a few files, or one show, say nothing, and neither do two places" {
     let b = path_mapping_of(a_household())
     // Eight episodes of two shows, and four films.
     for p in a_household() { if p.path.starts_with("Harbour") || p.path.starts_with("Tin") { b.saw("/data/tv/${p.path}", .Show) } }
-    for i in 1u64..=4 { b.saw("/data/films/Film Number $i (20${i + 10})/Film Number $i (20${i + 10}).mkv", .Film) }
+    for i in 1..=4 { b.saw("/data/films/Film Number $i (20${i + 10})/Film Number $i (20${i + 10}).mkv", .Film) }
     assert b.of("tv") == .Unclear && b.of("films") == .Unclear
     // One more of each, and one that is somewhere else.
-    for e in 1u64..=4 { b.saw("/data/tv/${nfd("Été")}/Season 1/Été - S01E0$e.mkv", .Show) }
+    for e in 1..=4 { b.saw("/data/tv/${nfd("Été")}/Season 1/Été - S01E0$e.mkv", .Show) }
     b.saw("/data/films/Loose Ends (2011).mkv", .Film)
     assert b.of("tv") == .Is { at: "/data/tv" } && b.of("films") == .Is { at: "/data/films" }
     b.saw("/backup/films/Loose Ends (2011).mkv", .Film)
     assert b.of("films") == .Several { at: ["/data/films", "/backup/films"] }
     // Of a hundred others ours are twelve: it is somebody else's library, who has some of the same.
     let b = seen_from("/data/films", "/data/tv")
-    for i in 100u64..200 { b.saw("/data/films/Film Number $i (2001)/x.mkv", .Film) }
+    for i in 100..200 { b.saw("/data/films/Film Number $i (2001)/x.mkv", .Film) }
     assert b.of("films") == .Unclear && b.of("tv") == .Is { at: "/data/tv" }
     // Both in one folder there: a name would stand for two of ours.
     let b = seen_from("/data", "/data")
@@ -48,13 +48,16 @@ test "a few files, or one show, say nothing, and neither do two places" {
 test "what is said when nothing fits" {
     let ours: Vec<Naming> = [Naming { root: "tv", called: "/media/tv", typed: false }, Naming { root: "films", called: "/media/films", typed: false }]
     let b = path_mapping_of(a_household())
-    for i in 1u64..=30 { b.saw("/data/movies/Another $i/a.mkv", .Film); b.saw("/data/series/Show $i/Season 1/a.mkv", .Show) }
+    for i in 1..=30 {
+        b.saw("/data/movies/Another $i/a.mkv", .Film)
+        b.saw("/data/series/Show $i/Season 1/a.mkv", .Show)
+    }
     assert b.lost("Attic", ours) == "Attic uses other folder names: films in /data/movies, shows in /data/series. Enter them here."
     // With so few of our own nobody can say that, and neither with so few of theirs.
     let few = path_mapping_of(a_household().slice(0, 3))
-    for i in 1u64..=30 { few.saw("/data/movies/Another $i/a.mkv", .Film) }
+    for i in 1..=30 { few.saw("/data/movies/Another $i/a.mkv", .Film) }
     let b = path_mapping_of(a_household())
-    for i in 1u64..=9 { b.saw("/data/movies/Another $i/a.mkv", .Film) }
+    for i in 1..=9 { b.saw("/data/movies/Another $i/a.mkv", .Film) }
     assert few.lost("Attic", ours) == "" && b.lost("Attic", ours) == ""
     // Somebody typed it wrong, or it has everything twice.
     let b = seen_from("/data/films", "/data/tv")

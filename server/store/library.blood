@@ -25,8 +25,8 @@ pub layer DbLibrary: core.Library needs { native.Db } {
     fn measured(title: core.TitleId, m: core.Measured) -> () fails { arrtery.Problem } { note_measured(title, m) catch { t => fail t.problem() } }
 }
 
-@derive(sql.Row) struct FilingRow { id: u64, download: u64, payload: str, to_root: str, to_path: str, done: bool, rest: str }
-fn FilingRow.filing(r: FilingRow) -> core.Filing fails { native.DbError } {
+@derive(sql.Row) pub struct FilingRow { pub id: u64, pub download: u64, pub payload: str, pub to_root: str, pub to_path: str, pub done: bool, pub rest: str }
+pub fn FilingRow.filing(r: FilingRow) -> core.Filing fails { native.DbError } {
     let d = doc_of<FilingDoc>(r.rest, "where a file of download ${r.download} goes")?
     let to = arrtery.Place { root: r.to_root.clone(), path: r.to_path.clone() }
     core.Filing {
@@ -35,7 +35,7 @@ fn FilingRow.filing(r: FilingRow) -> core.Filing fails { native.DbError } {
         of: d.of.clone(), replaces: d.replaces.map({ f => f.file() }), done: r.done, probe: if d.probe is .Some(p) { .Some(p.probe()) } else { .None },
     }
 }
-fn filing_doc(f: core.Filing) -> FilingDoc {
+priv fn filing_doc(f: core.Filing) -> FilingDoc {
     FilingDoc {
         from: place_doc(f.from), bytes: f.bytes, may_move: f.may_move, file: if f.file is .Some(x) { .Some(file_doc(x)) } else { .None },
         captions: if f.captions is .Some(c) { .Some(TrackDoc { language: c.language.clone(), kind: track_word(c.kind), for_sdh: c.for_sdh, foreign_only: c.foreign_only, pictures: .None }) } else { .None },
@@ -44,7 +44,7 @@ fn filing_doc(f: core.Filing) -> FilingDoc {
 }
 
 /// `needed`: what somebody wants, has no file, and is not on its way with another download.
-fn room_of(title: core.TitleId) -> core.TitleFiles needs { native.Db } fails { native.DbError } {
+priv fn room_of(title: core.TitleId) -> core.TitleFiles needs { native.Db } fails { native.DbError } {
     let .Some(f) = title_record(title)? else { fail native.DbError { why: .Absent, said: "No longer in library" } }
     let names = naming()?
     let home = if f.title.home is .Some(p) { p.clone() } else { choose_home(f.title, names)? }
@@ -59,7 +59,7 @@ fn room_of(title: core.TitleId) -> core.TitleFiles needs { native.Db } fails { n
 pub fn root_of(kind: arrtery.Kind) -> str { if kind == .Film { "films" } else { "tv" } }
 
 /// The first time a title needs a folder it gets one, and keeps it. When something of it is here, that is where most of it is.
-fn choose_home(t: core.Title, names: core.FileNaming) -> arrtery.Place needs { native.Db } fails { native.DbError } {
+priv fn choose_home(t: core.Title, names: core.FileNaming) -> arrtery.Place needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         let root = root_of(t.name.kind)
         let r = rooms_of(mut tx, t.id.n, t.name.kind)?
@@ -77,12 +77,12 @@ fn choose_home(t: core.Title, names: core.FileNaming) -> arrtery.Place needs { n
     }?
 }
 /// Where the videos of a title are that can be seen, in the root for its kind.
-struct TitlePlaces {
-    files: Vec<str>
-    own: Vec<str> = []                    // folders in which something of it is, and nothing of anybody else
-    drawer: str = ""                      // one that it shares with others. Most of what is in none of its own is there
+priv struct TitlePlaces {
+    priv files: Vec<str>
+    priv own: Vec<str> = []                    // folders in which something of it is, and nothing of anybody else
+    priv drawer: str = ""                      // one that it shares with others. Most of what is in none of its own is there
 }
-fn rooms_of(mut tx: native.Tx, title: u64, kind: arrtery.Kind) -> TitlePlaces needs { native.Db } fails { native.DbError } {
+priv fn rooms_of(mut tx: native.Tx, title: u64, kind: arrtery.Kind) -> TitlePlaces needs { native.Db } fails { native.DbError } {
     let root = root_of(kind)
     let out = TitlePlaces { files: tx.column<str>(sql"SELECT path FROM file WHERE title = $title AND root = $root AND absent_since IS NULL ORDER BY path")? }
     let (seen, shared): (Vec<str>, Vec<(str, u64)>) = ([], [])
@@ -91,7 +91,10 @@ fn rooms_of(mut tx: native.Tx, title: u64, kind: arrtery.Kind) -> TitlePlaces ne
     for p in out.files {
         let hall = core.home_by(called, p)
         if hall == "" { continue }
-        if shared.find_index({ s => s.0 == hall }) is .Some(i) { shared[i].1 += 1; continue }
+        if shared.find_index({ s => s.0 == hall }) is .Some(i) {
+            shared[i].1 += 1
+            continue
+        }
         if seen.contains(hall) { continue }
         seen.push(hall.clone())
         let (from, to) = ("$hall/", "${hall}0")      // "0" is what comes behind "/"
@@ -99,17 +102,20 @@ fn rooms_of(mut tx: native.Tx, title: u64, kind: arrtery.Kind) -> TitlePlaces ne
         if others { shared.push((hall, 1)) } else { out.own.push(hall) }
     }
     let most: u64 = 0
-    for s in shared { if s.1 > most { out.drawer = s.0.clone(); most = s.1 } }
+    for s in shared { if s.1 > most {
+        out.drawer = s.0.clone()
+        most = s.1
+    } }
     out
 }
-fn title_names_in(mut tx: native.Tx, title: u64, kind: arrtery.Kind) -> core.TitleNames needs { native.Db } fails { native.DbError } {
+priv fn title_names_in(mut tx: native.Tx, title: u64, kind: arrtery.Kind) -> core.TitleNames needs { native.Db } fails { native.DbError } {
     let names = tx.column<str>(sql"SELECT name FROM facts WHERE title = $title UNION SELECT name FROM alias WHERE title = $title")?
     let years = tx.column<u32>(sql"SELECT f.year FROM facts f JOIN title t ON t.id = f.title WHERE f.title = $title AND f.year IS NOT NULL ORDER BY f.catalogue <> t.lead, f.catalogue = '' LIMIT 1")?
     let ids = tx.rows<IdentRow>(sql"SELECT title, catalogue, key, value FROM ident WHERE title = $title")?.map({ r => arrtery.Pair { key: r.key.clone(), value: r.value.clone() } })
     core.title_names(kind, names, years.get_cloned(0), ids)
 }
 /// Something of these titles was found, moved or went, and not by our doing. Their folder may be another from now on.
-fn follow_homes(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails { native.DbError } {
+priv fn follow_homes(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails { native.DbError } {
     for t in titles {
         let .Some(h) = tx.first<HomeRow>(sql"SELECT kind, home_path FROM title WHERE id = $t")? else { continue }
         let (kind, now) = (kind_of(h.kind), h.home_path ?? "")
@@ -118,23 +124,23 @@ fn follow_homes(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails {
         if home != "" && home != now { tx.run(sql"UPDATE title SET home_root = ${root_of(kind)}, home_path = $home WHERE id = $t")? }
     }
 }
-@derive(sql.Row) struct HomeRow { kind: str, home_path: Option<str> }
-@derive(sql.Row) struct PlaceRow { root: str, path: str }
+@derive(sql.Row) priv struct HomeRow { priv kind: str, priv home_path: Option<str> }
+@derive(sql.Row) priv struct PlaceRow { priv root: str, priv path: str }
 
-@derive(Copy, sql.Row) struct ArrivedRow { unit: u64, brought_by: Option<u64> }
-fn here_of(units: Vec<core.UnitId>) -> Vec<core.Arrived> needs { native.Db } fails { native.DbError } {
+@derive(Copy, sql.Row) priv struct ArrivedRow { priv unit: u64, priv brought_by: Option<u64> }
+priv fn here_of(units: Vec<core.UnitId>) -> Vec<core.Arrived> needs { native.Db } fails { native.DbError } {
     if units.is_empty() { return [] }
     let ids = units.map({ u => u.n })
     let found = native.rows<ArrivedRow>(sql"SELECT x.unit, f.brought_by FROM file_unit x JOIN file f ON f.id = x.file WHERE x.unit IN ${sql.list(ids)} ORDER BY f.id")?
     found.map({ r => core.Arrived { unit: core.UnitId { n: r.unit }, by: if r.brought_by is .Some(n) { .Some(core.DownloadId { n }) } else { .None } } })
 }
 
-fn filings_of(download: core.DownloadId, payload: str) -> Vec<core.Filing> needs { native.Db } fails { native.DbError } {
+priv fn filings_of(download: core.DownloadId, payload: str) -> Vec<core.Filing> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.Filing> = []
     for r in native.rows<FilingRow>(sql"SELECT id, download, payload, to_root, to_path, done, rest FROM filing WHERE download = ${download.n} AND payload = $payload ORDER BY id")? { out.push(r.filing()?) }
     out
 }
-fn begin_filings(all: Vec<core.Filing>, instead: Vec<core.Filing>) needs { native.Db } fails { native.DbError } {
+priv fn begin_filings(all: Vec<core.Filing>, instead: Vec<core.Filing>) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         for f in instead { tx.run(sql"DELETE FROM filing WHERE download = ${f.download.n} AND to_root = ${f.to.root} AND to_path = ${f.to.path} AND done = 0")? }
         for f in all { tx.run(sql"INSERT INTO filing(download, payload, to_root, to_path, done, rest) VALUES (${f.download.n}, ${f.payload}, ${f.to.root}, ${f.to.path}, ${f.done}, ${std.json.encode(filing_doc(f))})")? }
@@ -149,8 +155,8 @@ pub fn gives_way(at: arrtery.Place) -> bool needs { native.Db } fails { native.D
     } }
     coming.is_empty()
 }
-fn welcome(download: core.DownloadId) -> sql.Query { sql"SELECT EXISTS (SELECT 1 FROM download o JOIN title t ON t.id = o.title WHERE o.id = ${download.n} AND t.removed IS NULL AND (NOT (o.stage IN ('leaving', 'closed') AND o.how IN ('cancelled', 'beaten'))))" }
-fn finish_filing(f: core.Filing) -> bool needs { native.Db } fails { native.DbError } {
+priv fn welcome(download: core.DownloadId) -> sql.Query { sql"SELECT EXISTS (SELECT 1 FROM download o JOIN title t ON t.id = o.title WHERE o.id = ${download.n} AND t.removed IS NULL AND (NOT (o.stage IN ('leaving', 'closed') AND o.how IN ('cancelled', 'beaten'))))" }
+priv fn finish_filing(f: core.Filing) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         // Asked in the same step: between a look and this somebody may have taken the title out.
         if !tx.value<bool>(welcome(f.download))? { return false }
@@ -184,13 +190,13 @@ fn finish_filing(f: core.Filing) -> bool needs { native.Db } fails { native.DbEr
 }
 
 /// Adds a file with its units, and answers its number.
-fn put_file(mut tx: native.Tx, f: core.File) -> u64 needs { native.Db } fails { native.DbError } {
+pub fn put_file(mut tx: native.Tx, f: core.File) -> u64 needs { native.Db } fails { native.DbError } {
     let by: Option<u64> = if f.download is .Some(o) { .Some(o.n) } else { .None }
     let id = tx.value<u64>(sql"INSERT INTO file(title, root, path, bytes, stamp, resolution, length_ms, credits_ms, post, crew, repack, brought_by, added) VALUES (${f.title.n}, ${f.place.root}, ${f.place.path}, ${f.bytes}, ${f.stamp}, ${resolution_word(f.resolution)}, ${f.length_ms}, ${f.credits_ms}, ${f.post}, ${f.group}, ${f.repack}, $by, ${f.added}) RETURNING id")?
     for i in 0..f.units.len() { tx.run(sql"INSERT INTO file_unit(file, at, unit) VALUES ($id, $i, ${f.units[i].n})")? }
     id
 }
-fn put_track(mut tx: native.Tx, t: core.Track) needs { native.Db } fails { native.DbError } {
+priv fn put_track(mut tx: native.Tx, t: core.Track) needs { native.Db } fails { native.DbError } {
     let root: Option<str> = if t.beside is .Some(p) { .Some(p.root.clone()) } else { .None }
     let path: Option<str> = if t.beside is .Some(p) { .Some(p.path.clone()) } else { .None }
     let _ = tx.run(sql"INSERT INTO track(file, kind, language, root, path, for_sdh, foreign_only, pictures) VALUES (${t.file.n}, ${track_word(t.kind)}, ${t.language}, $root, $path, ${t.for_sdh}, ${t.foreign_only}, ${t.pictures})")?

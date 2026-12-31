@@ -1,15 +1,15 @@
 /// The build lists every page and file. Page parameters never form part of a file name.
 namespace app
 
-@derive(std.Json) struct Listing { pages: Vec<str>, scripts: Vec<str>, files: Vec<Listed> }
-@derive(std.Json) struct Listed { name: str, forever: bool, br: Option<u64>, gz: Option<u64> }
+@derive(std.Json) priv struct Listing { priv pages: Vec<str>, priv scripts: Vec<str>, priv files: Vec<Listed> }
+@derive(std.Json) priv struct Listed { priv name: str, priv forever: bool, priv br: Option<u64>, priv gz: Option<u64> }
 
 pub struct Site {
-    folder: str
-    pages: Vec<str>
-    files: Map<str, Listed>
-    page: str       // a fingerprint of index.html, whose name has none
-    policy: str
+    pub folder: str
+    pub pages: Vec<str>
+    pub files: Map<str, Listed>
+    pub page: str       // a fingerprint of index.html, whose name has none
+    pub policy: str
 }
 
 pub fn Site.open(folder: str) -> Site needs { std.sys.Fs } fails { StartupError } {
@@ -23,7 +23,7 @@ pub fn Site.open(folder: str) -> Site needs { std.sys.Fs } fails { StartupError 
     Site.of(folder, move listing, arrtery.cut(whole, 0, 16))
 }
 
-fn Site.of(folder: str, move listing: Listing, page: str) -> Site {
+pub fn Site.of(folder: str, move listing: Listing, page: str) -> Site {
     let scripts = ""
     for s in listing.scripts { scripts.push(" '$s'") }
     let files: Map<str, Listed> = Map.new()
@@ -35,10 +35,10 @@ fn Site.of(folder: str, move listing: Listing, page: str) -> Site {
 }
 
 /// What to send for a name: a file on disk with its headers, or no body because the asker has it already.
-@derive(Eq, Show) struct Pick { status: u16, file: str, kind: str, headers: Vec<(str, str)> }
+@derive(Eq, Show) priv struct Pick { priv status: u16, priv file: str, priv kind: str, priv headers: Vec<(str, str)> }
 
 /// `takes` and `has` are the asker's Accept-Encoding and If-None-Match.
-fn Site.pick(site: Site, path: str, takes: str, has: str) -> Option<Pick> {
+pub fn Site.pick(site: Site, path: str, takes: str, has: str) -> Option<Pick> {
     let name: str = if path == "/" { "index.html" } else if path.starts_with("/") { path[1..].clone() } else { return .None }
     let file = site.files.get_view(name)?
     let way = if file.br is .Some(_) && takes_coding(takes, "br") { "br" } else if file.gz is .Some(_) && takes_coding(takes, "gzip") { "gzip" } else { "" }
@@ -56,7 +56,7 @@ fn Site.pick(site: Site, path: str, takes: str, has: str) -> Option<Pick> {
     .Some(Pick { status: 200, file: "$name$end", kind: kind_of(name), headers })
 }
 
-fn kind_of(name: str) -> str {
+priv fn kind_of(name: str) -> str {
     let bits = name.split(".")
     match bits.try_pop() ?? "" {
         "html" => "text/html; charset=utf-8"
@@ -75,7 +75,7 @@ fn kind_of(name: str) -> str {
 }
 
 /// `gzip, br;q=0.5` takes both, `br;q=0` refuses br.
-fn takes_coding(header: str, coding: str) -> bool {
+priv fn takes_coding(header: str, coding: str) -> bool {
     for part in header.split(",") {
         let bits = part.split(";")
         if !std.text.eq_ignore_ascii_case(bits[0].trim(), coding) { continue }
@@ -89,7 +89,7 @@ fn takes_coding(header: str, coding: str) -> bool {
 }
 
 /// Proxies that pack an answer again mark its tag as weak. That is still the same page.
-fn has_tag(header: str, tag: str) -> bool {
+priv fn has_tag(header: str, tag: str) -> bool {
     for part in header.split(",") {
         let t = part.trim()
         if t == "*" || t == tag || t == "W/$tag" { return true }

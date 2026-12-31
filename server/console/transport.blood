@@ -2,7 +2,7 @@
 /// follows a redirect or falls back to another login.
 namespace console
 
-fn loopback(host: str) -> bool {
+priv fn loopback(host: str) -> bool {
     if std.text.lower(host) is "localhost" | "[::1]" | "::1" { return true }
     let parts = host.split(".")
     parts.len() == 4 && parts[0] == "127" && parts.all({ x => digits(x) && x.len() <= 3 && (std.num.parse_u64(x) ?? 256) < 256 && (x.len() == 1 || !x.starts_with("0")) })
@@ -15,7 +15,7 @@ pub fn remote_default(env: std.sys.EnvMap) -> bool {
     !loopback(u.host)
 }
 
-fn server_url(c: Call, env: std.sys.EnvMap) -> str fails { Failure } {
+priv fn server_url(c: Call, env: std.sys.EnvMap) -> str fails { Failure } {
     let raw = c.option("server") ?? env.get("ARRTERY_SERVER") ?? ""
     if raw == "" {
         let port = std.num.parse_u16(env.get("ARRTERY_PORT") ?? "4747") ?? 0
@@ -41,30 +41,30 @@ fn server_url(c: Call, env: std.sys.EnvMap) -> str fails { Failure } {
     "${u.scheme}://$name$port$path"
 }
 
-fn encode(s: str) -> str {
+priv fn encode(s: str) -> str {
     let out = ""
     std.url.encode_component(mut out, s)
     out
 }
 
-fn segment(s: str) -> str fails { Failure } {
+priv fn segment(s: str) -> str fails { Failure } {
     if s == "" || s == "." || s == ".." || s.contains("\0") { fail usage("Choose a complete identifier from the matching list.") }
     encode(s)
 }
 
-struct Client {
-    base: str
-    reach: native.Reach
-    store: Vault
-    credential: str
-    key: bool
-    until: u64
-    explicit: bool
+pub struct Client {
+    pub base: str
+    pub reach: native.Reach
+    pub store: Vault
+    pub credential: str
+    pub key: bool
+    pub until: u64
+    pub explicit: bool
 }
 
-fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 
-fn open_client(c: Call, env: std.sys.EnvMap, development: bool, mut ctx: Context) -> Client needs { native.C, std.sys.Clock, std.sys.Fs } fails { Failure } {
+priv fn open_client(c: Call, env: std.sys.EnvMap, development: bool, mut ctx: Context) -> Client needs { digest.C, native.C, std.sys.Clock, std.sys.Fs } fails { Failure } {
     let base = server_url(c, env)?
     ctx.server = base.clone()
     let store = vault(env, base)
@@ -83,21 +83,21 @@ fn open_client(c: Call, env: std.sys.EnvMap, development: bool, mut ctx: Context
     }
 }
 
-fn Client.remaining(client: Client) -> u64 needs { std.sys.Clock } {
+pub fn Client.remaining(client: Client) -> u64 needs { std.sys.Clock } {
     let now = now_ms()
     if now >= client.until { 0 } else { client.until - now }
 }
 
-fn pair(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
+priv fn pair(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
 
-fn Client.headers(client: Client) -> Vec<arrtery.Pair> {
+pub fn Client.headers(client: Client) -> Vec<arrtery.Pair> {
     let lines: Vec<arrtery.Pair> = [pair("Accept", "application/json")]
     if client.key { lines.push(pair("Authorization", "Bearer ${client.credential}")) }
     else if client.credential != "" { lines.push(pair("Cookie", client.credential)) }
     lines
 }
 
-fn Client.remember(client: Client, reply: arrtery.WebResponse, login: bool) needs { native.C, std.sys.Fs } fails { Failure } {
+pub fn Client.remember(client: Client, reply: arrtery.WebResponse, login: bool) needs { native.C, std.sys.Fs } fails { Failure } {
     if client.key { return }
     for h in reply.headers {
         if !std.text.eq_ignore_ascii_case(h.key, "Set-Cookie") { continue }
@@ -112,19 +112,19 @@ fn Client.remember(client: Client, reply: arrtery.WebResponse, login: bool) need
     if login { fail problem("signed_out", "The server did not return a session. Check the server address.") }
 }
 
-struct Wire {
-    method: str = "GET"
-    path: str
-    body: std.json.Value = .Null
-    revision: str = ""
-    review: str = ""
-    observing: bool = false
-    hidden: Vec<str> = []
+priv struct Wire {
+    priv method: str = "GET"
+    priv path: str
+    priv body: std.json.Value = .Null
+    priv revision: str = ""
+    priv review: str = ""
+    priv observing: bool = false
+    priv hidden: Vec<str> = []
 }
 
-struct Reply { data: std.json.Value, revision: str = "" }
+priv struct Reply { priv data: std.json.Value, priv revision: str = "" }
 
-fn refusal(client: Client, req: Wire, r: arrtery.WebResponse) -> Failure {
+priv fn refusal(client: Client, req: Wire, r: arrtery.WebResponse) -> Failure {
     let status = r.status.to_u64()
     let body = std.json.decode_value_bytes(r.body, 24) ?? .Null
     let error = at(body, "error")
@@ -142,7 +142,7 @@ fn refusal(client: Client, req: Wire, r: arrtery.WebResponse) -> Failure {
         field: text(error, "field"), status, retry, details: at(error, "details") }
 }
 
-fn send(client: Client, req: Wire) -> arrtery.WebResponse needs { native.C, std.sys.Clock, std.sys.Poll, std.sys.Fs } fails { Failure } {
+priv fn send(client: Client, req: Wire) -> arrtery.WebResponse needs { digest.C, native.C, std.sys.Clock, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let method = req.method
     let headers = client.headers()
     if method != "GET" { headers.push(pair("X-Arrtery", "1")) }
@@ -152,7 +152,7 @@ fn send(client: Client, req: Wire) -> arrtery.WebResponse needs { native.C, std.
     if !req.body.is_null() {
         headers.push(pair("Content-Type", "application/json"))
         bytes = std.bytes.of_str(req.body.encode())
-        if bytes.len() > (if req.path == "reviews" { 131_072u64 } else { 65_536u64 }) { fail usage("The encoded request is too large. Reduce it to 65,536 bytes.") }
+        if bytes.len() > (if req.path == "reviews" { 131_072 } else { 65_536 }) { fail usage("The encoded request is too large. Reduce it to 65,536 bytes.") }
     }
     let wait_ms = client.remaining()
     if wait_ms == 0 { fail problem("wait_timeout", "The time limit was reached. Check current state.") }
@@ -183,7 +183,7 @@ fn send(client: Client, req: Wire) -> arrtery.WebResponse needs { native.C, std.
     reply
 }
 
-fn exchange(client: Client, req: Wire) -> Reply needs { native.C, std.sys.Clock, std.sys.Poll, std.sys.Fs } fails { Failure } {
+priv fn exchange(client: Client, req: Wire) -> Reply needs { digest.C, native.C, std.sys.Clock, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let r = send(client, req)?
     let value = std.json.decode_value_bytes(r.body, 64) ?? .Null
     if !value.is_object() || !unique_keys(value) {

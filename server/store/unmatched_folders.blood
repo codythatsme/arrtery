@@ -5,7 +5,7 @@ namespace store
 
 /// What the last look at a root found. `away`: why it could not be seen. "": it could. `blind`: how much in it could not be
 /// looked into. `odd`: what is in it looks like the other kind. `again`: something in it changed that we did not do.
-@derive(Eq, Show, sql.Row) pub struct ScanInfo { id: str, path: str, swept: u64, away: str, since: u64, blind: u64, odd: bool, again: bool }
+@derive(Eq, Show, sql.Row) pub struct ScanInfo { pub id: str, pub path: str, pub swept: u64, pub away: str, pub since: u64, pub blind: u64, pub odd: bool, pub again: bool }
 pub fn looks() -> Vec<ScanInfo> needs { native.Db } fails { native.DbError } {
     native.rows<ScanInfo>(sql"SELECT id, path, swept, away, since, (SELECT count(*) FROM unreadable_folder b WHERE b.root = root.id) AS blind, odd, again FROM root ORDER BY id")?
 }
@@ -13,7 +13,7 @@ pub fn blinds(root: str) -> Vec<str> needs { native.Db } fails { native.DbError 
 /// How things stand with them, for whoever only wants to know whether that has changed.
 pub fn blind_sign() -> str needs { native.Db } fails { native.DbError } { native.value<str>(sql"SELECT coalesce(count(*) || ' ' || max(since) || ' ' || count(answer) || ' ' || coalesce(sum(answer), 0), '') FROM unreadable_folder")? }
 
-@derive(Eq, Show, sql.Row) pub struct Unread { path: str, asked: bool, answer: Option<bool> }
+@derive(Eq, Show, sql.Row) pub struct Unread { pub path: str, pub asked: bool, pub answer: Option<bool> }
 pub fn unread(root: str) -> Vec<Unread> needs { native.Db } fails { native.DbError } { native.rows<Unread>(sql"SELECT path, asked IS NOT NULL AS asked, answer FROM unreadable_folder WHERE root = $root ORDER BY path")? }
 /// False: about each of these the owner was asked before.
 pub fn ask_unread(root: str, paths: Vec<str>, n: core.News) -> bool needs { native.Db } fails { native.DbError } {
@@ -25,7 +25,11 @@ pub fn ask_unread(root: str, paths: Vec<str>, n: core.News) -> bool needs { nati
 }
 /// About those of which nothing was said yet. `all`: about the others too, because the owner thinks otherwise by now. False: that
 /// changes nothing.
-pub fn answer_unread(root: str, go_on: bool, all: bool) -> bool needs { native.Db } fails { native.DbError } { native.run(sql"UPDATE unreadable_folder SET answer = $go_on WHERE root = $root AND asked IS NOT NULL AND (answer IS NULL OR ($all AND answer <> $go_on))")?.changed > 0 }
+@derive(Copy, Eq) pub enum AnswerScope { Unanswered, All }
+pub fn answer_unread(root: str, go_on: bool, scope: AnswerScope) -> bool needs { native.Db } fails { native.DbError } {
+    let all = scope == .All
+    native.run(sql"UPDATE unreadable_folder SET answer = $go_on WHERE root = $root AND asked IS NOT NULL AND (answer IS NULL OR ($all AND answer <> $go_on))")?.changed > 0
+}
 /// Titles that somebody waits for and that are not looked for just now, for one of these reasons.
 pub fn held_for(said: Vec<str>) -> Vec<core.TitleId> needs { native.Db } fails { native.DbError } {
     if said.is_empty() { return [] }
@@ -39,7 +43,7 @@ pub fn gone_through(root: str) needs { native.Db } fails { native.DbError } { le
 
 /// A video that arrtery has written down anything about: a file, one nobody has put to a title yet, a sample, or one of ours on
 /// its way there. With the size it had, or none.
-@derive(sql.Row) pub struct KnownVideo { path: str, bytes: u64 }
+@derive(sql.Row) pub struct KnownVideo { pub path: str, pub bytes: u64 }
 pub fn on_the_books(root: str, folder: str) -> Vec<KnownVideo> needs { native.Db } fails { native.DbError } {
     let (from, to) = ("$folder/", "${folder}0")
     native.rows<KnownVideo>(sql"SELECT path, bytes FROM (SELECT path, bytes FROM file WHERE root = $root UNION ALL SELECT path, bytes FROM unmatched_folder_file WHERE root = $root UNION ALL SELECT path, bytes FROM ignored_video WHERE root = $root UNION ALL SELECT to_path AS path, 0 AS bytes FROM filing WHERE to_root = $root AND done = 0 UNION ALL SELECT path, 0 AS bytes FROM unreadable_folder WHERE root = $root) WHERE path = $folder OR (path >= $from AND path < $to)")?
@@ -49,7 +53,7 @@ pub fn videos_named(root: str, name: str, bytes: u64) -> Vec<str> needs { native
     let some = native.column<str>(sql"SELECT path FROM file WHERE root = $root AND bytes = $bytes UNION SELECT path FROM unmatched_folder_file WHERE root = $root AND bytes = $bytes UNION SELECT path FROM ignored_video WHERE root = $root AND bytes = $bytes")?
     some.filter({ p => core.name_of(p) == name })
 }
-fn is_new_there(at: arrtery.Place) -> bool needs { native.Db } fails { native.DbError } {
+priv fn is_new_there(at: arrtery.Place) -> bool needs { native.Db } fails { native.DbError } {
     native.value<bool>(sql"SELECT NOT EXISTS (SELECT 1 FROM file WHERE root = ${at.root} AND path = ${at.path}) AND NOT EXISTS (SELECT 1 FROM ignored_video WHERE root = ${at.root} AND path = ${at.path}) AND NOT EXISTS (SELECT 1 FROM filing WHERE to_root = ${at.root} AND to_path = ${at.path} AND done = 0)
         AND NOT EXISTS (SELECT 1 FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE f.root = ${at.root} AND f.path = ${at.path} AND (n.asked IS NOT NULL OR n.left IS NOT NULL))")?
 }
@@ -77,24 +81,24 @@ pub fn note_away(id: str, why: str, now: u64) -> bool needs { native.Db } fails 
 pub fn files_in_root(root: str) -> Vec<core.File> needs { native.Db } fails { native.DbError } {
     native.read { mut tx => root_files(mut tx, root)? }?
 }
-fn root_files(mut tx: native.Tx, root: str) -> Vec<core.File> needs { native.Db } fails { native.DbError } { files_where(mut tx, sql"f.root = $root")? }
+priv fn root_files(mut tx: native.Tx, root: str) -> Vec<core.File> needs { native.Db } fails { native.DbError } { files_where(mut tx, sql"f.root = $root")? }
 
 // ---- what a look at a root changes
 
 /// What came of it, for whoever tells people.
 @derive(Eq, Show) pub struct ScanReport {
-    away: str = ""                        // nothing was believed, and why
-    fresh: u64 = 0                        // videos nobody knew
-    moved: u64 = 0
-    back: u64 = 0
-    missed: u64 = 0
-    gone: u64 = 0
-    traded: u64 = 0                       // another copy of the same is in their place
-    asked: bool = false                   // many are missing, and only the owner can say whether that was meant
-    left_behind: u64 = 0                  // in the folder the owner had before, and forgotten
-    renamed: u64 = 0                      // their folder has the number of something else in its name now
-    blind: bool = false                   // what cannot be looked into is not the same as before
-    titles: Vec<u64> = []                 // these have changed
+    pub away: str = ""                        // nothing was believed, and why
+    pub fresh: u64 = 0                        // videos nobody knew
+    pub moved: u64 = 0
+    pub back: u64 = 0
+    pub missed: u64 = 0
+    pub gone: u64 = 0
+    pub traded: u64 = 0                       // another copy of the same is in their place
+    pub asked: bool = false                   // many are missing, and only the owner can say whether that was meant
+    pub left_behind: u64 = 0                  // in the folder the owner had before, and forgotten
+    pub renamed: u64 = 0                      // their folder has the number of something else in its name now
+    pub blind: bool = false                   // what cannot be looked into is not the same as before
+    pub titles: Vec<u64> = []                 // these have changed
 }
 
 /// Writes down what a whole look at a root came to. `believed`: the files we thought were there when it began. What
@@ -160,7 +164,7 @@ pub fn take_stock(look: core.ScanInput, captions: Vec<str>, believed: Vec<core.F
             out.gone += 1
             touch(mut out.titles, now, id)
         }
-        let traded = 0u64
+        let traded: u64 = 0
         for id in f.replaced {
             if !unchanged(was, now, id) { continue }
             touch(mut out.titles, now, id)
@@ -198,9 +202,9 @@ pub fn take_stock(look: core.ScanInput, captions: Vec<str>, believed: Vec<core.F
     }?
     out
 }
-fn idents_of(mut tx: native.Tx, title: u64) -> Vec<arrtery.Pair> needs { native.Db } fails { native.DbError } { tx.rows<IdentRow>(sql"SELECT title, catalogue, key, value FROM ident WHERE title = $title")?.map({ r => arrtery.Pair { key: r.key.clone(), value: r.value.clone() } }) }
+priv fn idents_of(mut tx: native.Tx, title: u64) -> Vec<arrtery.Pair> needs { native.Db } fails { native.DbError } { tx.rows<IdentRow>(sql"SELECT title, catalogue, key, value FROM ident WHERE title = $title")?.map({ r => arrtery.Pair { key: r.key.clone(), value: r.value.clone() } }) }
 /// Whoever writes the number of another title into the name of a folder says what is in it, however well arrtery thought it knew.
-fn look_by_number(mut tx: native.Tx, root: str, videos: Vec<(u64, core.Entry)>, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn look_by_number(mut tx: native.Tx, root: str, videos: Vec<(u64, core.Entry)>, now: u64) needs { native.Db } fails { native.DbError } {
     let titles: Vec<u64> = []
     for v in videos { if !titles.contains(v.0) { titles.push(v.0) } }
     for t in titles {
@@ -211,24 +215,24 @@ fn look_by_number(mut tx: native.Tx, root: str, videos: Vec<(u64, core.Entry)>, 
     }
 }
 /// As `core` has it: seen missing this often by a healthy root, it is not a slip.
-const SURE_AFTER_LOOKS: u32 = 3
-const SURE_AFTER: u64 = 2 * 86_400
-fn folder_word(root: str) -> str { if root == "films" { "the folder with films" } else { "the folder with shows" } }
+priv const SURE_AFTER_LOOKS: u32 = 3
+priv const SURE_AFTER: u64 = 2 * 86_400
+priv fn folder_word(root: str) -> str { if root == "films" { "the folder with films" } else { "the folder with shows" } }
 
 /// Only a file that is as it was when the look began can have been judged by it.
-fn unchanged(was: Map<u64, core.File>, now: Map<u64, core.File>, id: core.FileId) -> bool {
+priv fn unchanged(was: Map<u64, core.File>, now: Map<u64, core.File>, id: core.FileId) -> bool {
     let .Some(a) = was.get_view(id.n) else { return false }
     let .Some(b) = now.get_view(id.n) else { return false }
     a.place == b.place && a.bytes == b.bytes
 }
-fn touch(mut titles: Vec<u64>, now: Map<u64, core.File>, id: core.FileId) -> () {
+priv fn touch(mut titles: Vec<u64>, now: Map<u64, core.File>, id: core.FileId) -> () {
     let .Some(f) = now.get_view(id.n) else { return }
     if !titles.contains(f.title.n) { titles.push(f.title.n) }
 }
 
-@derive(sql.Row) struct EndingRow { title: u64, path: str }
+@derive(sql.Row) priv struct EndingRow { priv title: u64, priv path: str }
 /// The record of a file ends. Whoever took it away does not want it fetched again; somebody asking anew does.
-fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fails { native.DbError } {
     let .Some(f) = tx.first<EndingRow>(sql"SELECT title, path FROM file WHERE id = ${id.n}")? else { return }
     let units = tx.column<u64>(sql"SELECT unit FROM file_unit x WHERE file = ${id.n} AND NOT EXISTS (SELECT 1 FROM file_unit y WHERE y.unit = x.unit AND y.file <> x.file) ORDER BY at")?
     tx.run(sql"DELETE FROM file WHERE id = ${id.n}")?
@@ -240,9 +244,9 @@ fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fa
 }
 
 /// One line a day for all copies that somebody else traded, because some programs do that all the time.
-fn tell_traded(mut tx: native.Tx, root: str, n: u64, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn tell_traded(mut tx: native.Tx, root: str, n: u64, now: u64) needs { native.Db } fails { native.DbError } {
     let behind = " replaced in ${folder_word(root)}"
-    let before = tx.first<LineRow>(sql"SELECT id, said FROM news WHERE at > ${now - std.num.min(now, 86_400)} AND at <= $now AND said LIKE ${"%$behind"} ORDER BY id DESC LIMIT 1")?
+    let before = tx.first<LineRow>(sql"SELECT id, said FROM news WHERE at > ${now.saturating_sub(86_400)} AND at <= $now AND said LIKE ${"%$behind"} ORDER BY id DESC LIMIT 1")?
     let all = n
     if before is .Some(b) {
         all += std.num.parse_u64(b.said.split(" ")[0]) ?? 0
@@ -250,26 +254,29 @@ fn tell_traded(mut tx: native.Tx, root: str, n: u64, now: u64) needs { native.Db
     }
     add_news(mut tx, [core.News { at: now, what: .Here, said: "$all ${if all == 1 { "video" } else { "videos" }}$behind" }])?
 }
-@derive(sql.Row) struct LineRow { id: u64, said: str }
+@derive(sql.Row) priv struct LineRow { priv id: u64, priv said: str }
 /// What was in a folder that the owner gave up for another is not fetched again.
-fn let_go(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn let_go(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fails { native.DbError } {
     let units = tx.column<u64>(sql"SELECT unit FROM file_unit x WHERE file = ${id.n} AND NOT EXISTS (SELECT 1 FROM file_unit y WHERE y.unit = x.unit AND y.file <> x.file)")?
     for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u")? }
     if tx.first<EndingRow>(sql"SELECT title, path FROM file WHERE id = ${id.n}")? is .Some(f) { no_other_in(mut tx, core.TitleId { n: f.title }, unit_ids(units))? }
 }
 /// Of these titles, those that were here only because of a video, and have none any more.
-fn drop_empty(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails { native.DbError } {
+priv fn drop_empty(mut tx: native.Tx, titles: Vec<u64>) needs { native.Db } fails { native.DbError } {
     for t in titles {
         tx.run(sql"DELETE FROM title WHERE id = $t AND NOT EXISTS (SELECT 1 FROM file f WHERE f.title = $t) AND NOT EXISTS (SELECT 1 FROM request w WHERE w.title = $t) AND NOT EXISTS (SELECT 1 FROM download o WHERE o.title = $t)")?
     }
 }
 /// What could not be looked into this time. True when that is news.
-fn keep_blind(mut tx: native.Tx, s: core.ScanInput) -> bool needs { native.Db } fails { native.DbError } {
-    let now: Set<str> = Set.new()
+priv fn keep_blind(mut tx: native.Tx, s: core.ScanInput) -> bool needs { native.Db } fails { native.DbError } {
+    let now: std.BTreeSet<str> = std.BTreeSet.new()
     for p in s.blind { let _ = now.insert(p.clone()) }
-    let (had, news): (Set<str>, bool) = (Set.new(), false)
+    let (had, news): (std.BTreeSet<str>, bool) = (std.BTreeSet.new(), false)
     for p in tx.column<str>(sql"SELECT path FROM unreadable_folder WHERE root = ${s.root}")? {
-        if now.contains(p) { let _ = had.insert(p.clone()); continue }
+        if now.contains(p) {
+            let _ = had.insert(p.clone())
+            continue
+        }
         tx.run(sql"DELETE FROM unreadable_folder WHERE root = ${s.root} AND path = $p")?
         news = true
     }
@@ -300,17 +307,17 @@ pub fn vanished(root: str) -> Vec<core.File> needs { native.Db } fails { native.
 
 // ---- videos nobody knows yet
 
-@derive(sql.Row) struct VideoRow { unmatched_folder: u64, root: str, path: str, bytes: u64, stamp: str }
-@derive(sql.Row) struct SeenRow { path: str, bytes: u64 }
-@derive(sql.Row) struct StoredEntry { path: str, bytes: u64, stamp: str }
-fn StoredEntry.entry(e: StoredEntry) -> core.Entry { core.Entry { path: e.path.clone(), bytes: e.bytes, stamp: e.stamp.clone() } }
-@derive(sql.Row) struct GoneRow { path: str, unmatched_folder: u64, since: u64, looks: u32 }
+@derive(sql.Row) priv struct VideoRow { priv unmatched_folder: u64, priv root: str, priv path: str, priv bytes: u64, priv stamp: str }
+@derive(sql.Row) priv struct SeenRow { priv path: str, priv bytes: u64 }
+@derive(sql.Row) pub struct StoredEntry { pub path: str, pub bytes: u64, pub stamp: str }
+pub fn StoredEntry.entry(e: StoredEntry) -> core.Entry { core.Entry { path: e.path.clone(), bytes: e.bytes, stamp: e.stamp.clone() } }
+@derive(sql.Row) priv struct GoneRow { priv path: str, priv unmatched_folder: u64, priv since: u64, priv looks: u32 }
 
 /// Puts videos that no file explains with the others of their folder. Those that are not there any more are laid aside
 /// with what is known of them, as with files: a disk that comes back is not asked about again. They are forgotten after
 /// some looks and days, but never when the owner has said something about them. That goes with a video whose folder got another name.
-fn keep_fresh(mut tx: native.Tx, s: core.ScanInput, fresh: Vec<core.Entry>, video_groups: Vec<core.VideoGroup>) -> u64 needs { native.Db } fails { native.DbError } {
-    let still: Map<str, u64> = Map.new()
+priv fn keep_fresh(mut tx: native.Tx, s: core.ScanInput, fresh: Vec<core.Entry>, video_groups: Vec<core.VideoGroup>) -> u64 needs { native.Db } fails { native.DbError } {
+    let still: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for e in fresh { still.insert(e.path.clone(), e.bytes) }
     for p in tx.column<str>(sql"SELECT path FROM ignored_video WHERE root = ${s.root}")? {
         if !still.contains(p) && !core.is_below(p, s.blind) { tx.run(sql"DELETE FROM ignored_video WHERE root = ${s.root} AND path = $p")? }
@@ -326,9 +333,9 @@ fn keep_fresh(mut tx: native.Tx, s: core.ScanInput, fresh: Vec<core.Entry>, vide
         }
     }
     // Somebody may have said while the folders were gone through that a file is something else, so it is not among what was fresh then.
-    let there: Set<str> = Set.new()
+    let there: std.BTreeSet<str> = std.BTreeSet.new()
     for e in s.seen { let _ = there.insert(e.path.clone()) }
-    let (known, lost): (Set<str>, Set<str>) = (Set.new(), Set.new())
+    let (known, lost): (std.BTreeSet<str>, std.BTreeSet<str>) = (std.BTreeSet.new(), std.BTreeSet.new())
     for p in tx.column<str>(sql"SELECT path FROM unmatched_folder_file WHERE root = ${s.root}")? {
         let _ = known.insert(p.clone())
         if there.contains(p) || core.is_below(p, s.blind) { continue }
@@ -336,17 +343,17 @@ fn keep_fresh(mut tx: native.Tx, s: core.ScanInput, fresh: Vec<core.Entry>, vide
         tx.run(sql"INSERT OR REPLACE INTO unmatched_folder_gone(root, path, bytes, unmatched_folder, since, looks) SELECT root, path, bytes, unmatched_folder, ${s.at}, 1 FROM unmatched_folder_file WHERE root = ${s.root} AND path = $p")?
         tx.run(sql"DELETE FROM unmatched_folder_file WHERE root = ${s.root} AND path = $p")?
     }
-    tx.run(sql"DELETE FROM unmatched_folder_gone WHERE root = ${s.root} AND looks >= $SURE_AFTER_LOOKS AND since <= ${s.at - std.num.min(s.at, SURE_AFTER)} AND unmatched_folder IN (SELECT id FROM unmatched_folder WHERE left IS NULL AND told = '')")?
+    tx.run(sql"DELETE FROM unmatched_folder_gone WHERE root = ${s.root} AND looks >= $SURE_AFTER_LOOKS AND since <= ${s.at.saturating_sub(SURE_AFTER)} AND unmatched_folder IN (SELECT id FROM unmatched_folder WHERE left IS NULL AND told = '')")?
     let count = add_fresh(mut tx, s.root, video_groups, fresh, s.at)?
     if count > 0 { keep_word(mut tx, s.root, known, lost, s.at)? }
     tidy_unmatched_folders(mut tx)?
     count
 }
-@derive(sql.Row) struct SpokenRow { unmatched_folder: u64, path: str, bytes: u64 }
+@derive(sql.Row) priv struct SpokenRow { priv unmatched_folder: u64, priv path: str, priv bytes: u64 }
 /// What the owner said about videos that are not there any more holds for the same ones where they are now: whoever is asked what a
 /// folder is may give it a better name first. As with files, the size says which it is as long as one went and one came in the same look,
 /// and otherwise the size and the name. `known`: what was there before, and `lost`: what of it this look did not find.
-fn keep_word(mut tx: native.Tx, root: str, known: Set<str>, lost: Set<str>, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn keep_word(mut tx: native.Tx, root: str, known: std.BTreeSet<str>, lost: std.BTreeSet<str>, now: u64) needs { native.Db } fails { native.DbError } {
     let gone = tx.rows<SpokenRow>(sql"SELECT g.unmatched_folder, g.path, g.bytes FROM unmatched_folder_gone g JOIN unmatched_folder n ON n.id = g.unmatched_folder WHERE g.root = $root AND g.bytes > 0 AND (n.isnt <> '[]' OR n.told <> '' OR n.left IS NOT NULL)")?
     if gone.is_empty() { return }
     let new = tx.rows<SpokenRow>(sql"SELECT unmatched_folder, path, bytes FROM unmatched_folder_file WHERE root = $root")?.filter({ v => !known.contains(v.path) })
@@ -371,24 +378,24 @@ fn keep_word(mut tx: native.Tx, root: str, known: Set<str>, lost: Set<str>, now:
 }
 /// What belongs together in the folders at the top that these are in. `seen`: everything in the same folders, because one file
 /// among others is not what it would be alone.
-fn video_groups_around(root: str, seen: Vec<core.Entry>, fresh: Vec<core.Entry>) -> Vec<core.VideoGroup> {
+priv fn video_groups_around(root: str, seen: Vec<core.Entry>, fresh: Vec<core.Entry>) -> Vec<core.VideoGroup> {
     if fresh.is_empty() { return [] }
-    let tops: Set<str> = Set.new()
+    let tops: std.BTreeSet<str> = std.BTreeSet.new()
     for e in fresh { let _ = tops.insert(top_of(e.path)) }
     core.video_groups_of(kind_of_root(root), seen.filter({ e => tops.contains(top_of(e.path)) }))
 }
-fn add_fresh(mut tx: native.Tx, root: str, video_groups: Vec<core.VideoGroup>, fresh: Vec<core.Entry>, at: u64) -> u64 needs { native.Db } fails { native.DbError } {
+priv fn add_fresh(mut tx: native.Tx, root: str, video_groups: Vec<core.VideoGroup>, fresh: Vec<core.Entry>, at: u64) -> u64 needs { native.Db } fails { native.DbError } {
     // Ours already, on its way to where it was seen, or a sample that was looked at before.
-    let dealt: Map<str, u64> = Map.new()
+    let dealt: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for p in tx.column<str>(sql"SELECT path FROM file WHERE root = $root UNION ALL SELECT f.to_path FROM filing f JOIN download o ON o.id = f.download WHERE f.to_root = $root AND f.done = 0 AND o.stage <> 'closed'")? { dealt.insert(p.clone(), std.u64.MAX) }
     for r in tx.rows<SeenRow>(sql"SELECT path, bytes FROM ignored_video WHERE root = $root")? { dealt.insert(r.path.clone(), r.bytes) }
-    let waiting: Map<str, u64> = Map.new()
+    let waiting: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for e in fresh {
         if dealt.get_cloned(e.path) is .Some(bytes) && (bytes == std.u64.MAX || bytes == e.bytes) { continue }
         waiting.insert(e.path.clone(), e.bytes)
     }
     if waiting.len() == 0 { return 0 }
-    let known: Map<str, u64> = Map.new()
+    let known: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for r in tx.rows<SeenRow>(sql"SELECT path, bytes FROM unmatched_folder_file WHERE root = $root")? { known.insert(r.path.clone(), r.bytes) }
     let count: u64 = 0
     for b in video_groups {
@@ -419,21 +426,24 @@ fn add_fresh(mut tx: native.Tx, root: str, video_groups: Vec<core.VideoGroup>, f
 pub fn stock_early(root: str, seen: Vec<core.Entry>, at: u64) -> u64 needs { native.Db } fails { native.DbError } {
     let (video_groups, count) = (video_groups_around(root, seen, seen), 0u64)
     // All of them may lie loose in one folder. Whoever else has something to write gets a turn in between.
-    let from = 0u64
+    let from: u64 = 0
     while from < video_groups.len() {
         let some = video_groups.slice(from, std.num.min(from + VIDEO_GROUPS_AT_ONCE, video_groups.len()))
         from += VIDEO_GROUPS_AT_ONCE
         let theirs: Vec<core.Entry> = []
-        for b in some { theirs.append_cloned(b.videos); theirs.append_cloned(b.beside) }
+        for b in some {
+            theirs.append_cloned(b.videos)
+            theirs.append_cloned(b.beside)
+        }
         count += native.write { mut tx =>
             if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = $root AND swept > 0")? > 0 { 0 } else { add_fresh(mut tx, root, some, theirs, at)? }
         }?
     }
     count
 }
-const VIDEO_GROUPS_AT_ONCE: u64 = 500
-fn top_of(path: str) -> str { path.split("/")[0].clone() }
-fn kind_of_root(root: str) -> arrtery.Kind { if root == "films" { .Film } else { .Show } }
+priv const VIDEO_GROUPS_AT_ONCE: u64 = 500
+priv fn top_of(path: str) -> str { path.split("/")[0].clone() }
+priv fn kind_of_root(root: str) -> arrtery.Kind { if root == "films" { .Film } else { .Show } }
 
 /// Folders of a root that hold titles and are about none: "Kids" for "Kids/Slow Thunder (2013)", or for videos of several titles
 /// that lie loose in it. No more than anybody wants to have listed.
@@ -448,7 +458,7 @@ pub fn drawers(root: str) -> Vec<str> needs { native.Db } fails { native.DbError
     }
     out
 }
-const MOST_DRAWERS: u64 = 100
+priv const MOST_DRAWERS: u64 = 100
 /// Whether some title has this folder for itself.
 pub fn is_home(root: str, folder: str) -> bool needs { native.Db } fails { native.DbError } { native.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM title WHERE home_root = $root AND home_path = $folder)")? }
 /// Every video in a folder that we know, and whose it is.
@@ -467,10 +477,10 @@ pub fn title_in_folder(root: str, folder: str) -> Option<core.TitleId> needs { n
     let all = owners_in(root, folder)?
     if all.len() == 1 { .Some(all[0]) } else { .None }
 }
-@derive(sql.Row) struct OwnedRow { title: u64, path: str }
+@derive(sql.Row) priv struct OwnedRow { priv title: u64, priv path: str }
 /// Whether something of another title is in this folder as well: a video that we know, or one of which only the episode is in question.
 pub fn is_shared(root: str, folder: str, title: core.TitleId) -> bool needs { native.Db } fails { native.DbError } { native.read { mut tx => is_shared_in(mut tx, root, folder, title.n)? }? }
-fn is_shared_in(mut tx: native.Tx, root: str, folder: str, title: u64) -> bool needs { native.Db } fails { native.DbError } {
+priv fn is_shared_in(mut tx: native.Tx, root: str, folder: str, title: u64) -> bool needs { native.Db } fails { native.DbError } {
     if folder == "" { return true }
     let (from, to) = ("$folder/", "${folder}0")
     tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM file WHERE root = $root AND path >= $from AND path < $to AND title <> $title) OR EXISTS (SELECT 1 FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE f.root = $root AND f.path >= $from AND f.path < $to AND n.left IS NULL AND n.title <> $title)")?
@@ -484,36 +494,36 @@ pub fn forget_if_nothing(title: core.TitleId) -> bool needs { native.Db } fails 
     }?
 }
 
-fn forget_video(mut tx: native.Tx, root: str, path: str) needs { native.Db } fails { native.DbError } {
+priv fn forget_video(mut tx: native.Tx, root: str, path: str) needs { native.Db } fails { native.DbError } {
     tx.run(sql"DELETE FROM unmatched_folder_file WHERE root = $root AND path = $path")?
     let _ = tx.run(sql"DELETE FROM unmatched_folder_gone WHERE root = $root AND path = $path")?
 }
 /// A folder with nothing left in it to wonder about is no unmatched folder.
-fn tidy_unmatched_folders(mut tx: native.Tx) needs { native.Db } fails { native.DbError } { let _ = tx.run(sql"DELETE FROM unmatched_folder WHERE (left IS NULL OR name <> '') AND NOT EXISTS (SELECT 1 FROM unmatched_folder_file f WHERE f.unmatched_folder = unmatched_folder.id) AND NOT EXISTS (SELECT 1 FROM unmatched_folder_gone g WHERE g.unmatched_folder = unmatched_folder.id)")? }
+priv fn tidy_unmatched_folders(mut tx: native.Tx) needs { native.Db } fails { native.DbError } { let _ = tx.run(sql"DELETE FROM unmatched_folder WHERE (left IS NULL OR name <> '') AND NOT EXISTS (SELECT 1 FROM unmatched_folder_file f WHERE f.unmatched_folder = unmatched_folder.id) AND NOT EXISTS (SELECT 1 FROM unmatched_folder_gone g WHERE g.unmatched_folder = unmatched_folder.id)")? }
 
 /// One folder, or one title in a folder with several, whose videos nobody has put to a title yet.
 pub struct UnmatchedFolder {
-    id: u64
-    root: str
-    folder: str
-    name: str
-    videos: Vec<core.Entry>
-    tries: u32
-    title: Option<core.TitleId>           // known, and only its episodes are not
-    asked: Option<u64>
-    said: str
-    guesses: Vec<GuessDoc>                // what it could be
-    told: Option<GuessDoc>                // what the owner said it is
-    isnt: Vec<arrtery.Pair> = []          // and the numbers of what they said that it is not
+    pub id: u64
+    pub root: str
+    pub folder: str
+    pub name: str
+    pub videos: Vec<core.Entry>
+    pub tries: u32
+    pub title: Option<core.TitleId>           // known, and only its episodes are not
+    pub asked: Option<u64>
+    pub said: str
+    pub guesses: Vec<GuessDoc>                // what it could be
+    pub told: Option<GuessDoc>                // what the owner said it is
+    pub isnt: Vec<arrtery.Pair> = []          // and the numbers of what they said that it is not
 }
 /// Something a catalogue knows, as it is offered to the owner.
-@derive(std.Json, Eq, Show) pub struct GuessDoc { ids: Vec<PairDoc>, title: str, year: Option<u32>, about: str, poster: str }
+@derive(std.Json, Eq, Show) pub struct GuessDoc { pub ids: Vec<PairDoc>, pub title: str, pub year: Option<u32>, pub about: str, pub poster: str }
 pub fn guess_doc(f: arrtery.Found) -> GuessDoc { GuessDoc { ids: pair_docs(f.name.ids), title: f.name.title.clone(), year: f.name.year, about: f.about.clone(), poster: f.poster.clone() } }
 pub fn GuessDoc.name(g: GuessDoc, kind: arrtery.Kind) -> arrtery.Name { arrtery.Name { kind, title: g.title.clone(), year: g.year, ids: pairs_of(g.ids) } }
 
-@derive(sql.Row) struct UnmatchedFolderRow { id: u64, root: str, folder: str, name: str, tries: u32, title: Option<u64>, asked: Option<u64>, said: str, guesses: str, told: str, isnt: str }
+@derive(sql.Row) priv struct UnmatchedFolderRow { priv id: u64, priv root: str, priv folder: str, priv name: str, priv tries: u32, priv title: Option<u64>, priv asked: Option<u64>, priv said: str, priv guesses: str, priv told: str, priv isnt: str }
 
-fn unmatched_folders_where(mut tx: native.Tx, cond: sql.Query) -> Vec<UnmatchedFolder> needs { native.Db } fails { native.DbError } {
+priv fn unmatched_folders_where(mut tx: native.Tx, cond: sql.Query) -> Vec<UnmatchedFolder> needs { native.Db } fails { native.DbError } {
     let out: Vec<UnmatchedFolder> = []
     for r in tx.rows<UnmatchedFolderRow>(sql"SELECT id, root, folder, name, tries, title, asked, said, guesses, told, isnt FROM unmatched_folder WHERE $cond")? {
         let videos = tx.rows<StoredEntry>(sql"SELECT path, bytes, stamp FROM unmatched_folder_file WHERE unmatched_folder = ${r.id} ORDER BY path")?
@@ -527,9 +537,9 @@ fn unmatched_folders_where(mut tx: native.Tx, cond: sql.Query) -> Vec<UnmatchedF
 }
 /// Some of it could be seen last time. About the others nobody is asked anything until they are back, and about none of
 /// a root in which everything seems to be of the other kind.
-fn is_here() -> sql.Query { sql"EXISTS (SELECT 1 FROM unmatched_folder_file h WHERE h.unmatched_folder = unmatched_folder.id) AND NOT EXISTS (SELECT 1 FROM root o WHERE o.id = unmatched_folder.root AND o.odd = 1)" }
-fn in_root_of(kind: Option<arrtery.Kind>) -> sql.Query { if kind is .Some(k) { sql"n.root = ${root_of(k)}" } else { sql"1" } }
-@derive(sql.Row) struct CalledRow { folder: str, name: str, path: str }
+priv fn is_here() -> sql.Query { sql"EXISTS (SELECT 1 FROM unmatched_folder_file h WHERE h.unmatched_folder = unmatched_folder.id) AND NOT EXISTS (SELECT 1 FROM root o WHERE o.id = unmatched_folder.root AND o.odd = 1)" }
+priv fn in_root_of(kind: Option<arrtery.Kind>) -> sql.Query { if kind is .Some(k) { sql"n.root = ${root_of(k)}" } else { sql"1" } }
+@derive(sql.Row) priv struct CalledRow { priv folder: str, priv name: str, priv path: str }
 /// What the folders and videos are called that nobody knows yet, and that these words fit: somebody who looks for one of
 /// them should not be told that they do not have it.
 pub fn unnamed(kind: Option<arrtery.Kind>, words: str, most: u64) -> Vec<str> needs { native.Db } fails { native.DbError } {
@@ -574,7 +584,7 @@ pub fn asked_in(root: str, folder: str) -> u64 needs { native.Db } fails { nativ
 pub fn count_asked() -> u64 needs { native.Db } fails { native.DbError } { native.value<u64>(sql"SELECT count(*) FROM unmatched_folder WHERE asked IS NOT NULL AND left IS NULL AND title IS NULL AND ${is_here()}")? }
 
 /// The videos of which only the episode is in question, by title.
-@derive(Eq, Show, sql.Row) pub struct Lost { title: u64, path: str }
+@derive(Eq, Show, sql.Row) pub struct Lost { pub title: u64, pub path: str }
 pub fn asked_videos() -> Vec<Lost> needs { native.Db } fails { native.DbError } {
     native.rows<Lost>(sql"SELECT n.title, f.path FROM unmatched_folder n JOIN unmatched_folder_file f ON f.unmatched_folder = n.id JOIN title t ON t.id = n.title WHERE n.asked IS NOT NULL AND n.left IS NULL AND t.removed IS NULL ORDER BY n.title, f.path")?
 }
@@ -583,9 +593,9 @@ pub fn asked_titles() -> u64 needs { native.Db } fails { native.DbError } { nati
 
 /// What the owner had said about an unmatched folder when somebody began to look it up. Asking a list takes seconds, and whoever answers
 /// meanwhile has the last word: then what came of it is of no use, and it is taken up again. Without a word nothing was said at all.
-pub struct AnswerSoFar { told: str = "", isnt: str = "" }
+pub struct AnswerSoFar { pub told: str = "", pub isnt: str = "" }
 pub fn UnmatchedFolder.heard(n: UnmatchedFolder) -> AnswerSoFar { AnswerSoFar { told: if n.told is .Some(w) { std.json.encode(w) } else { "" }, isnt: std.json.encode(pair_docs(n.isnt)) } }
-fn is_as_it_was(h: AnswerSoFar) -> sql.Query { sql"told = ${h.told} AND (${h.isnt} = '' OR isnt = ${h.isnt}) AND left IS NULL" }
+priv fn is_as_it_was(h: AnswerSoFar) -> sql.Query { sql"told = ${h.told} AND (${h.isnt} = '' OR isnt = ${h.isnt}) AND left IS NULL" }
 /// Only the owner can say what it is.
 pub fn ask_unmatched_folder(id: u64, said: str, guesses: Vec<GuessDoc>, now: u64, heard: AnswerSoFar = AnswerSoFar {}) needs { native.Db } fails { native.DbError } {
     let _ = native.run(sql"UPDATE unmatched_folder SET asked = coalesce(asked, $now), said = $said, guesses = ${std.json.encode(guesses)}, tries = 0 WHERE id = $id AND ${is_as_it_was(heard)}")?
@@ -618,13 +628,13 @@ pub fn leave_unmatched_folder(id: u64, folder: bool, now: u64) -> bool needs { n
     }?
 }
 /// One video of a folder that is left alone, when the others are not.
-fn leave_video(mut tx: native.Tx, v: VideoRow, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn leave_video(mut tx: native.Tx, v: VideoRow, now: u64) needs { native.Db } fails { native.DbError } {
     let id = tx.value<u64>(sql"INSERT INTO unmatched_folder(root, folder, name, found, left) VALUES (${v.root}, ${v.path}, '', $now, $now) ON CONFLICT(root, folder, name) DO UPDATE SET left = excluded.left RETURNING id")?
     let _ = tx.run(sql"UPDATE unmatched_folder_file SET unmatched_folder = $id WHERE root = ${v.root} AND path = ${v.path}")?
 }
 
 /// A video whose episodes are known.
-pub struct Placed { path: str, units: Vec<core.UnitId> }
+pub struct Placed { pub path: str, pub units: Vec<core.UnitId> }
 
 /// What was found out about an unmatched folder: whose it is, which videos are which units, and which of them only the owner can
 /// place. In one step, so that a video is an unmatched folder or a file and never both or neither. False: the owner has said something since.
@@ -635,7 +645,7 @@ pub fn settle_unmatched_folder(id: u64, title: core.TitleId, placed: Vec<Placed>
         true
     }?
 }
-fn settle_in(mut tx: native.Tx, id: u64, title: core.TitleId, placed: Vec<Placed>, unsure: Vec<Unsure>, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn settle_in(mut tx: native.Tx, id: u64, title: core.TitleId, placed: Vec<Placed>, unsure: Vec<Unsure>, now: u64) needs { native.Db } fails { native.DbError } {
     let folders: Vec<str> = []
     let root = ""
     for v in tx.rows<VideoRow>(sql"SELECT unmatched_folder, root, path, bytes, stamp FROM unmatched_folder_file WHERE unmatched_folder = $id")? {
@@ -655,13 +665,13 @@ fn settle_in(mut tx: native.Tx, id: u64, title: core.TitleId, placed: Vec<Placed
     tx.run(sql"UPDATE unmatched_folder SET title = ${title.n}, asked = coalesce(asked, $now), guesses = '[]', said = ${unsure_said(unsure)}, tries = 0 WHERE id = $id")?
     tidy_unmatched_folders(mut tx)?
 }
-fn unsure_said(all: Vec<Unsure>) -> str {
+priv fn unsure_said(all: Vec<Unsure>) -> str {
     if all.len() == 1 { return "1 video without an episode number" }
     "${all.len()} videos without episode numbers"
 }
 
 /// An unmatched folder becomes a file. It has been here since somebody first saw it, however long it took to find out what it is.
-fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbError } {
     let since = tx.value<u64>(sql"SELECT coalesce((SELECT n.found FROM unmatched_folder n JOIN unmatched_folder_file f ON f.unmatched_folder = n.id WHERE f.root = ${v.root} AND f.path = ${v.path}), $now)")?
     forget_video(mut tx, v.root, v.path)?
     // Whatever others take it for, it is known now, unless it is only likely.
@@ -682,11 +692,11 @@ fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<c
 
 // ---- subtitles
 
-fn put_sidecar(mut tx: native.Tx, root: str, c: core.SidecarSubtitle) needs { native.Db } fails { native.DbError } {
+priv fn put_sidecar(mut tx: native.Tx, root: str, c: core.SidecarSubtitle) needs { native.Db } fails { native.DbError } {
     put_track(mut tx, core.Track { id: core.TrackId { n: 0 }, file: c.file, kind: .Subtitles, language: c.language.clone(), beside: .Some(arrtery.Place { root: root.clone(), path: c.path.clone() }), for_sdh: c.for_sdh, foreign_only: c.foreign_only })?
 }
 /// Gives the videos of one folder the subtitles that lie beside them.
-fn match_captions(mut tx: native.Tx, root: str, folder: str) needs { native.Db } fails { native.DbError } {
+priv fn match_captions(mut tx: native.Tx, root: str, folder: str) needs { native.Db } fails { native.DbError } {
     // Everything that begins with "folder/". "0" is what comes behind "/".
     let (from, to) = if folder == "" { ("", "\u{10FFFF}") } else { ("$folder/", "${folder}0") }
     let near = tx.column<str>(sql"SELECT path FROM caption WHERE root = $root AND path >= $from AND path < $to")?
@@ -700,16 +710,16 @@ fn match_captions(mut tx: native.Tx, root: str, folder: str) needs { native.Db }
     }
 }
 /// Videos nobody knows yet, as if they were files: number 0, of title 0.
-fn videos_unknown(mut tx: native.Tx, cond: sql.Query) -> Vec<core.File> needs { native.Db } fails { native.DbError } {
+priv fn videos_unknown(mut tx: native.Tx, cond: sql.Query) -> Vec<core.File> needs { native.Db } fails { native.DbError } {
     tx.rows<PlaceRow>(sql"SELECT root, path FROM unmatched_folder_file WHERE $cond")?.map({ p => core.File { id: core.FileId { n: 0 }, title: core.TitleId { n: 0 }, units: [], place: arrtery.Place { root: p.root.clone(), path: p.path.clone() }, bytes: 0 } })
 }
-@derive(sql.Row) struct BesideRow { id: u64, file: u64, path: str }
+@derive(sql.Row) priv struct BesideRow { priv id: u64, priv file: u64, priv path: str }
 
 /// The subtitles that lie in a root, and whose they are. `again`: videos moved, so the same ones may be another's now.
-fn keep_captions(mut tx: native.Tx, s: core.ScanInput, seen: Vec<str>, again: bool) needs { native.Db } fails { native.DbError } {
-    let had: Set<str> = Set.new()
+priv fn keep_captions(mut tx: native.Tx, s: core.ScanInput, seen: Vec<str>, again: bool) needs { native.Db } fails { native.DbError } {
+    let had: std.BTreeSet<str> = std.BTreeSet.new()
     for p in tx.column<str>(sql"SELECT path FROM caption WHERE root = ${s.root}")? { let _ = had.insert(p.clone()) }
-    let have: Set<str> = Set.new()
+    let have: std.BTreeSet<str> = std.BTreeSet.new()
     let changed = again
     for p in seen {
         let _ = have.insert(p.clone())
@@ -717,7 +727,7 @@ fn keep_captions(mut tx: native.Tx, s: core.ScanInput, seen: Vec<str>, again: bo
         tx.run(sql"INSERT OR IGNORE INTO caption(root, path) VALUES (${s.root}, $p)")?
         changed = true
     }
-    for p in had.items_view() {
+    for p in had.to_vec_cloned() {
         if have.contains(p) || core.is_below(p, s.blind) { continue }
         tx.run(sql"DELETE FROM caption WHERE root = ${s.root} AND path = $p")?
         changed = true
@@ -728,11 +738,11 @@ fn keep_captions(mut tx: native.Tx, s: core.ScanInput, seen: Vec<str>, again: bo
     videos.append_move(videos_unknown(mut tx, sql"root = ${s.root}")?)
     let mine = core.captions_beside(videos, all)
     mine.retain({ c => c.file.n != 0 })
-    let kept: Set<str> = Set.new()
-    let whose: Map<str, u64> = Map.new()
+    let kept: std.BTreeSet<str> = std.BTreeSet.new()
+    let whose: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for c in mine { whose.insert(c.path.clone(), c.file.n) }
     for r in tx.rows<BesideRow>(sql"SELECT id, file, path FROM track WHERE root = ${s.root} AND path IS NOT NULL")? {
-        if whose.lookup(r.path) == .Some(r.file) { let _ = kept.insert(r.path.clone()) } else { tx.run(sql"DELETE FROM track WHERE id = ${r.id}")? }
+        if whose.get_cloned(r.path) == .Some(r.file) { let _ = kept.insert(r.path.clone()) } else { tx.run(sql"DELETE FROM track WHERE id = ${r.id}")? }
     }
     for c in mine { if !kept.contains(c.path) { put_sidecar(mut tx, s.root, c)? } }
 }
@@ -740,12 +750,12 @@ fn keep_captions(mut tx: native.Tx, s: core.ScanInput, seen: Vec<str>, again: bo
 // ---- how far it is
 
 @derive(Copy, Eq, Show, sql.Row) pub struct Progress {
-    files: u64                            // videos we know
-    waiting: u64                          // still to be looked at
-    asked: u64                            // only the owner can say
-    left: u64                             // left alone, and not counted
-    questions: u64                        // how many folders that is
-    folders: u64                          // and in how many the ones are that are still to be looked at
+    pub files: u64                            // videos we know
+    pub waiting: u64                          // still to be looked at
+    pub asked: u64                            // only the owner can say
+    pub left: u64                             // left alone, and not counted
+    pub questions: u64                        // how many folders that is
+    pub folders: u64                          // and in how many the ones are that are still to be looked at
 }
 pub fn progress(root: str) -> Progress needs { native.Db } fails { native.DbError } {
     native.one<Progress>(sql"SELECT (SELECT count(*) FROM file WHERE root = $root) AS files,

@@ -1,22 +1,22 @@
 namespace par2
 
 /// A folder in memory. It may break when somebody has written so often.
-struct Shed { files: std.BTreeMap<str, Vec<u8>>, breaks: u64 = 0, touched: u64 = 0, said: Vec<str> = [], loose: Vec<str> = [], asked: u64 = 0, blind: u64 = 0 }   // loose: written, and not on the disk yet
-fn broken() -> arrtery.Problem { arrtery.Problem { cause: .Storage, said: "Disk is full" } }
-fn Shed.touch(mut s: Shed) -> bool {
+priv struct Shed { priv files: std.BTreeMap<str, Vec<u8>>, priv breaks: u64 = 0, priv touched: u64 = 0, priv said: Vec<str> = [], priv loose: Vec<str> = [], priv asked: u64 = 0, priv blind: u64 = 0 }   // loose: written, and not on the disk yet
+priv fn broken() -> arrtery.Problem { arrtery.Problem { cause: .Storage, said: "Disk is full" } }
+priv fn Shed.touch(mut s: Shed) -> bool {
     s.touched += 1
     s.breaks > 0 && s.touched >= s.breaks
 }
-layer Bytes.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Bytes {
+priv layer Bytes.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Bytes {
     fn piece(name: str, at: u64, n: u64) -> Vec<u8> fails { arrtery.Problem } {
-        let got = std.sync.Shared.with_mutex(s) { mut s =>
+        let got: Option<Vec<u8>> = std.sync.Shared.with_mutex(s) { mut s =>
             s.asked += 1
-            if s.blind > 0 && s.asked >= s.blind { Option.None } else if s.files.get_view(name) is .Some(all) { Option.Some(all.slice(std.num.min(at, all.len()), std.num.min(at + n, all.len()))) } else { Option.None }
+            if s.blind > 0 && s.asked >= s.blind { .None } else if s.files.get_view(name) is .Some(all) { .Some(all.slice(std.num.min(at, all.len()), std.num.min(at + n, all.len()))) } else { .None }
         }
         got ?? { fail arrtery.Problem { cause: .Storage, said: "There is no $name." } }
     }
 }
-layer Folder.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Folder {
+priv layer Folder.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Folder {
     fn create(name: str, bytes: u64) -> () fails { arrtery.Problem } {
         let no = std.sync.Shared.with_mutex(s) { mut s =>
             if s.files.contains(name) { s.said.push("$name was there already") }
@@ -65,14 +65,14 @@ layer Folder.Shed(s: std.sync.Shared<std.sync.Mutex<Shed>>): Folder {
 }
 
 /// How it ended, and what is in the folder then.
-@derive(Eq, Show) enum End { Fine { mended: Mended }, Lacking { missing: u64, spare: u64 }, Unsound, TooMuch { missing: u64 }, Broke, Stopped }
-struct After { end: End, files: Vec<(str, Vec<u8>)>, said: Vec<str>, touched: u64, asked: u64 }
-fn After.has(a: After, files: Vec<(str, Vec<u8>)>) -> bool { files.all({ f => a.files.any({ x => x.0 == f.0 && x.1 == f.1 }) }) }
+@derive(Eq, Show) priv enum End { Fine { mended: Mended }, Lacking { missing: u64, spare: u64 }, Unsound, TooMuch { missing: u64 }, Broke, Stopped }
+pub struct After { priv end: End, priv files: Vec<(str, Vec<u8>)>, priv said: Vec<str>, priv touched: u64, priv asked: u64 }
+pub fn After.has(a: After, files: Vec<(str, Vec<u8>)>) -> bool { files.all({ f => a.files.any({ x => x.0 == f.0 && x.1 == f.1 }) }) }
 
 /// Looks at a folder and mends what is in it, as whoever fetched it would.
-fn put_right(files: Vec<(str, Vec<u8>)>, there: Vec<There>, memory: u64, breaks: u64) -> After needs { std.tasks.Tasks } { put_right_when(files, there, memory, breaks, 0) }
+priv fn put_right(files: Vec<(str, Vec<u8>)>, there: Vec<There>, memory: u64, breaks: u64) -> After needs { digest.C, std.tasks.Tasks } { put_right_when(files, there, memory, breaks, 0) }
 /// `breaks`: the disk takes nothing more from the so manieth time on. `blind`: it hands nothing more out.
-fn put_right_when(files: Vec<(str, Vec<u8>)>, there: Vec<There>, memory: u64, breaks: u64, blind: u64) -> After needs { std.tasks.Tasks } {
+priv fn put_right_when(files: Vec<(str, Vec<u8>)>, there: Vec<There>, memory: u64, breaks: u64, blind: u64) -> After needs { digest.C, std.tasks.Tasks } {
     let shed = Shed { files: std.BTreeMap.new(), breaks, blind }
     for f in files { shed.files.insert(f.0.clone(), f.1.clone()) }
     let s = std.sync.Shared.new_mutex(move shed)
@@ -95,32 +95,32 @@ fn put_right_when(files: Vec<(str, Vec<u8>)>, there: Vec<There>, memory: u64, br
         }
     }
     let out = std.sync.Shared.with_mutex(s) { mut s => After { end: .Broke, files: s.files.entries_cloned(), said: s.said.clone(), touched: s.touched, asked: s.asked } }
-    if end is .Fine { .. } { std.sync.Shared.with_mutex(s) { mut s => for l in s.loose { out.said.push("$l is not on the disk") } } }
+    if end is .Fine { std.sync.Shared.with_mutex(s) { mut s => for l in s.loose { out.said.push("$l is not on the disk") } } }
     out.end = move end
     std.sync.Shared.release_mutex(move s)
     out
 }
-fn with_volumes(m: Made, files: Vec<(str, Vec<u8>)>, to: u64) -> Vec<(str, Vec<u8>)> {
+priv fn with_volumes(m: Made, files: Vec<(str, Vec<u8>)>, to: u64) -> Vec<(str, Vec<u8>)> {
     let out = files.clone()
     out.push(("Tide.par2", m.index()))
     if to > 0 { out.push(("Tide.vol0+$to.par2", m.volume(0, to))) }
     out
 }
-fn mended(m: Made, files: Vec<(str, Vec<u8>)>, spares: u64, memory: u64) -> After needs { std.tasks.Tasks } {
+priv fn mended(m: Made, files: Vec<(str, Vec<u8>)>, spares: u64, memory: u64) -> After needs { digest.C, std.tasks.Tasks } {
     let all = with_volumes(m, files, spares)
     put_right(all, listing(all), memory, 0)
 }
-fn count(a: After) -> u64 { match a.end { .Fine { mended } => mended.blocks, _ => 999 } }
+priv fn count(a: After) -> u64 { match a.end { .Fine { mended } => mended.blocks, _ => 999 } }
 
 test "nothing is done to files that are whole" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let a = mended(m, m.files, 4, 1_000_000)
         assert a.end == .Fine { mended: Mended {} } && a.touched == 0 && a.has(m.files)
     }
 }
 test "a damaged block is worked out and put into its place" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         for memory in [1_000_000u64, 4_096] {
             let files = m.files.clone()
@@ -134,7 +134,7 @@ test "a damaged block is worked out and put into its place" {
     }
 }
 test "files that are gone come back, and one more than that is too many" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = write_set(Field.new(), three_files(), 4_096, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
         let a = mended(m, [], 12, 100_000)
         assert count(a) == 12 && a.has(m.files) && a.files.len() == 6 && a.said.is_empty()
@@ -143,7 +143,7 @@ test "files that are gone come back, and one more than that is too many" {
     }
 }
 test "the end of a file is mended, however long it is" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         for long in [2_049u64, 2_050, 2_051, 2_052, 3_071, 3_072, 1, 2, 3, 1_023] {
             let m = write_set(Field.new(), [("a.bin", noise(5, long)), ("b.bin", noise(6, 1_501))], 1_024, [250])
             let files = m.files.clone()
@@ -154,7 +154,7 @@ test "the end of a file is mended, however long it is" {
     }
 }
 /// Damage in so many different blocks, each in one byte or all of it.
-fn hurt(mut rng: std.rand.Rng, m: Made, most: u64) -> Vec<(str, Vec<u8>)> {
+priv fn hurt(mut rng: std.rand.Rng, m: Made, most: u64) -> Vec<(str, Vec<u8>)> {
     let files = m.files.clone()
     let all: Vec<(u64, u64)> = []
     for i in 0..files.len() { for k in 0..blocks_in(files[i].1.len(), m.block) { all.push((i, k)) } }
@@ -169,30 +169,32 @@ fn hurt(mut rng: std.rand.Rng, m: Made, most: u64) -> Vec<(str, Vec<u8>)> {
     files
 }
 test "any damage up to the number of recovery blocks is mended bit for bit, and one more is refused with the number" (seed: u64) {
-    let rng = std.rand.seeded(seed)
-    provide { std.tasks.PoolTasks } {
-        for _ in 0..4 {
-            let block = [4u64, 20, 1_000, 1_024, 1_028, 2_600][rng.below(6)]
-            let files: Vec<(str, Vec<u8>)> = [("a.bin", noise(rng.next(), 1 + rng.below(block * 9))), ("sub/b.bin", noise(rng.next(), 1 + rng.below(block * 5))), ("c.bin", noise(rng.next(), 1 + rng.below(block * 2)))]
-            let total = blocks_in(files[0].1.len(), block) + blocks_in(files[1].1.len(), block) + blocks_in(files[2].1.len(), block)
-            let spares = 1 + rng.below(total)
-            let m = write_set(Field.new(), files, block, some_of(mut rng, spares, 300))
-            let memory = [1_000u64, 20_000, 2_000_000][rng.below(3)]
-            let a = mended(m, hurt(mut rng, m, spares), spares, memory)
-            // Two different exponents can say the same thing, though hardly ever. And the end of a file may be a single
-            // byte, which is found somewhere else.
-            assert count(a) == spares || a.end == .Lacking { missing: spares, spare: spares - 1 } || (block < 1_000 && count(a) < spares)
-            assert a.said.is_empty() && (count(a) == 999 || (a.has(m.files) && a.files.len() == 5))
-            if spares < total {
-                let files = hurt(mut rng, m, spares + 1)
-                let a = mended(m, files, spares, memory)
-                if block < 1_000 && count(a) <= spares { assert a.has(m.files) } else { assert a.end == .Lacking { missing: spares + 1, spare: spares } && a.has(files) && a.touched == 0 }
+    provide { digest.C } {
+        let rng = std.rand.seeded(seed)
+        provide { std.tasks.PoolTasks } {
+            for _ in 0..4 {
+                let block = [4u64, 20, 1_000, 1_024, 1_028, 2_600][rng.below(6)]
+                let files: Vec<(str, Vec<u8>)> = [("a.bin", noise(rng.next(), 1 + rng.below(block * 9))), ("sub/b.bin", noise(rng.next(), 1 + rng.below(block * 5))), ("c.bin", noise(rng.next(), 1 + rng.below(block * 2)))]
+                let total = blocks_in(files[0].1.len(), block) + blocks_in(files[1].1.len(), block) + blocks_in(files[2].1.len(), block)
+                let spares = 1 + rng.below(total)
+                let m = write_set(Field.new(), files, block, some_of(mut rng, spares, 300))
+                let memory = [1_000u64, 20_000, 2_000_000][rng.below(3)]
+                let a = mended(m, hurt(mut rng, m, spares), spares, memory)
+                // Two different exponents can say the same thing, though hardly ever. And the end of a file may be a single
+                // byte, which is found somewhere else.
+                assert count(a) == spares || a.end == .Lacking { missing: spares, spare: spares - 1 } || (block < 1_000 && count(a) < spares)
+                assert a.said.is_empty() && (count(a) == 999 || (a.has(m.files) && a.files.len() == 5))
+                if spares < total {
+                    let files = hurt(mut rng, m, spares + 1)
+                    let a = mended(m, files, spares, memory)
+                    if block < 1_000 && count(a) <= spares { assert a.has(m.files) } else { assert a.end == .Lacking { missing: spares + 1, spare: spares } && a.has(files) && a.touched == 0 }
+                }
             }
         }
     }
 }
 test "a recovery block that is damaged itself is passed over" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let files = m.files.clone()
         files[0].1[5_000] = files[0].1[5_000] ^ 0x80
@@ -210,12 +212,12 @@ test "a recovery block that is damaged itself is passed over" {
     }
 }
 test "a piece that came well and holds something else is noticed when it is used" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         for memory in [1_000_000u64, 4_096] {
             let files = m.files.clone()
             // One piece did not come. In another there is something else than the set describes, though it came well.
-            for i in 7_000..7_700u64 { files[0].1[i] = 0 }
+            for i in 7_000..7_700 { files[0].1[i] = 0 }
             files[0].1[30_000] = files[0].1[30_000] ^ 1
             for spares in [3u64, 2] {
                 let all = with_volumes(m, files, spares)
@@ -228,7 +230,7 @@ test "a piece that came well and holds something else is noticed when it is used
     }
 }
 test "names are put right, also when two files have each other's" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let files = m.files.clone()
         files[0].0 = "3f9c.bin"
@@ -242,7 +244,7 @@ test "names are put right, also when two files have each other's" {
     }
 }
 test "a file that was cut up is put together, and its pieces are left to whoever wants them gone" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let own = m.files[0].1.clone()
         let files: Vec<(str, Vec<u8>)> = [("Tide/one.bin.001", own.slice(0, 15_000)), ("Tide/one.bin.002", own.slice(15_000, 40_000)), m.files[1].clone(), m.files[2].clone(), m.files[3].clone()]
@@ -255,7 +257,7 @@ test "a file that was cut up is put together, and its pieces are left to whoever
     }
 }
 test "an archive that a file of the set lies in is no copy of it, whatever was taken out of it" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let own = m.files[0].1.clone()
         // The film as it is in two volumes, each with something in front and behind.
@@ -270,10 +272,10 @@ test "an archive that a file of the set lies in is no copy of it, whatever was t
     }
 }
 test "more than there is memory for is the set's fault, and said as that" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         // The table has two bytes for each two that are missing, and may always have a megabyte.
         let f = Field.new()
-        let m = write_set(f, [("x.bin", [ (i % 251).to_u8() for i in 0..4_000u64 ])], 4, [])
+        let m = write_set(f, [("x.bin", [ (i % 251).to_u8() for i in 0..4_000 ])], 4, [])
         let end: End = .Broke
         let s = std.sync.Shared.new_mutex(Shed { files: std.BTreeMap.new() })
         provide { Bytes.Shed(s), Folder.Shed(s), Watch.Nobody } { try {
@@ -292,21 +294,23 @@ test "more than there is memory for is the set's fault, and said as that" {
     }
 }
 test "bytes that are missing in the middle are put back" (seed: u64) {
-    let rng = std.rand.seeded(seed)
-    provide { std.tasks.PoolTasks } {
-        let m = some_set()
-        let files = m.files.clone()
-        let own = files[0].1.clone()
-        let at = rng.below(38_000)
-        let cut = own.slice(0, at)
-        cut.push_bytes(own.view_of()[at + 1 + rng.below(1_000)..])
-        files[0].1 = move cut
-        let a = mended(m, files, 4, 1_000_000)
-        assert count(a) <= 4 && a.has(m.files) && a.files.len() == 6 && a.said.is_empty()
+    provide { digest.C } {
+        let rng = std.rand.seeded(seed)
+        provide { std.tasks.PoolTasks } {
+            let m = some_set()
+            let files = m.files.clone()
+            let own = files[0].1.clone()
+            let at = rng.below(38_000)
+            let cut = own.slice(0, at)
+            cut.push_bytes(own.view_of()[at + 1 + rng.below(1_000)..])
+            files[0].1 = move cut
+            let a = mended(m, files, 4, 1_000_000)
+            assert count(a) <= 4 && a.has(m.files) && a.files.len() == 6 && a.said.is_empty()
+        }
     }
 }
 test "a file that only lacks the zeros at its end gets them" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = write_set(Field.new(), [("a.bin", joined([noise(1, 30_000), nothing(70)]))], 1_024, [])
         let a = mended(m, [("a.bin", noise(1, 30_000))], 0, 1_000_000)
         assert count(a) == 0 && a.has(m.files) && a.files.len() == 2
@@ -315,7 +319,7 @@ test "a file that only lacks the zeros at its end gets them" {
     }
 }
 test "when the disk breaks at any moment nothing is worse than it was, and the next time it works" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = write_set(Field.new(), three_files(), 4_096, [0, 1])
         let files = m.files.clone()
         files[0].1[5_000] = files[0].1[5_000] ^ 0x80
@@ -336,7 +340,7 @@ test "when the disk breaks at any moment nothing is worse than it was, and the n
     }
 }
 test "when the disk cannot be read any more it says so, and what is there stays as good as it was" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = write_set(Field.new(), three_files(), 4_096, [0, 1])
         let files = m.files.clone()
         files[0].1[5_000] = files[0].1[5_000] ^ 0x80
@@ -353,7 +357,7 @@ test "when the disk cannot be read any more it says so, and what is there stays 
     }
 }
 test "two recovery blocks that say the same are one, and the number says so" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         // Constants 7 and 4,376 stand in different blocks and agree on every fifteenth exponent, so 0 and 15 are one.
         let f = Field.new()
         let by = constants(3_000)
@@ -375,7 +379,7 @@ test "two recovery blocks that say the same are one, and the number says so" {
     }
 }
 test "a set that contradicts itself is not believed, and no file is touched" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         // Recovery blocks of other files, signed as if they belonged to these.
         let (m, other) = (some_set(), write_set(Field.new(), [("x.bin", noise(99, 40_000))], 1_024, [0, 1]))
         let files = m.files.clone()
@@ -387,9 +391,9 @@ test "a set that contradicts itself is not believed, and no file is touched" {
         assert a.end == .Unsound && a.touched == 0 && a.has(files)
     }
 }
-layer Impatient: Watch { fn went(step: Step, done: u64, of: u64) -> () fails { Stopped } { if step == .Mending && done > 0 { fail Stopped {} } } }
+priv layer Impatient: Watch { fn went(step: Step, done: u64, of: u64) -> () fails { Stopped } { if step == .Mending && done > 0 { fail Stopped {} } } }
 test "it stops when it is told to, and leaves nothing behind" {
-    provide { std.tasks.PoolTasks } {
+    provide { digest.C, std.tasks.PoolTasks } {
         let m = some_set()
         let files = m.files.clone()
         files[0].1[5_000] = files[0].1[5_000] ^ 0x80

@@ -1,6 +1,6 @@
 namespace fake_seeder
 
-layer Rig(e: std.sync.Shared<std.sync.Mutex<Engine>>): trial.Environment {
+priv layer Rig(e: std.sync.Shared<std.sync.Mutex<Engine>>): trial.Environment {
     fn payload(sort: trial.Sort, name: str) -> Option<arrtery.Payload> {
         match sort { .Good => .Some(payload("btih:$name", 3)), .Dead => .Some(payload("btih:dead-$name", 3)), .Locked => .None }
     }
@@ -15,7 +15,7 @@ layer Rig(e: std.sync.Shared<std.sync.Mutex<Engine>>): trial.Environment {
     }
 }
 
-fn has(t: Upload, file: str) -> bool {
+priv fn has(t: Upload, file: str) -> bool {
     for i in 0..t.have.len() { if name(t, i) == file { return t.have[i] } }
     false
 }
@@ -30,7 +30,7 @@ test "the stand-in swarm engine keeps the same rules" {
 
 // ---- an engine that does its own work ------------------------------------------------------------
 
-fn dig(e: std.sync.Shared<std.sync.Mutex<Engine>>) -> () needs { std.tasks.Tasks } {
+priv fn dig(e: std.sync.Shared<std.sync.Mutex<Engine>>) -> () needs { std.tasks.Tasks } {
     loop {
         std.sync.Shared.with_mutex(e) { mut e => e.tick() }
         try { std.tasks.sleep(std.time.millis(1))? } catch { std.tasks.Cancelled { .. } => { return } }
@@ -39,7 +39,7 @@ fn dig(e: std.sync.Shared<std.sync.Mutex<Engine>>) -> () needs { std.tasks.Tasks
 
 
 /// The same engine, turning its own clock as a built-in one would.
-layer Busy(e: std.sync.Shared<std.sync.Mutex<Engine>>): arrtery.Downloader needs { std.tasks.Tasks } {
+priv layer Busy(e: std.sync.Shared<std.sync.Mutex<Engine>>): arrtery.Downloader needs { std.tasks.Tasks } {
     fn look() -> arrtery.DownloaderView { std.sync.Shared.with_mutex(e) { mut e => view(e) } }
     fn files(id: str) -> Vec<arrtery.File> { std.sync.Shared.with_mutex(e) { mut e => files(e, id) } }
     fn put(download: arrtery.Download) -> () { std.sync.Shared.with_mutex(e) { mut e => add(mut e, download) } }
@@ -47,7 +47,7 @@ layer Busy(e: std.sync.Shared<std.sync.Mutex<Engine>>): arrtery.Downloader needs
     fn work() -> () { dig(e) }
 }
 /// Asks until a job is done, for two seconds at most.
-fn finishes_one() -> bool needs { arrtery.Downloader, std.tasks.Tasks } {
+priv fn finishes_one() -> bool needs { arrtery.Downloader, std.tasks.Tasks } {
     for _ in 0..2_000 {
         let v = arrtery.Downloader.look() ?? return false
         if v.jobs.any({ j => j.state == .Done }) { return true }

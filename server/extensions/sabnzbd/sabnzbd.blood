@@ -1,7 +1,7 @@
 /// SABnzbd as a downloader. It keeps the queue it is given, unpacks what arrives, and tells nobody anything unless asked.
 namespace sabnzbd
 
-const KIND: str = "application/x-nzb"
+priv const KIND: str = "application/x-nzb"
 
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
@@ -19,7 +19,7 @@ pub fn parts() -> Vec<arrtery.Part> {
 }
 
 /// How many of ours it is given at once: one that downloads, one that is unpacked, and one that waits.
-const ROOM: u64 = 3
+priv const ROOM: u64 = 3
 
 pub layer Sabnzbd(config: arrtery.PartConfig): arrtery.Downloader needs { arrtery.Web, std.sys.Clock } {
     let client: Client = Client.of(config)
@@ -31,7 +31,7 @@ pub layer Sabnzbd(config: arrtery.PartConfig): arrtery.Downloader needs { arrter
     fn drop(id: str, when: arrtery.When) -> () fails { arrtery.Problem } { drop(client, memory, id)? }
 }
 /// What it has, after seeing to whatever only needs a push.
-fn all_of(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> (Survey, Setup) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn all_of(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> (Survey, Setup) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let before = memory.with { mut m => if m.setup is .Some(s) { s.theirs.clone() } else { [] } }
     let v = try { survey(c, memory, before)? } catch { arrtery.Problem { cause, said, until } => fail c.explain(arrtery.Problem { cause, said, until }) }
     let s = setup_of(c, config, memory)?
@@ -39,7 +39,7 @@ fn all_of(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>)
     (move v, move s)
 }
 
-fn look(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> arrtery.DownloaderView needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn look(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> arrtery.DownloaderView needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let (v, s) = all_of(c, config, memory)?
     let now = std.sys.Clock.now()
     let missed = memory.with { mut m => {
@@ -66,10 +66,10 @@ fn look(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -
     let hints = s.hints.clone()
     if script { hints.push("SABnzbd's post-processing script failed, files used anyway. See Config, Categories.") }
     if v.warnings { hints.append_cloned(login_trouble(c)?) }
-    arrtery.DownloaderView { jobs, room: ROOM - std.num.min(ROOM, busy), problem: v.stuck.clone(), hints, puts: finished_folder(config, s.complete) }
+    arrtery.DownloaderView { jobs, room: ROOM.saturating_sub(busy), problem: v.stuck.clone(), hints, puts: finished_folder(config, s.complete) }
 }
 /// Of all that SABnzbd warns about, one thing stops every download and shows nowhere else: its news server turns it away.
-fn login_trouble(c: Client) -> Vec<str> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn login_trouble(c: Client) -> Vec<str> needs { arrtery.Web } fails { arrtery.Problem } {
     for w in list(c.ask("warnings", [])?, "warnings") {
         let said = text(w, "text")
         let small = std.text.lower(said)

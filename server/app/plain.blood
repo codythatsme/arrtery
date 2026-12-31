@@ -3,13 +3,13 @@
 /// part of the program and needs no script, no picture and no other file.
 namespace app
 
-const PLAIN: u32 = 19
-const PLAIN_IN: u32 = 96        // it takes a password: see `lanes`
-const PLAIN_AT: str = "/plain"
+priv const PLAIN: u32 = 19
+priv const PLAIN_IN: u32 = 96        // it takes a password: see `lanes`
+priv const PLAIN_AT: str = "/plain"
 
 /// A form of plain HTML cannot send our header. So whatever is sent here has to come with the browser's own word that it was
 /// this page that sent it, and a browser that says nothing is not believed.
-fn is_from_our_page(req: http.Request) -> bool {
+priv fn is_from_our_page(req: http.Request) -> bool {
     // Over https it says so itself. Then nobody has to compare names, which a proxy may have changed.
     if req.header("Sec-Fetch-Site") is .Some(s) { return s == "same-origin" }
     let origin = req.header("Origin")
@@ -17,7 +17,7 @@ fn is_from_our_page(req: http.Request) -> bool {
 }
 
 /// The same colours as ui/app/src/look/mod.rs.
-const PLAIN_STYLE: str = ":root{--bg:#f9f4f7;--raised:#fffdfe;--ink:#27151f;--soft:#695660;--line:#dfd6db;--edge:#8a7b83;--amber:#8a560c;--wash:#f8ebd7}
+priv const PLAIN_STYLE: str = ":root{--bg:#f9f4f7;--raised:#fffdfe;--ink:#27151f;--soft:#695660;--line:#dfd6db;--edge:#8a7b83;--amber:#8a560c;--wash:#f8ebd7}
 @media (prefers-color-scheme:dark){:root{--bg:#140b10;--raised:#21151c;--ink:#f5eef2;--soft:#b9abb2;--line:#362930;--edge:#796a72;--amber:#f2be62;--wash:#2a1e0c}}
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:600px;padding:44px 20px 64px;background:var(--bg);color:var(--ink);font:16px/24px system-ui,sans-serif;overflow-wrap:anywhere}
@@ -38,75 +38,75 @@ li .wrong{margin-top:6px}
 a{color:inherit}
 "
 
-fn page(status: u16, move inside: http.SafeHtml) -> http.Response {
-    let b = http.HtmlBuf.new()
-    b.raw("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>arrtery</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><style>")
-    b.raw(PLAIN_STYLE)
-    b.raw("</style></head><body><main>")
-    b.safe(inside)
-    b.raw("</main></body></html>\n")
+priv fn page(status: u16, move inside: html.Html) -> http.Response {
+    let b = html.Buffer.new()
+    b.raw_trusted("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>arrtery</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><style>")
+    b.raw_trusted(PLAIN_STYLE)
+    b.raw_trusted("</style></head><body><main>")
+    b.html(inside)
+    b.raw_trusted("</main></body></html>\n")
     http.Response.html(status, (move b).finish()).with_header("Cache-Control", "no-store").with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 }
 
 /// `wrong` is what did not work about signing in, and `name` what they typed.
-fn door_page(status: u16, setup: str, wrong: str, name: str) -> http.Response {
-    let b = http.HtmlBuf.new()
+priv fn door_page(status: u16, setup: str, wrong: str, name: str) -> http.Response {
+    let b = html.Buffer.new()
     if setup == "owner" {
-        b.elem("h1", [], "Not set up")
-        b.raw("<p><a href=\"./\">Set up in the app</a></p>")
+        b.element("h1", [], "Not set up")
+        b.raw_trusted("<p><a href=\"./\">Set up in the app</a></p>")
         return page(status, (move b).finish())
     }
-    b.elem("h1", [], "Sign in")
-    b.raw("<form method=\"post\" action=\"plain\">")
+    b.element("h1", [], "Sign in")
+    b.raw_trusted("<form method=\"post\" action=\"plain\">")
     if wrong != "" {
         b.open("p", [("class", "wrong"), ("role", "alert")])
         b.text(wrong)
         b.close("p")
     }
-    b.raw("<label for=\"name\">Username</label>")
-    b.void_elem("input", [("id", "name"), ("name", "name"), ("value", name.clone()), ("autocomplete", "username"), ("autocapitalize", "none"), ("required", "")])
-    b.raw("<label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>")
-    b.raw("<button>Sign in</button></form>")
-    b.raw("<p class=\"soft\" style=\"margin-top:28px\"><small>Reset the password with arrtery owner reset --out new-password · Docker users can run docker exec -it arrtery arrtery owner reset --out /config/new-password</small></p>")
+    b.raw_trusted("<label for=\"name\">Username</label>")
+    b.void_element("input", [("id", "name"), ("name", "name"), ("value", name.clone()), ("autocomplete", "username"), ("autocapitalize", "none"), ("required", "")])
+    b.raw_trusted("<label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>")
+    b.raw_trusted("<button>Sign in</button></form>")
+    b.raw_trusted("<p class=\"soft\" style=\"margin-top:28px\"><small>Reset the password with arrtery owner reset --out new-password · Docker users can run docker exec -it arrtery arrtery owner reset --out /config/new-password</small></p>")
     page(status, (move b).finish())
 }
 
-fn line_of(mut b: http.HtmlBuf, name: str, second: str, problem: Option<ProblemSaid>) {
-    b.raw("<li>")
-    b.elem("b", [], name)
-    if second != "" { b.elem("small", [], second) }
-    if problem is .Some(s) { b.elem("div", [("class", "wrong")], s.said) }
-    b.raw("</li>")
+priv fn line_of(mut b: html.Buffer, name: str, second: str, problem: Option<ProblemSaid>) {
+    b.raw_trusted("<li>")
+    b.element("b", [], name)
+    if second != "" { b.element("small", [], second) }
+    if problem is .Some(s) { b.element("div", [("class", "wrong")], s.said) }
+    b.raw_trusted("</li>")
 }
-fn health_page(h: Health, build: BuildSaid, only: bool) -> http.Response {
-    let b = http.HtmlBuf.new()
+priv fn health_page(h: Health, build: BuildSaid, only: bool) -> http.Response {
+    let b = html.Buffer.new()
     let broken = h.connections.filter({ c => c.problem is .Some(_) }).len() + h.roots.filter({ r => r.problem is .Some(_) }).len() + (if h.backups.problem is .Some(_) { 1 } else { 0 })
-    b.elem("h1", [], match broken {
+    b.element("h1", [], match broken {
         0 => "All working"
         1 => "1 problem"
         n => "$n problems"
     })
-    if only { b.elem("p", [("class", "wrong")], DRY_RUN_TEXT) }
-    b.raw("<p class=\"soft\"><a href=\"./\">Open the app</a></p>")
-    b.raw("<h2>Folders</h2><ul>")
+    if only { b.element("p", [("class", "wrong")], DRY_RUN_TEXT) }
+    b.raw_trusted("<p class=\"soft\"><a href=\"./\">Open the app</a></p>")
+    b.raw_trusted("<h2>Folders</h2><ul>")
     for r in h.roots { line_of(mut b, if r.id == "tv" { "Shows" } else { "Films" }, if r.free_bytes is .Some(n) { "${r.path}, ${n / 1_000_000_000} GB free" } else { r.path.clone() }, r.problem) }
-    if h.roots.is_empty() { b.raw("<li>No library folders</li>") }
+    if h.roots.is_empty() { b.raw_trusted("<li>No library folders</li>") }
     line_of(mut b, "Backups", if h.backups.last is .Some(at) { day_text(at / 86_400) } else { "No backups yet" }, h.backups.problem)
-    b.raw("</ul><h2>Connections</h2><ul>")
-    if h.connections.is_empty() { b.raw("<li>No connections</li>") }
+    b.raw_trusted("</ul><h2>Connections</h2><ul>")
+    if h.connections.is_empty() { b.raw_trusted("<li>No connections</li>") }
     for c in h.connections { line_of(mut b, c.name, "", c.problem) }
-    b.raw("</ul><h2>About</h2>")
-    b.elem("p", [("class", "soft")], "arrtery $VERSION${if build.commit is .Some(c) { ", made from ${arrtery.cut(c, 0, 12)}" } else { "" }}. ${build.system}. ${build.parts}.")
-    b.raw("<form method=\"post\" action=\"plain\"><input type=\"hidden\" name=\"leave\" value=\"yes\"><button class=\"quiet\">Sign out</button></form>")
+    b.raw_trusted("</ul><h2>About</h2>")
+    b.element("p", [("class", "soft")], "arrtery $VERSION${if build.commit is .Some(c) { ", made from ${arrtery.cut(c, 0, 12)}" } else { "" }}. ${build.system}. ${build.parts}.")
+    b.raw_trusted("<form method=\"post\" action=\"plain\"><input type=\"hidden\" name=\"leave\" value=\"yes\"><button class=\"quiet\">Sign out</button></form>")
     page(200, (move b).finish())
 }
 
-fn plain_page(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, DryRun, Roots } fails { native.DbError } {
+priv fn plain_page(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, DryRun, Roots } fails { native.DbError } {
     if caller is .Some(_) { health_page(health_now()?, build, DryRun.only()) } else { door_page(200, store.setup()?, "", "") }
 }
 
 /// Signing in and out by a form. The answer leads back to the page, so that loading it again sends nothing twice.
-fn plain_sent(req: http.Request, caller: Option<Caller>, cost: HashCost) -> http.Response needs { native.Db, Edits, Now, LoginLimits, Pages, std.sys.Random } fails { native.DbError } {
+priv fn plain_sent(req: http.Request, caller: Option<Caller>, cost: HashCost) -> http.Response needs { digest.C, crypto.Crypto, native.Db, Edits, Now, LoginLimits, Pages, std.sys.Random } fails { native.DbError } {
     let sent = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
     if http.Form.get_cloned(sent, "leave") is .Some(_) {
         return back_to_it(if caller is .Some(c) { sign_out(c)? } else { answer(Nothing {}) })
@@ -119,7 +119,7 @@ fn plain_sent(req: http.Request, caller: Option<Caller>, cost: HashCost) -> http
     if r.status == 200 { back_to_it(move r) } else { door_page(r.status, store.setup()?, "Too many attempts. Try again in a minute.", name) }
 }
 /// Keeps the cookies. Every way out of this page is written from where it is, because arrtery may live below a path.
-fn back_to_it(move r: http.Response) -> http.Response {
+priv fn back_to_it(move r: http.Response) -> http.Response {
     r.status = 303
     r.body = .Empty
     (move r).with_header("Location", "plain")

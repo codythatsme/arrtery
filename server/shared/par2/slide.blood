@@ -6,20 +6,20 @@
 namespace par2
 
 /// A quick "surely not" for nearly every window: one bit for the last eighteen of a CRC-32.
-struct Sieve { bits: Vec<u64> }
-const SIEVE: u32 = 0x3FFFF
-fn Search.sieve(s: Search, by: Slide) -> Sieve {
+pub struct Sieve { pub bits: Vec<u64> }
+priv const SIEVE: u32 = 0x3FFFF
+pub fn Search.sieve(s: Search, by: Slide) -> Sieve {
     let bits: Vec<u64> = Vec.filled(4_096, 0)
     for i in 0..s.blocks.len() {
         if !s.blocks[i].known || s.blocks[i].long < s.block || s.look.spots[i] is .Some(_) { continue }
         let seen = (by.seen(s.blocks[i].sum.crc) & SIEVE).to_u64()
-        bits[seen / 64] = bits[seen / 64] | 1u64 << seen % 64
+        bits[seen / 64] = bits[seen / 64] | 1 << seen % 64
     }
     Sieve { bits }
 }
 /// Goes on until the sieve holds something back, or to the end. How far, and what the window looks like there.
 @overflow(wrap)
-fn walk(by: Slide, sieve: Sieve, from: u32, goes: [u8], comes: [u8]) -> (u64, u32) {
+pub fn walk(by: Slide, sieve: Sieve, from: u32, goes: [u8], comes: [u8]) -> (u64, u32) {
     let (now, n) = (from, std.num.min(goes.len, comes.len))
     let (adds, takes, bits): ([u32], [u32], [u64]) = (by.adds.view_of()[..256], by.takes.view_of()[..256], sieve.bits.view_of()[..4_096])
     for i in 0..n {
@@ -31,7 +31,7 @@ fn walk(by: Slide, sieve: Sieve, from: u32, goes: [u8], comes: [u8]) -> (u64, u3
 }
 
 /// The stretches of a source that nobody could explain, and that did come.
-fn Search.gaps(s: Search, source: u64, taken: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+pub fn Search.gaps(s: Search, source: u64, taken: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     let x = s.look.sources[source]
     let out: Vec<(u64, u64)> = []
     for (from, to) in x.runs() ?? [(0, x.bytes)] {
@@ -46,7 +46,7 @@ fn Search.gaps(s: Search, source: u64, taken: Vec<(u64, u64)>) -> Vec<(u64, u64)
     out
 }
 
-fn Search.search_everywhere(mut s: Search) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
+pub fn Search.search_everywhere(mut s: Search) -> () needs { digest.C, Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     let by = Slide.new(s.block)
     let all: u64 = 0
     for f in s.files { all = std.u64.saturating_add(all, f.bytes) }
@@ -60,14 +60,14 @@ fn Search.search_everywhere(mut s: Search) -> () needs { Bytes, Watch, std.tasks
         for (from, to) in s.gaps(i, taken[i]) { gaps.push((i, from, to)) }
     }
     s.done = 0
-    s.of = gaps.fold(0u64, { (n: u64, g: (u64, u64, u64)) -> u64 => n + (g.2 - g.1) })
+    s.of = gaps.fold(0, { (n: u64, g: (u64, u64, u64)) -> u64 => n + (g.2 - g.1) })
     for (source, from, to) in gaps {
         // It was looked at already when it is just one block and stands where one would.
         if to - from != s.block || from % s.block != 0 { s.slide(source, from, to, by)? }
         if s.look.missing() <= s.enough { return }
     }
 }
-fn Search.slide(mut s: Search, source: u64, from: u64, to: u64, by: Slide) -> () needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
+pub fn Search.slide(mut s: Search, source: u64, from: u64, to: u64, by: Slide) -> () needs { digest.C, Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     let x = s.look.sources[source].clone()
     // Somebody could write checksums that are never right, to keep us reading for ever.
     let (at, sieve, patience) = (from, s.sieve(by), (to - from) / s.block + 64)
@@ -105,10 +105,10 @@ fn Search.slide(mut s: Search, source: u64, from: u64, to: u64, by: Slide) -> ()
     }
 }
 /// The missing blocks that this window is, if its CRC-32 is that of any. They are found with that.
-fn Search.is_block(mut s: Search, source: u64, x: Source, at: u64, crc: u32, mut patience: u64) -> Vec<u64> needs { Bytes } fails { arrtery.Problem } {
+priv fn Search.is_block(mut s: Search, source: u64, x: Source, at: u64, crc: u32, mut patience: u64) -> Vec<u64> needs { digest.C, Bytes } fails { arrtery.Problem } {
     let hits = s.called(crc).filter({ k => !s.done_with[k] && s.at(k).long == s.block })
     if hits.is_empty() { return [] }
-    let (h, done) = (Md5 {}, 0u64)
+    let (h, done): (Md5, u64) = (Md5 {}, 0)
     while done < s.block {
         let some = std.num.min(s.block - done, s.gulp / 4)
         h.add(x.piece(at + done, some)?)
@@ -119,7 +119,7 @@ fn Search.is_block(mut s: Search, source: u64, x: Source, at: u64, crc: u32, mut
     s.fill(hits, sum, spot)
 }
 /// Behind one of these stands the last block of their file. How long it is.
-fn Search.short_one(mut s: Search, source: u64, found: Vec<u64>, at: u64, to: u64) -> u64 needs { Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
+priv fn Search.short_one(mut s: Search, source: u64, found: Vec<u64>, at: u64, to: u64) -> u64 needs { digest.C, Bytes, Watch, std.tasks.Tasks } fails { arrtery.Problem, Stopped } {
     for b in found {
         let next = s.blocks.get_cloned(b + 1) ?? continue
         if next.file != s.blocks[b].file || next.long == s.block || !next.known || s.look.spots[b + 1] is .Some(_) || next.long > to - at { continue }
@@ -131,8 +131,8 @@ fn Search.short_one(mut s: Search, source: u64, found: Vec<u64>, at: u64, to: u6
     }
     0
 }
-fn Search.crc_there(s: Search, x: Source, at: u64) -> u32 needs { Bytes } fails { arrtery.Problem } {
-    let (crc, done) = (0u32, 0u64)
+priv fn Search.crc_there(s: Search, x: Source, at: u64) -> u32 needs { Bytes } fails { arrtery.Problem } {
+    let (crc, done): (u32, u64) = (0, 0)
     while done < s.block {
         let n = std.num.min(s.block - done, s.gulp / 4)
         crc = std.hash.crc32_from(crc, x.piece(at + done, n)?)

@@ -5,43 +5,43 @@
 namespace core
 
 /// A video on disk. `path` is below its root and spelled as the disk spells it.
-@derive(Eq, Show) pub struct Entry { path: str, bytes: u64, stamp: str = "" }
+@derive(Eq, Show) pub struct Entry { pub path: str, pub bytes: u64, pub stamp: str = "" }
 
 /// We leave one small file at the top of every root we may write to. A disk that is not there takes it along, and
 /// the empty folder it leaves behind does not have it.
 @derive(Copy, Eq, Show) pub enum RootMarker { Never, There, Gone }
 
 pub struct ScanInput {
-    root: str
-    at: u64
-    seen: Vec<Entry> = []
-    blind: Vec<str> = []                  // folders that could not be read. "" is the root itself
-    mark: RootMarker = .Never
-    problem: Option<arrtery.Problem> = .None    // the root could not be reached at all
-    others: u64 = 0                       // videos that were in it and are no files of ours: unmatched folders, trailers
-    first: bool = false                   // the owner chose another folder, and this is the first look at it
+    pub root: str
+    pub at: u64
+    pub seen: Vec<Entry> = []
+    pub blind: Vec<str> = []                  // folders that could not be read. "" is the root itself
+    pub mark: RootMarker = .Never
+    pub problem: Option<arrtery.Problem> = .None    // the root could not be reached at all
+    pub others: u64 = 0                       // videos that were in it and are no files of ours: unmatched folders, trailers
+    pub first: bool = false                   // the owner chose another folder, and this is the first look at it
 }
 
-pub struct Moved { file: FileId, to: arrtery.Place }
-@derive(Copy) pub struct Missed { file: FileId, absent: Absence }
-@derive(Copy) pub struct Resized { file: FileId, bytes: u64 }
+pub struct Moved { pub file: FileId, pub to: arrtery.Place }
+@derive(Copy) pub struct Missed { pub file: FileId, pub absent: Absence }
+@derive(Copy) pub struct Resized { pub file: FileId, pub bytes: u64 }
 pub struct ScanResult {
-    away: str = ""                        // why nothing here was believed. Empty: the root is well
-    fresh: Vec<Entry> = []                // nobody knows these
-    moved: Vec<Moved> = []                // the same file under another name, or another spelling of the same name
-    back: Vec<FileId> = []
-    resized: Vec<Resized> = []       // another file in the same place
-    missed: Vec<Missed> = []              // to be kept as `File.absent`. None of them is treated as deleted
-    gone: Vec<FileId> = []                // these records end
-    replaced: Vec<FileId> = []            // so do these: another copy of the same is here, which this very look has seen
-    ask: Vec<FileId> = []                 // "Did you remove these?" Nothing happens to them until somebody says so
-    left_behind: Vec<FileId> = []         // in the folder that was there before. The owner chose another one, so these records end
+    pub away: str = ""                        // why nothing here was believed. Empty: the root is well
+    pub fresh: Vec<Entry> = []                // nobody knows these
+    pub moved: Vec<Moved> = []                // the same file under another name, or another spelling of the same name
+    pub back: Vec<FileId> = []
+    pub resized: Vec<Resized> = []       // another file in the same place
+    pub missed: Vec<Missed> = []              // to be kept as `File.absent`. None of them is treated as deleted
+    pub gone: Vec<FileId> = []                // these records end
+    pub replaced: Vec<FileId> = []            // so do these: another copy of the same is here, which this very look has seen
+    pub ask: Vec<FileId> = []                 // "Did you remove these?" Nothing happens to them until somebody says so
+    pub left_behind: Vec<FileId> = []         // in the folder that was there before. The owner chose another one, so these records end
 }
 
 /// How many files may go missing without anybody being asked.
-const ALONE: u64 = 1
-const SURE_AFTER_LOOKS: u32 = 3
-const SURE_AFTER: u64 = 2 * DAY
+priv const ALONE: u64 = 1
+priv const SURE_AFTER_LOOKS: u32 = 3
+priv const SURE_AFTER: u64 = 2 * DAY
 
 /// `believed` may hold files of other roots; they are passed over.
 pub fn compare_root(s: ScanInput, believed: Vec<File>) -> ScanResult {
@@ -106,25 +106,40 @@ pub fn compare_root(s: ScanInput, believed: Vec<File>) -> ScanResult {
         return f
     }
     for m in f.missed {
-        if m.absent.looks >= SURE_AFTER_LOOKS && s.at - std.num.min(s.at, m.absent.since) >= SURE_AFTER { f.gone.push(m.file) }
+        if m.absent.looks >= SURE_AFTER_LOOKS && s.at.saturating_sub(m.absent.since) >= SURE_AFTER { f.gone.push(m.file) }
     }
     f.missed.retain({ m => !f.gone.contains(m.file) })
     f
 }
 /// One film in the whole library and it is not there: that is a disk that is away as often as a deleted film.
-fn is_alone(missing: u64, of: u64) -> bool { missing <= ALONE && missing < of }
+priv fn is_alone(missing: u64, of: u64) -> bool { missing <= ALONE && missing < of }
 
 /// The files of one root that only the owner can say are gone, going by what the last scan wrote down.
 /// Yes: the records end, and the units are let go, for somebody who deletes ten files does not want them back.
 pub fn gone_for_good(root: str, believed: Vec<File>) -> Vec<FileId> {
-    let ours = believed.filter({ f => f.place.root == root })
-    let missing = ours.filter({ f => f.suspect() && !(f.units.len() > 0 && f.units.all({ u => ours.any({ x => !x.suspect() && x.units.contains(u) }) })) })
-    if is_alone(missing.len(), ours.len()) || !missing.any({ f => f.absent is .Some(a) && a.looks >= SURE_AFTER_LOOKS }) { return [] }
-    missing.map({ f => f.id })
+    let present: Set<UnitId> = Set.new()
+    let total: u64 = 0
+    for f in believed {
+        if f.place.root != root { continue }
+        total += 1
+        if !f.suspect() {
+            for u in f.units { let _ = present.insert(u) }
+        }
+    }
+    let missing: Vec<FileId> = []
+    let sure = false
+    for f in believed {
+        if f.place.root != root { continue }
+        let .Some(a) = f.absent else { continue }
+        if !f.units.is_empty() && f.units.all({ u => present.contains(u) }) { continue }
+        missing.push(f.id)
+        if a.looks >= SURE_AFTER_LOOKS { sure = true }
+    }
+    if is_alone(missing.len(), total) || !sure { [] } else { missing }
 }
 
 /// `had`: how many videos were in it, whatever they are.
-fn why_away(s: ScanInput, had: u64) -> str {
+priv fn why_away(s: ScanInput, had: u64) -> str {
     if s.problem is .Some(x) { return x.said.clone() }
     if s.mark == .Gone { return "Different disk mounted" }
     if s.blind.contains("") { return "Folder cannot be read" }
@@ -136,9 +151,9 @@ fn why_away(s: ScanInput, had: u64) -> str {
 pub fn is_below(path: str, folders: Vec<str>) -> bool { folders.any({ d => path == d || path.starts_with("$d/") }) }
 
 /// Finds a believed file among what was seen. True when it is there.
-fn ScanResult.claim(mut f: ScanResult, s: ScanInput, file: File, index: Vec<(str, u64)>, exact: bool, mut claimed: Vec<bool>) -> bool {
+pub fn ScanResult.claim(mut f: ScanResult, s: ScanInput, file: File, index: Vec<(str, u64)>, exact: bool, mut claimed: Vec<bool>) -> bool {
     let key = nfc(file.place.path)
-    let (lo, hi) = (0u64, index.len())
+    let (lo, hi): (u64, u64) = (0, index.len())
     while lo < hi {
         let mid = (lo + hi) / 2
         if index[mid].0 < key { lo = mid + 1 } else { hi = mid }
@@ -159,7 +174,7 @@ fn ScanResult.claim(mut f: ScanResult, s: ScanInput, file: File, index: Vec<(str
 
 /// A file that is missing here and one of exactly its size that nobody knows there: somebody moved it. Only when
 /// there is one of each, or the name settles which is which.
-fn find_moves(mut f: ScanResult, s: ScanInput, believed: Vec<File>, mut missing: Vec<u64>, mut fresh: Vec<u64>) -> () {
+priv fn find_moves(mut f: ScanResult, s: ScanInput, believed: Vec<File>, mut missing: Vec<u64>, mut fresh: Vec<u64>) -> () {
     let found: Vec<u64> = []
     for m in missing {
         let file = believed[m]

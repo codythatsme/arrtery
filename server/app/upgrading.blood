@@ -1,20 +1,20 @@
 /// The database of an earlier release, when a newer arrtery starts on it.
 namespace app
 
-fn database_state(db: str) -> store.DatabaseState needs { native.C, std.sys.Fs } fails { native.DbError } {
+priv fn database_state(db: str) -> store.DatabaseState needs { native.C, std.sys.Fs } fails { native.DbError } {
     if !(std.sys.Fs.exists(db) ?? true) { return .Empty }
     native.recover_journal(db)?
     provide { native.Db.Open(db, .{ read_only: true, readers: 1 }) } { store.state(store.schema())? }
 }
 
 /// Why a database cannot be used that a newer arrtery has upgraded. `by` is its version, if that is known.
-fn is_newer_said(db: str, by: str) -> str { "$db was used by ${if by == "" { "a newer version of arrtery" } else { "arrtery $by" }}, and this is $VERSION." }
+priv fn is_newer_said(db: str, by: str) -> str { "$db was used by ${if by == "" { "a newer version of arrtery" } else { "arrtery $by" }}, and this is $VERSION." }
 
-const KEEP_BEFORE_UPGRADE: u64 = 3
+priv const KEEP_BEFORE_UPGRADE: u64 = 3
 
 /// Copies the database first, and then does all of it or nothing. Whatever happens on the way, there is one that works with
 /// the version that made it.
-fn upgrade_database(home: str) needs { std.sys.Host, native.C } fails { StartupError, native.DbError } {
+priv fn upgrade_database(home: str) needs { std.sys.Host, native.C } fails { StartupError, native.DbError } {
     let db = "$home/arrtery.db"
     let (from, kept) = provide { native.Disk.Real, Now.Of("") } {
         let folder = ready_folder(home, "")?
@@ -36,13 +36,13 @@ fn upgrade_database(home: str) needs { std.sys.Host, native.C } fails { StartupE
     upgrade_file(db)?
     log_info("Database upgraded from version $from. The one before is in $kept")
 }
-fn upgrade_file(db: str) needs { native.C } fails { native.DbError } {
+priv fn upgrade_file(db: str) needs { native.C } fails { native.DbError } {
     provide { native.Db.Open(db, .{ readers: 1, foreign_keys: false }) } { store.upgrade(store.schema())? }
 }
 /// After an update that failed: the database as the version before left it. Nothing happens when it was not upgraded yet, or is
 /// back already.
-fn put_database_back(home: str, kept: str) needs { std.sys.Host, native.C, native.Disk, Now } fails { StartupError, native.DbError } {
-    if database_state("$home/arrtery.db")? is .Older { .. } { return }
+priv fn put_database_back(home: str, kept: str) needs { std.sys.Host, native.C, native.Disk, Now } fails { StartupError, native.DbError } {
+    if database_state("$home/arrtery.db")? is .Older { return }
     let fresh = "$home/arrtery.db.restoring"
     try {
         for end in ["", "-wal", "-shm"] { native.Disk.remove("$fresh$end")? }

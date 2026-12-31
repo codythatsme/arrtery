@@ -2,9 +2,9 @@
 /// A save names the exact result and can only change its name or policy.
 namespace app
 
-@derive(std.Json) struct SaveConnection { @std.Json(rename: "test") receipt: str, name: Option<str>, begin: Option<str> }
+@derive(std.Json) priv struct SaveConnection { @std.Json(rename: "test") priv receipt: str, priv name: Option<str>, priv begin: Option<str> }
 
-fn tested_form(input: std.json.Value, target: str, caller: Caller, revision: str) -> Tested needs { native.Db, Now, Edits } fails { native.DbError, ApiError } {
+priv fn tested_form(input: std.json.Value, target: str, caller: Caller, revision: str) -> Tested needs { native.Db, Now, Edits } fails { native.DbError, ApiError } {
     for key in console.keys_of(input) {
         if !(key is "test" | "name" | "begin") { fail bad(key, "Save a successful test. To change the settings, test them first.") }
     }
@@ -32,7 +32,7 @@ fn tested_form(input: std.json.Value, target: str, caller: Caller, revision: str
     pass
 }
 
-fn save_test(req: http.Request, target: str, caller: Caller) -> http.Response needs { native.Db, Edits, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
+priv fn save_test(req: http.Request, target: str, caller: Caller) -> http.Response needs { native.Db, Edits, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
     let input = body_of<std.json.Value>(req)?
     let t = tested_form(input, target, caller, req.header(REVISION) ?? "")?.form
     if !Edits.consume(console.text(input,"test"), caller.who, "tested", Now.running()) { fail test_gone() }
@@ -40,7 +40,7 @@ fn save_test(req: http.Request, target: str, caller: Caller) -> http.Response ne
     connect(t)?
 }
 
-fn inspect_connection(p: Proposal, before: std.json.Value, caller: Caller, revision: str, mut out: Impact) -> bool needs { native.Db, Now, Edits, DryRun } fails { native.DbError, ApiError } {
+priv fn inspect_connection(p: Proposal, before: std.json.Value, caller: Caller, revision: str, mut out: Impact) -> bool needs { native.Db, Now, Edits, DryRun } fails { native.DbError, ApiError } {
     let id = number_from(p.target) ?? 0
     let old = console.rows(console.at(before, "connections")).find({ c => console.count(c,"id") == id }) ?? .Null
     if p.target != "" && old.is_null() { fail ApiError { status: 404, code: "nothing", said: "No longer connected" } }

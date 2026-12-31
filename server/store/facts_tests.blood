@@ -1,6 +1,6 @@
 namespace store
 
-fn pairs(all: [str]) -> Vec<arrtery.Pair> {
+priv fn pairs(all: [str]) -> Vec<arrtery.Pair> {
     let out: Vec<arrtery.Pair> = []
     for x in all {
         let bits = x.split(" ")
@@ -9,7 +9,7 @@ fn pairs(all: [str]) -> Vec<arrtery.Pair> {
     out
 }
 /// "1x02 Low Water 2025-01-08 #12": season, episode, name, day and the catalogue's number.
-fn a_list(lines: [str]) -> Vec<arrtery.Episode> fails { std.Malformed, std.Overflow } {
+priv fn a_list(lines: [str]) -> Vec<arrtery.Episode> fails { std.Malformed, std.Overflow } {
     let out: Vec<arrtery.Episode> = []
     for l in lines {
         let bits = l.split(" ")
@@ -24,19 +24,19 @@ fn a_list(lines: [str]) -> Vec<arrtery.Episode> fails { std.Malformed, std.Overf
     }
     out
 }
-fn a_show(ids: [str], episodes: Vec<arrtery.Episode>) -> arrtery.Facts {
+priv fn a_show(ids: [str], episodes: Vec<arrtery.Episode>) -> arrtery.Facts {
     arrtery.Facts { name: arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: pairs(ids) }, about: "Lights.", language: "en", country: "GB", minutes: 45, aliases: [arrtery.Alias { title: "Havenlichten", country: "NL" }], episodes: episodes.clone() }
 }
-fn new_show() -> NewTitle { NewTitle { kind: .Show, lead: "tvmaze", name: "Harbour Lights", ids: pairs(["tvmaze 77"]) } }
+priv fn new_show() -> NewTitle { NewTitle { kind: .Show, lead: "tvmaze", name: "Harbour Lights", ids: pairs(["tvmaze 77"]) } }
 /// "101:1x01 Pilot" for each unit, in order.
-fn list_of(t: core.TitleId) -> Vec<str> needs { native.Db } fails { native.DbError } {
+priv fn list_of(t: core.TitleId) -> Vec<str> needs { native.Db } fails { native.DbError } {
     let .Some(f) = title_record(t)? else { return ["nothing"] }
     f.units.map({ u => {
         let at = if u.number(.Aired) is .Some(n) { "${n.season}x${n.episode}" } else { "-" }
         "${u.id.n}:$at ${u.name}"
     } })
 }
-fn put(t: core.TitleId, unit: u64, path: str) -> u64 needs { native.Db } fails { native.DbError } {
+priv fn put(t: core.TitleId, unit: u64, path: str) -> u64 needs { native.Db } fails { native.DbError } {
     native.write { mut tx => put_file(mut tx, core.File { id: core.FileId { n: 0 }, title: t, units: [core.UnitId { n: unit }], place: arrtery.Place { root: "tv", path: path.clone() }, bytes: 5, added: 1 })? }?
 }
 
@@ -180,7 +180,7 @@ test "titles are found by the word they begin with, in any of their names" {
 
 /// What a show with two episodes comes to when its list has only the first of them on these days. `what` was there of the
 /// second by then.
-fn after_gaps(days: Vec<u64>, what: str) -> Vec<str> needs { native.Db, core.DownloadStore } fails { native.DbError, arrtery.Problem } {
+priv fn after_gaps(days: Vec<u64>, what: str) -> Vec<str> needs { native.Db, core.DownloadStore } fails { native.DbError, arrtery.Problem } {
     lay_out()?
     let t = add_title(new_show(), 10)?
     let whole = a_list(["1x1 Pilot #11", "1x2 Glass #12"]) ?? []
@@ -202,23 +202,27 @@ fn after_gaps(days: Vec<u64>, what: str) -> Vec<str> needs { native.Db, core.Dow
     list_of(t)?
 }
 test "an episode goes only when several lists over some days do not have it" {
-    let cases: Vec<(Vec<u64>, u64)> = [([1], 2), ([1, 1, 1, 1], 2), ([1, 2], 2), ([1, 2, 3], 1), ([1, 9], 2)]
-    for x in cases {
-        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } { assert "${x.0} ${after_gaps(x.0, "")?.len()}" == "${x.0} ${x.1}" } }
+    provide { Hashed, digest.C } {
+        let cases: Vec<(Vec<u64>, u64)> = [([1], 2), ([1, 1, 1, 1], 2), ([1, 2], 2), ([1, 2, 3], 1), ([1, 9], 2)]
+        for x in cases {
+            provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } { assert "${x.0} ${after_gaps(x.0, "")?.len()}" == "${x.0} ${x.1}" } }
+        }
+        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
+            // Once it is in a list again the count begins anew, and until then it is asked about every day.
+            assert after_gaps([1, 2], "")?.len() == 2
+            let t = core.TitleId { n: 1 }
+            assert due_titles(1_000 + 3 * 86_400, 9)?.len() == 1
+            let whole = a_list(["1x1 Pilot #11", "1x2 Glass #12"])?
+            let _ = keep_facts(t, "tvmaze", a_show([], whole), false, 1_000 + 3 * 86_400)?
+            let _ = keep_facts(t, "tvmaze", a_show([], [whole[0].clone()]), false, 1_000 + 9 * 86_400)?
+            assert list_of(t)? == ["1:1x1 Pilot", "2:1x2 Glass"]
+        } }
     }
-    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } {
-        // Once it is in a list again the count begins anew, and until then it is asked about every day.
-        assert after_gaps([1, 2], "")?.len() == 2
-        let t = core.TitleId { n: 1 }
-        assert due_titles(1_000 + 3 * 86_400, 9)?.len() == 1
-        let whole = a_list(["1x1 Pilot #11", "1x2 Glass #12"])?
-        let _ = keep_facts(t, "tvmaze", a_show([], whole), false, 1_000 + 3 * 86_400)?
-        let _ = keep_facts(t, "tvmaze", a_show([], [whole[0].clone()]), false, 1_000 + 9 * 86_400)?
-        assert list_of(t)? == ["1:1x1 Pilot", "2:1x2 Glass"]
-    } }
 }
 test "one that means something to us stays, however long it is in no list" {
-    for (what, left) in [("", 1u64), ("a word", 2), ("again", 2), ("a video", 2), ("a play", 2), ("a download", 2), ("a pack", 2)] {
-        provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } { assert "$what ${after_gaps([1, 2, 3, 9, 30], what)?.len()}" == "$what $left" } }
+    provide { Hashed, digest.C } {
+        for (what, left) in [("", 1u64), ("a word", 2), ("again", 2), ("a video", 2), ("a play", 2), ("a download", 2), ("a pack", 2)] {
+            provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads } { assert "$what ${after_gaps([1, 2, 3, 9, 30], what)?.len()}" == "$what $left" } }
+        }
     }
 }

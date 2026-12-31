@@ -1,54 +1,60 @@
 namespace core
 
 test "release blocklist distinguishes the upload from its name, its uploader and other sources" {
-    let b = a_context(1)
-    let first = a_post("Harbour.Lights.S01E01.1080p-Gale", [u(101)])
-    let other = first.clone()
-    other.source = ConnectionId { n: 8 }
-    let block = Block { id: 5, reason: "Wrong audio" }
-    b.blocks.by_mark.insert(offer_marks(first.source, first.offer)[0].clone(), block.clone())
-    let both = [first.clone(), other.clone()].to_vec()
-    let verdicts = decide(b, both)
-    assert verdicts[0].at == 1 && verdicts[0].good()
-    assert verdicts[1].no == [No.Blocked { block: block.clone() }]
-    let one = [first.clone()].to_vec()
-    let f = finding(b, one, decide(b, one), u(101))
-    assert !f.good && f.said == "Blocked: Wrong audio" && f.asks == 0
-    other.offer.prints = ["shared"]
-    b.blocks.by_mark.insert(release_mark("shared"), block.clone())
-    assert only_no(b, other) == .Blocked { block: block.clone() }
-    assert b.blocks.opened(arrtery.Payload { kind: HERE_KIND, body: [], prints: ["shared"] }) == .Some(block)
+    provide { TestMarks } {
+        let b = a_context(1)
+        let first = a_post("Harbour.Lights.S01E01.1080p-Gale", [u(101)])
+        let other = first.clone()
+        other.source = ConnectionId { n: 8 }
+        let block = Block { id: 5, reason: "Wrong audio" }
+        b.blocks.by_mark.insert(offer_marks(first.source, first.offer)[0].clone(), block.clone())
+        let both = [first.clone(), other.clone()].to_vec()
+        let verdicts = decide(b, both)
+        assert verdicts[0].at == 1 && verdicts[0].good()
+        assert verdicts[1].no == [.Blocked { block: block.clone() }]
+        let one = [first.clone()].to_vec()
+        let f = finding(b, one, decide(b, one), u(101))
+        assert !f.good && f.said == "Blocked: Wrong audio" && f.asks == 0
+        other.offer.prints = ["shared"]
+        b.blocks.by_mark.insert(release_mark("shared"), block.clone())
+        assert only_no(b, other) == .Blocked { block: block.clone() }
+        assert b.blocks.opened(arrtery.Payload { kind: HERE_KIND, body: [], prints: ["shared"] }) == .Some(block)
+    }
 }
 
 test "release blocklist name rules match one exact name and kind and do not count as attempts" {
-    let b = a_context(1)
-    let c = a_post("Harbour.Lights.S01E01.1080p-Gale", [u(101)])
-    b.blocks.by_mark.insert(named_release(HERE_KIND, c.offer.title), Block { id: 1, reason: "Incomplete" })
-    assert b.blocks.matching(c.source, c.offer).is_some()
-    assert b.blocks.matching(c.source, of_kind(c, OTHER_KIND).offer).is_none()
-    c.offer.title.push(".REPACK")
-    assert decide(b, [c])[0].good() && b.tried.is_empty()
+    provide { TestMarks } {
+        let b = a_context(1)
+        let c = a_post("Harbour.Lights.S01E01.1080p-Gale", [u(101)])
+        b.blocks.by_mark.insert(named_release(HERE_KIND, c.offer.title), Block { id: 1, reason: "Incomplete" })
+        assert b.blocks.matching(c.source, c.offer).is_some()
+        assert b.blocks.matching(c.source, of_kind(c, OTHER_KIND).offer).is_none()
+        c.offer.title.push(".REPACK")
+        assert decide(b, [c])[0].good() && b.tried.is_empty()
+    }
 }
 
 test "release blocklist checks the opened payload for both automatic and chosen downloads" {
-    let b = a_context(1)
-    let alias = a_post("Low.Water.S01E01.1080p-Gale", [u(101)])
-    let other = a_post("Low.Water.S01E01.1080p-Bay", [u(101)])
-    let c = [alias.clone(), other.clone()].to_vec()
-    let p = arrtery.Payload { body: [], kind: HERE_KIND, prints: ["same bytes"] }
-    b.blocks.by_mark.insert(release_mark("same bytes"), Block { id: 2, reason: "Wrong audio" })
-    let books = std.sync.Shared.new_mutex(MemoryDownloads {})
-    defer std.sync.Shared.release_mutex(move books)
-    provide { DownloadStore.Memory(books), Stall([(alias.offer.key.clone(), p), (other.offer.key.clone(), arrtery.Payload { body: [], kind: HERE_KIND, prints: ["another"] })]) } {
-        let attempt: Option<StartedDownloads> = try download_this(b, alias, b.needed, [])
-        assert attempt.is_none()
-        assert DownloadStore.running(.None)?.is_empty()
-        let first = decide(b, [alias.clone()])
-        let refused = order_best(mut b, [alias.clone()], first)?
-        assert refused.blocks_changed && refused.downloads.is_empty()
-        let done = order_best(mut b, c, decide(b, c))?
-        assert done.downloads.len() == 1 && DownloadStore.running(.None)?[0].post == other.offer.title
-        assert DownloadStore.tried(b.title.id)?.is_empty()
+    provide { TestMarks } {
+        let b = a_context(1)
+        let alias = a_post("Low.Water.S01E01.1080p-Gale", [u(101)])
+        let other = a_post("Low.Water.S01E01.1080p-Bay", [u(101)])
+        let c = [alias.clone(), other.clone()].to_vec()
+        let p = arrtery.Payload { body: [], kind: HERE_KIND, prints: ["same bytes"] }
+        b.blocks.by_mark.insert(release_mark("same bytes"), Block { id: 2, reason: "Wrong audio" })
+        let books = std.sync.Shared.new_mutex(MemoryDownloads {})
+        defer std.sync.Shared.release_mutex(move books)
+        provide { DownloadStore.Memory(books), Stall([(alias.offer.key.clone(), p), (other.offer.key.clone(), arrtery.Payload { body: [], kind: HERE_KIND, prints: ["another"] })]) } {
+            let attempt: Option<StartedDownloads> = try download_this(b, alias, b.needed, [])
+            assert attempt.is_none()
+            assert DownloadStore.running(.None)?.is_empty()
+            let first = decide(b, [alias.clone()])
+            let refused = order_best(mut b, [alias.clone()], first)?
+            assert refused.blocks_changed && refused.downloads.is_empty()
+            let done = order_best(mut b, c, decide(b, c))?
+            assert done.downloads.len() == 1 && DownloadStore.running(.None)?[0].post == other.offer.title
+            assert DownloadStore.tried(b.title.id)?.is_empty()
+        }
     }
 }
 
@@ -58,4 +64,9 @@ test "release blocklist hides addresses and opaque identifiers without hiding re
     }
     let name = "Low.Water.S01E01.1080p.WEB-DL-Gale"
     assert release_label(name, "") == name
+}
+
+
+priv layer TestMarks: ReleaseMarks {
+    fn mark(text: str) -> str { std.enc.hex_32(std.crypto.sha256(text)) }
 }

@@ -1,8 +1,8 @@
 namespace core
 
-fn a_matcher(v: TitleUnits, others: Vec<TitleUnits>, habits: Vec<NumberingRule>) -> NameMatcher { NameMatcher.of(v, others, [], habits, []) }
+priv fn a_matcher(v: TitleUnits, others: Vec<TitleUnits>, habits: Vec<NumberingRule>) -> NameMatcher { NameMatcher.of(v, others, [], habits, []) }
 /// Two shows of one name.
-fn twins() -> (TitleUnits, TitleUnits) {
+priv fn twins() -> (TitleUnits, TitleUnits) {
     let (old, new) = (a_show(1), a_show(2))
     old.name.year = .Some(2008)
     old.namesake = true
@@ -11,7 +11,7 @@ fn twins() -> (TitleUnits, TitleUnits) {
     (TitleUnits { title: new.clone(), units: [an_episode(new, 1, 1), an_episode(new, 1, 2), an_episode(new, 2, 1)] }, TitleUnits { title: old, units: theirs })
 }
 /// A show whose pilot one list counts and the other does not: S01E02 is the second episode, or the third.
-fn two_counts() -> TitleUnits {
+priv fn two_counts() -> TitleUnits {
     let t = a_show(1)
     let units: Vec<Unit> = []
     for e in 1u32..=5 {
@@ -22,7 +22,7 @@ fn two_counts() -> TitleUnits {
     t.lists = 2
     TitleUnits { title: t, units }
 }
-fn is_unsure(m: Match) -> bool { m.sure is .Unsure { .. } }
+priv fn is_unsure(m: Match) -> bool { m.sure is .Unsure }
 
 test "one answer about a namesake settles all that the same people write that way" {
     let (new, old) = twins()
@@ -40,7 +40,7 @@ test "one answer about a namesake settles all that the same people write that wa
     // And what is unclear for another reason stays so.
     assert is_unsure(wiser.read("Harbour.Lights.S02.Part.1.1080p.WEB.H264-EXAMPLE", 0))
     let .Some(no) = l.learn(name, []).get_cloned(0) else { return assert false }
-    assert a_matcher(new, [old], [no]).read("Harbour.Lights.S01E02.720p.HDTV.x264-EXAMPLE", 0).sure is .No { .. }
+    assert a_matcher(new, [old], [no]).read("Harbour.Lights.S01E02.720p.HDTV.x264-EXAMPLE", 0).sure is .No
 }
 test "one answer about an episode tells how these people count" {
     let v = two_counts()
@@ -74,7 +74,7 @@ test "an answer about one name is about that name, wherever it turns up" {
     let name = "Harbour.Lights.S01E01.1080p.WEB.H264-EXAMPLE"
     let l = NameMatcher.of(new, [old], [Answered { name: name.clone(), units: [u(102)] }, Answered { name: "Harbour.Lights.S01E02.HDTV-X", units: [] }], [], [])
     assert l.read(name, 0).units == [u(102)] && l.read_file("a.[k1-3]/$name").units == [u(102)]
-    assert l.read("Harbour.Lights.S01E02.HDTV-X", 0).sure is .No { .. }
+    assert l.read("Harbour.Lights.S01E02.HDTV-X", 0).sure is .No
 }
 test "when it was posted tells a new episode from a namesake's" {
     let (new, old) = twins()

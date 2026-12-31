@@ -2,7 +2,7 @@
 namespace nzb
 
 /// `[01/87] - "Paper.Lanterns.part01.rar" yEnc (1/123)`. Empty: it says nothing that could be a name.
-pub fn name_in(subject: str) -> str {
+priv fn name_in(subject: str) -> str {
     let quoted = ""
     let parts = subject.split("\"")
     // What stands between two of them, and the last one with an ending where there are several.
@@ -25,7 +25,7 @@ pub fn name_in(subject: str) -> str {
 }
 /// How many articles its file has: "(1/123)" at the end. 0: it does not say. In front of the name and of "yEnc" it is
 /// files that are counted, and not articles.
-pub fn pieces_in(subject: str) -> u64 {
+priv fn pieces_in(subject: str) -> u64 {
     let at = subject.rfind("(") ?? return 0
     if (subject.rfind("\"") ?? 0) > at || (std.text.ascii_lower_str(subject).rfind("yenc") ?? 0) > at { return 0 }
     let end = subject.find_from(")", at) ?? return 0
@@ -46,9 +46,9 @@ pub fn ending(name: str) -> str {
 }
 
 /// Without "yEnc", "(1/123)", "[01/87]" and the dashes between.
-fn without_counts(subject: str) -> str {
+priv fn without_counts(subject: str) -> str {
     let out = ""
-    let depth = 0u64
+    let depth: u64 = 0
     let held = ""
     for c in subject.chars() {
         let one = std.text.from_scalar(c)
@@ -66,11 +66,11 @@ fn without_counts(subject: str) -> str {
     if depth > 0 { out.push(held) }
     std.text.join(std.text.split_whitespace(out).filter({ w => std.text.lower(w) != "yenc" && w != "-" }), " ")
 }
-fn is_count(held: str) -> bool {
+priv fn is_count(held: str) -> bool {
     for b in std.bytes.of_str(held) { if !std.text.is_ascii_digit(b) && !(b is '(' | ')' | '[' | ']' | '/' | ' ' | '-') { return false } }
     true
 }
-fn trimmed(word: str) -> str {
+priv fn trimmed(word: str) -> str {
     let w = word.trim()
     for mark in ["'", "`", ",", ";", "-", "|", "<", ">"] {
         while w.len() > 1 && w.starts_with(mark) { w = w[1..].trim() }
@@ -78,7 +78,7 @@ fn trimmed(word: str) -> str {
     }
     w
 }
-fn last_part(path: str) -> str {
+priv fn last_part(path: str) -> str {
     let p = path.replace("\\", "/")
     let at = p.rfind("/") ?? return p.trim()
     let last = p[at + 1..].trim()

@@ -1,21 +1,21 @@
 namespace webhook
 
-fn config(all: Vec<(str, str)>) -> arrtery.PartConfig {
+priv fn config(all: Vec<(str, str)>) -> arrtery.PartConfig {
     let settings: Map<str, str> = Map.new()
     for s in all { settings.insert(s.0.clone(), s.1.clone()) }
     arrtery.PartConfig { settings, home: "", roots: [] }
 }
-fn note() -> arrtery.Message { arrtery.Message { subject: "Marrow & <Tin>", words: "It can be \"watched\".", weight: .Urgent, link: "http://192.0.2.10:4747/titles/12" } }
-fn pair(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
+priv fn note() -> arrtery.Message { arrtery.Message { subject: "Marrow & <Tin>", words: "It can be \"watched\".", weight: .Urgent, link: "http://192.0.2.10:4747/titles/12" } }
+priv fn pair(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
 /// What came of telling: nothing, or what was said.
-fn told(k: arrtery.PartConfig, n: arrtery.Message, x: arrtery.Exchange) -> str {
+priv fn told(k: arrtery.PartConfig, n: arrtery.Message, x: arrtery.Exchange) -> str {
     provide { arrtery.Web.Canned([x.clone()]), Webhook(k) } {
         let r = try arrtery.Notifier.tell(n)
         if arrtery.Canned.unmet() != [] { return std.text.join(arrtery.Canned.unmet(), "; ") }
         match r { .Ok(_) => "", .Err(s) => "${s.cause}: ${s.said}" }
     }
 }
-fn post(url: str, body: str, status: u32, answer: str) -> arrtery.Exchange {
+priv fn post(url: str, body: str, status: u32, answer: str) -> arrtery.Exchange {
     arrtery.Exchange { method: "POST", url: url.clone(), sends: [pair("Content-Type", "application/json")], body: .Some(std.bytes.of_str(body)), status, answer: std.bytes.of_str(answer) }
 }
 
@@ -47,14 +47,14 @@ test "a program of one's own gets everything as it is" {
     assert told(config([("address", "http://192.0.2.7:9000/films")]), note(), post("http://192.0.2.7:9000/films", "{\"v\":1,\"from\":\"arrtery\",\"event\":\"test\",\"id\":\"\",\"subject\":\"Marrow & <Tin>\",\"words\":\"It can be \\\"watched\\\".\",\"weight\":\"urgent\",\"link\":\"http://192.0.2.10:4747/titles/12\",\"events\":[]}", 204, "")) == ""
 }
 
-fn refused_with(status: u32, answer: str) -> str { told(config([("address", "https://discord.example/api/webhooks/1/s3cret")]), note(), arrtery.Exchange { method: "POST", url: "https://discord.example/api/webhooks/1/s3cret?wait=true", status, answer: std.bytes.of_str(answer) }) }
+priv fn refused_with(status: u32, answer: str) -> str { told(config([("address", "https://discord.example/api/webhooks/1/s3cret")]), note(), arrtery.Exchange { method: "POST", url: "https://discord.example/api/webhooks/1/s3cret?wait=true", status, answer: std.bytes.of_str(answer) }) }
 test "a message that nobody got is said so, without the address" {
     assert refused_with(401, "{}").starts_with("Cause.Login") && refused_with(404, "{}").starts_with("Cause.Setup") && refused_with(429, "{}").starts_with("Cause.Offline") && refused_with(502, "").starts_with("Cause.Offline") && refused_with(400, "").starts_with("Cause.Unclear")
     // Sent on from http to https, a POST ends as a visit to the front page.
     assert refused_with(200, "<!doctype html>").starts_with("Cause.Setup")
     for s in [401u32, 404, 429, 502, 400, 200] { assert !refused_with(s, "").contains("s3cret") }
 }
-fn unsent(all: Vec<(str, str)>) -> str {
+priv fn unsent(all: Vec<(str, str)>) -> str {
     provide { arrtery.Web.Canned([]), Webhook(config(all)) } { match (try arrtery.Notifier.tell(note())) { .Ok(_) => "it was sent", .Err(s) => s.said.clone() } }
 }
 test "what cannot work is not tried" {
@@ -64,7 +64,7 @@ test "what cannot work is not tried" {
 }
 test "a long story is cut before anybody refuses it" {
     assert cut("abc", 10) == "abc" && cut("紙の彗星です", 4) == "紙の彗…"
-    let n = 0u64
+    let n: u64 = 0
     for _ in cut(std.text.repeat("é", 5_000), 4_000).chars() { n += 1 }
     assert n == 4_000
 }

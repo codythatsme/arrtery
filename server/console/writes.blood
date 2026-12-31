@@ -1,6 +1,6 @@
 namespace console
 
-fn inspected(c: Call, client: Client, mut ctx: Context) -> Reply needs { std.sys.Host, native.C } fails { Failure } {
+priv fn inspected(c: Call, client: Client, mut ctx: Context) -> Reply needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     if c.leaf.read.is_empty() { return Reply { data:.Null } }
     let got = exchange(client,Wire { path:resource(c,c.leaf.read)? })?
     if !shape(got.data,literal(editable_schema(c.leaf.read))) { fail malformed() }
@@ -12,7 +12,7 @@ fn inspected(c: Call, client: Client, mut ctx: Context) -> Reply needs { std.sys
     got
 }
 
-fn proposal(c: Call, input: std.json.Value) -> std.json.Value {
+priv fn proposal(c: Call, input: std.json.Value) -> std.json.Value {
     let template = c.leaf.route.split(" ")[1].clone()
     let choice = if c.leaf.path == "titles remove" { c.word("files") } else if c.leaf.path == "downloads cancel" { c.word("then") } else { "" }
     object([
@@ -21,7 +21,7 @@ fn proposal(c: Call, input: std.json.Value) -> std.json.Value {
     ])
 }
 
-fn request_for(c: Call, input: std.json.Value, revision: str) -> Wire fails { Failure } {
+priv fn request_for(c: Call, input: std.json.Value, revision: str) -> Wire fails { Failure } {
     let parts = c.leaf.route.split(" ")
     let path = resource(c,parts[1])?
     if c.leaf.path == "titles remove" { path.push("?files=${c.word("files")}") }
@@ -30,13 +30,13 @@ fn request_for(c: Call, input: std.json.Value, revision: str) -> Wire fails { Fa
     Wire { method:parts[0].clone(), path, body:input.clone(), revision:revision.clone() }
 }
 
-fn changed_review() -> Failure {
+priv fn changed_review() -> Failure {
     problem("stale_review","The review expired, was used or does not match this change. Run the command with --preview again.")
 }
 
 /// The server makes the authority decision. The local reference protects the
 /// private receipt and pins the exact target and output destination as well.
-fn decision(c: Call, client: Client, mut req: Wire) -> Option<std.json.Value> needs { std.sys.Host, native.C } fails { Failure } {
+priv fn decision(c: Call, client: Client, mut req: Wire) -> Option<std.json.Value> needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     if !c.leaf.common.contains("preview") { return .None }
     if !req.body.is_null() && req.body.encode().len() > 65_536 { fail usage("Reduce the request to 65,536 bytes.") }
     let p = proposal(c,req.body)
@@ -72,13 +72,13 @@ fn decision(c: Call, client: Client, mut req: Wire) -> Option<std.json.Value> ne
     .None
 }
 
-fn valid_receipt(id: str) -> bool {
+priv fn valid_receipt(id: str) -> bool {
     id.len() == 48 && std.bytes.of_str(id).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') })
 }
 
 /// A dropped reply cannot tell us which key (if any) was accepted. List only
 /// new, matching public IDs. Another client may have created one concurrently.
-fn reconcile_key(c: Call, client: Client, before: Vec<u64>) -> Failure needs { std.sys.Host, native.C } {
+priv fn reconcile_key(c: Call, client: Client, before: Vec<u64>) -> Failure needs { digest.C, std.sys.Host, native.C } {
     let uncertain = problem("outcome_unknown","The server may have created a key. Inspect arrtery keys list and revoke any undelivered key before retrying.")
     let after = exchange(client,Wire { path:"keys" }) ?? { return uncertain }
     let candidates: Vec<u64> = []
@@ -95,7 +95,7 @@ fn reconcile_key(c: Call, client: Client, before: Vec<u64>) -> Failure needs { s
     uncertain
 }
 
-fn make_key(c: Call, client: Client, req: Wire) -> Reply needs { std.sys.Host, native.C } fails { Failure } {
+priv fn make_key(c: Call, client: Client, req: Wire) -> Reply needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let to = reserve(c,"out")?
     defer to.release()
     let snapshot = exchange(client,Wire { path:"keys" })?.data
@@ -113,7 +113,7 @@ fn make_key(c: Call, client: Client, req: Wire) -> Reply needs { std.sys.Host, n
     Reply { data:info }
 }
 
-fn commit(c: Call, client: Client, mut req: Wire) -> Reply needs { std.sys.Host, native.C } fails { Failure } {
+priv fn commit(c: Call, client: Client, mut req: Wire) -> Reply needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let path = c.leaf.path
     if path == "owner password" {
         let current = password(c,"password-fd","Current password:")?
@@ -127,7 +127,7 @@ fn commit(c: Call, client: Client, mut req: Wire) -> Reply needs { std.sys.Host,
     exchange(client,req)?
 }
 
-fn change(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn change(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let before = inspected(c,client,mut ctx)?
     if c.leaf.path == "connections test" { return test_connection(c,client,before)? }
     let body = if c.has("tested") { tested_connection(c,client,before)? } else { public_body(c,before.data)? }

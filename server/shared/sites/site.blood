@@ -2,7 +2,7 @@
 namespace sites
 
 /// Where the site is, and what must never be said aloud. `of`: what it is, as "a Newznab site".
-pub struct Site { api: str, key: str, host: str, of: str }
+pub struct Site { pub api: str, pub key: str, pub host: str, pub of: str }
 
 /// People paste what their site shows them: with "/api" and without, with a "?" and a key behind it. `usual`: what an
 /// address begins with when it does not say.
@@ -18,31 +18,31 @@ pub fn Site.of(config: arrtery.PartConfig, what: str, usual: str) -> Site {
 
 /// What an extension makes of one thing in a list. `.None`: it is of no use.
 pub struct Item {
-    offer: arrtery.Offer
-    ids: Vec<arrtery.Pair> = []           // what the site says it is: "tvdb", "tvmaze", "imdb" or "tmdb"
-    keep: Vec<arrtery.Pair> = []          // what has to be remembered for when it is fetched, and nobody may see
+    pub offer: arrtery.Offer
+    pub ids: Vec<arrtery.Pair> = []           // what the site says it is: "tvdb", "tvmaze", "imdb" or "tmdb"
+    pub keep: Vec<arrtery.Pair> = []          // what has to be remembered for when it is fetched, and nobody may see
 }
 
 /// What is new, or whatever fits. `read` says what one thing in a list is.
-pub fn find(s: Site, memory: std.sync.Mutex<Memory>, query: arrtery.Query, after: str, read: (Raw) -> Option<Item>) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+pub fn find(s: Site, memory: std.sync.Mutex<Memory>, query: arrtery.Query, after: str, read: Raw -> Option<Item>) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let c = caps_of(s, memory)?
     if query.want == .Newest { newest(s, memory, c, after, read)? } else { search(s, memory, c, query, after, read)? }
 }
 
 /// What is known of the site for as long as arrtery runs. Losing it costs a question or two.
-pub struct Memory { caps: Option<Caps> = .None, asked: u64 = 0, kept: Vec<Kept> = [] }
-struct Kept { key: str, what: Vec<arrtery.Pair> }
+pub struct Memory { pub caps: Option<Caps> = .None, pub asked: u64 = 0, pub kept: Vec<Kept> = [] }
+pub struct Kept { pub key: str, pub what: Vec<arrtery.Pair> }
 pub fn open_memory() -> std.sync.Mutex<Memory> { std.sync.Mutex.new(Memory {}) }
 pub fn close_memory(move m: std.sync.Mutex<Memory>) { let _ = std.sync.Mutex.into_inner(move m) }
 /// What was to be remembered of an offer. `.None`: it is long ago, or arrtery was stopped since.
 pub fn recall(memory: std.sync.Mutex<Memory>, key: str) -> Option<Vec<arrtery.Pair>> { memory.with { mut m => m.kept_of(key) } }
-fn Memory.kept_of(m: Memory, key: str) -> Option<Vec<arrtery.Pair>> { if m.kept.find_index({ k => k.key == key }) is .Some(i) { .Some(m.kept[i].what.clone()) } else { .None } }
+priv fn Memory.kept_of(m: Memory, key: str) -> Option<Vec<arrtery.Pair>> { if m.kept.find_index({ k => k.key == key }) is .Some(i) { .Some(m.kept[i].what.clone()) } else { .None } }
 
-const DAY_NS: u64 = 86_400_000_000_000
+priv const DAY_NS: u64 = 86_400_000_000_000
 
-fn caps_of(s: Site, memory: std.sync.Mutex<Memory>) -> Caps needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn caps_of(s: Site, memory: std.sync.Mutex<Memory>) -> Caps needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
-    let known = memory.with { mut m => if now - std.num.min(now, m.asked) < DAY_NS { m.caps.clone() } else { Option<Caps>.None } }
+    let known = memory.with { mut m => if now.saturating_sub(m.asked) < DAY_NS { m.caps.clone() } else { Option<Caps>.None } }
     if known is .Some(c) { return c.clone() }
     let body = s.ask("t=caps", 1_048_576)?
     if is_page(body) { fail arrtery.Problem { cause: .Setup, said: "That is the website of ${s.host}, not its API. Use the address on its API page." } }
@@ -69,18 +69,18 @@ pub fn now_seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns /
 // ---- looking ------------------------------------------------------------------------------------
 
 /// Which way we are on, how far, and what the last page began with: some sites give the same page for ever.
-@derive(Eq, Show) struct At { way: u64 = 0, offset: u64 = 0, began: str = "" }
-fn At.read(after: str) -> At {
+@derive(Eq, Show) priv struct At { priv way: u64 = 0, priv offset: u64 = 0, priv began: str = "" }
+priv fn At.read(after: str) -> At {
     let parts = std.text.splitn(after, " ", 3)
     if parts.len() < 3 { return At {} }
     At { way: number(parts[0]), offset: number(parts[1]), began: parts[2].clone() }
 }
-fn At.told(a: At) -> str { "${a.way} ${a.offset} ${a.began}" }
+priv fn At.told(a: At) -> str { "${a.way} ${a.offset} ${a.began}" }
 
 /// Whoever has read a thousand has seen enough.
-const DEEP: u64 = 1_000
+priv const DEEP: u64 = 1_000
 
-fn search(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, q: arrtery.Query, after: str, read: (Raw) -> Option<Item>) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn search(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, q: arrtery.Query, after: str, read: Raw -> Option<Item>) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let at = At.read(after)
     let all = ways(q, c)
     if at.way >= all.len() { return arrtery.Page { offers: [] } }
@@ -105,7 +105,7 @@ fn search(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, q: arrtery.Query, af
 }
 
 /// The page of a feed at `offset`. A `refused` in it is the caller's to judge.
-fn page(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, params: str, offset: u64, read: (Raw) -> Option<Item>) -> Feed needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn page(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, params: str, offset: u64, read: Raw -> Option<Item>) -> Feed needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let body = s.ask("$params&extended=1&limit=${c.most}${if offset > 0 { "&offset=$offset" } else { "" }}", 33_554_432)?
     let f = read_feed(body)
     if !f.known {
@@ -117,23 +117,26 @@ fn page(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, params: str, offset: u
     f
 }
 /// What has to be known when it is fetched is said in the list, and that is later.
-fn Memory.keep(mut m: Memory, items: Vec<Item>) {
+pub fn Memory.keep(mut m: Memory, items: Vec<Item>) {
     for i in items {
         if i.keep.is_empty() { continue }
         let new = Kept { key: i.offer.key.clone(), what: i.keep.clone() }
         // A link may be another one an hour later, and the last is the one that works.
-        if m.kept.find_index({ k => k.key == new.key }) is .Some(at) { m.kept[at] = new; continue }
+        if m.kept.find_index({ k => k.key == new.key }) is .Some(at) {
+            m.kept[at] = new
+            continue
+        }
         m.kept.push(new)
         if m.kept.len() > MOST_KEPT { let _ = m.kept.try_remove(0) }
     }
 }
-const MOST_KEPT: u64 = 2_000
+priv const MOST_KEPT: u64 = 2_000
 
 // ---- what is new ---------------------------------------------------------------------------------
 
 /// The newest we have seen: when it was posted, and what the first few were called. One alone might be taken down.
-@derive(Eq, Show) struct Mark { posted: u64 = 0, keys: Vec<str> = [] }
-fn Mark.read(text: str) -> Mark {
+@derive(Eq, Show) priv struct Mark { priv posted: u64 = 0, priv keys: Vec<str> = [] }
+priv fn Mark.read(text: str) -> Mark {
     let parts = text.split(" ").filter({ p => !p.is_empty() })
     if parts.len() < 2 { return Mark {} }
     let keys: Vec<str> = []
@@ -144,7 +147,7 @@ fn Mark.read(text: str) -> Mark {
     }
     Mark { posted: number(parts[0]), keys }
 }
-fn Mark.told(m: Mark) -> str {
+priv fn Mark.told(m: Mark) -> str {
     let out = "${m.posted}"
     for k in m.keys {
         out.push(" ")
@@ -154,9 +157,9 @@ fn Mark.told(m: Mark) -> str {
 }
 
 /// What was missed because arrtery was off for long is found by looking for it, and not by reading for ever.
-const PAGES: u64 = 10
+priv const PAGES: u64 = 10
 
-fn newest(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, after: str, read: (Raw) -> Option<Item>) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn newest(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, after: str, read: Raw -> Option<Item>) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let all = c.tv_in.clone()
     all.append_cloned(c.films_in)
     let params = "t=search${within(all)}"

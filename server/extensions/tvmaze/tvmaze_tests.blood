@@ -1,10 +1,10 @@
 namespace tvmaze
 
-fn config() -> arrtery.PartConfig { arrtery.PartConfig { settings: Map.new(), roots: [], home: "" } }
-fn ids(key: str, value: str) -> arrtery.Name { arrtery.Name { kind: .Show, title: "", ids: [arrtery.Pair { key: key.clone(), value: value.clone() }] } }
-fn told(path: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "https://api.tvmaze.com$path", answer: std.bytes.of_str(answer) } }
+priv fn config() -> arrtery.PartConfig { arrtery.PartConfig { settings: Map.new(), roots: [], home: "" } }
+priv fn ids(key: str, value: str) -> arrtery.Name { arrtery.Name { kind: .Show, title: "", ids: [arrtery.Pair { key: key.clone(), value: value.clone() }] } }
+priv fn told(path: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "https://api.tvmaze.com$path", answer: std.bytes.of_str(answer) } }
 
-const HARBOUR: str = r#"{"id": 7, "url": "https://www.tvmaze.com/shows/7/harbour-lights", "name": "Harbour Lights", "type": "Scripted", "language": "Norwegian", "genres": ["Drama"], "status": "Ended",
+priv const HARBOUR: str = r#"{"id": 7, "url": "https://www.tvmaze.com/shows/7/harbour-lights", "name": "Harbour Lights", "type": "Scripted", "language": "Norwegian", "genres": ["Drama"], "status": "Ended",
     "runtime": 60, "averageRuntime": 58, "premiered": "2021-03-04", "rating": {"average": null}, "network": {"id": 1, "name": "Kanal Fjord", "country": {"name": "Norway", "code": "NO", "timezone": "Europe/Oslo"}},
     "webChannel": null, "externals": {"tvrage": null, "thetvdb": 501, "imdb": "tt0000501"}, "image": {"medium": "https://static.tvmaze.com/m.jpg", "original": "https://static.tvmaze.com/o.jpg"},
     "summary": "<p><b>Harbour Lights</b>, a story of boats &amp; fog.</p><p>It rains.</p>"}"#
@@ -42,8 +42,8 @@ test "a date with an odd letter in it is no date" {
     }
 }
 
-fn episode(id: u64, season: u32, number: u32) -> Episode { Episode { id, name: .None, season: .Some(season), number: .Some(number), airdate: .None, airtime: .None, airstamp: .None, runtime: .None } }
-fn counted(all: Vec<(u32, u32)>) -> Vec<u32> {
+priv fn episode(id: u64, season: u32, number: u32) -> Episode { Episode { id, name: .None, season: .Some(season), number: .Some(number), airdate: .None, airtime: .None, airstamp: .None, runtime: .None } }
+priv fn counted(all: Vec<(u32, u32)>) -> Vec<u32> {
     let list: Vec<Episode> = []
     for (s, n) in all { list.push(episode(list.len(), s, n)) }
     let by = through(list)
@@ -85,7 +85,7 @@ test "a show is looked up by any of its numbers, and by name only when no other 
         assert arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "Harbour Lights" })? is .None
         assert arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "harbour lights", year: .Some(2021) })? is .Some(_)
         let found = arrtery.Catalogue.search(" Harbour Lights ", .Show)?
-        assert found.map({ f => f.name.year }) == [.Some(1999u32), .Some(2021), .None]
+        assert found.map({ f => f.name.year }) == [.Some(1999), .Some(2021), .None]
         // Films are somebody else's.
         assert arrtery.Catalogue.search("Harbour", .Film)? == [] && arrtery.Catalogue.facts(arrtery.Name { kind: .Film, title: "Harbour" })? is .None
         assert arrtery.Canned.unmet() == []
@@ -114,9 +114,10 @@ test "what cannot be read, and trouble over there, is a problem and never an emp
 }
 
 test "never more than twenty calls in any ten seconds" {
-    let (line, now) = (0u64, 0u64)
+    let line = Line {}
+    let now: u64 = 0
     let made: Vec<u64> = []
-    for i in 0..200u64 {
+    for i in 0..200 {
         // Sometimes nobody asks for a while, and then many at once.
         if i % 37 == 0 { now += 9_000_000_000 }
         let calls: u64 = if i % 5 == 0 { 2 } else { 1 }
@@ -128,7 +129,7 @@ test "never more than twenty calls in any ten seconds" {
     for i in 0..made.len() - 20 { assert made[i + 20] - made[i] > 10_000_000_000 }
 }
 /// Whoever is asked while another question is still open says so.
-layer Crowd(open: std.sync.Shared<std.sync.Atomic<u64>>): arrtery.Web needs { std.sys.Clock } {
+priv layer Crowd(open: std.sync.Shared<std.sync.Atomic<u64>>): arrtery.Web needs { std.sys.Clock } {
     fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse {
         let others = open.with { n => n.fetch_add(1, .SeqCst) }
         std.sys.Clock.sleep(std.time.millis(20))
@@ -139,13 +140,13 @@ layer Crowd(open: std.sync.Shared<std.sync.Atomic<u64>>): arrtery.Web needs { st
 test "one question at a time, whoever asks, so that one connection does" {
     let open = std.sync.Shared.new_atomic<u64>(0)
     provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Crowd(open) } { provide { Pace.Shared() } { provide { Tvmaze(config()) } {
-        let fine = std.tasks.par_map([i for i in 0..4u64], { i => (try arrtery.Catalogue.search("x$i", .Show)).is_ok() })
+        let fine = std.tasks.par_map([i for i in 0..4], { i => (try arrtery.Catalogue.search("x$i", .Show)).is_ok() })
         assert fine == [true, true, true, true]
     } } } }
     std.sync.Shared.release_atomic(move open)
 }
 test "who comes when the line is a minute long is told so" {
-    let line: u64 = 0
+    let line = Line {}
     let taken: u64 = 0
     for _ in 0..500 { if take_turn(mut line, 0, 1, 60_000_000_000) is .Some(_) { taken += 1 } }
     assert taken > 80 && taken < 100
@@ -177,4 +178,13 @@ test "nothing more is asked once something came" {
         let found = arrtery.Catalogue.search("Harbour Lights US", .Show)?
         assert found.len() == 1 && found[0].name.title == "Harbour Lights" && found[0].country == "NO"
     } } }
+}
+
+test "weighted reservations preserve the burst, patience and cooldown" {
+    let line = Line {}
+    assert take_turn(mut line, 0, 5, 0) == .Some(0)
+    assert take_turn(mut line, 0, 2, 2 * STEP - 1) is .None
+    assert take_turn(mut line, 0, 2, 2 * STEP) == .Some(2 * STEP)
+    cool_down(mut line, 5 * STEP)
+    assert take_turn(mut line, 0, 1, 6 * STEP) == .Some(6 * STEP)
 }

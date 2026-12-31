@@ -4,36 +4,36 @@
 /// everything else, so that a back catalogue at a slow site keeps nobody waiting.
 namespace app
 
-pub bundle Seeking = { native.Db, Fetching, FolderChecks, Roots, ChangeFeed, Now, core.DownloadStore, core.Sources, std.tasks.Tasks, std.sys.Stdio, std.sys.Clock }
+priv bundle Seeking = { native.Db, Fetching, FolderChecks, Roots, ChangeFeed, Now, core.DownloadStore, core.Sources, std.tasks.Tasks, std.sys.Stdio, std.sys.Clock }
 
 /// What is remembered of a title for as long as nothing around it changes: when there is something to do about it.
-@derive(Copy) struct NextCheck { changed: u64, next: u64 }
-struct Seeker {
-    tonight: bool
-    dues: Map<u64, NextCheck> = Map.new()
-    sign: str = ""                        // what the mock server was like when those were worked out
-    unwell: Vec<(u64, u64)> = []          // sources that could not be asked, and since when
-    held: Vec<(u64, store.UnknownItem)> = [] // titles that may be in a folder already, and what may be them
-    dark: Vec<UnreadableEntry> = []                  // folders that cannot be read, as they were at `darkened`
-    darkened: u64 = 0
+@derive(Copy) priv struct NextCheck { priv changed: u64, priv next: u64 }
+pub struct Seeker {
+    pub tonight: bool
+    pub dues: Map<u64, NextCheck> = Map.new()
+    pub sign: str = ""                        // what the mock server was like when those were worked out
+    pub unwell: Vec<(u64, u64)> = []          // sources that could not be asked, and since when
+    pub held: Vec<(u64, store.UnknownItem)> = [] // titles that may be in a folder already, and what may be them
+    pub dark: Vec<UnreadableEntry> = []                  // folders that cannot be read, as they were at `darkened`
+    pub darkened: u64 = 0
 }
 /// A folder of a root that cannot be read. `drawer`: anything may be in it. `answer`: what the owner said about that.
-struct UnreadableEntry { root: str, path: str, drawer: bool, asked: bool, answer: Option<bool> }
+priv struct UnreadableEntry { priv root: str, priv path: str, priv drawer: bool, priv asked: bool, priv answer: Option<bool> }
 
 /// So many downloads may wait in arrtery for each downloader. More would only be payloads that grow old, and every one of them was
 /// counted by the site it came from. No title has more than `LINE_EACH` of them, so that a show of three hundred episodes
 /// leaves room for a film. One line for all of them would let a downloader that is paused keep the others from working.
-const LINE: u64 = 4
-const LINE_TONIGHT: u64 = 40
-const LINE_EACH: u64 = 4
+priv const LINE: u64 = 4
+priv const LINE_TONIGHT: u64 = 40
+priv const LINE_EACH: u64 = 4
 /// Titles that are gone through in one go, and questions put before somebody else gets a turn.
-const TITLES_AT_ONCE: u64 = 40
-const SEARCHES_AT_ONCE: u64 = 2
-const AT_LEISURE_MS: u64 = 3_000
+priv const TITLES_AT_ONCE: u64 = 40
+priv const SEARCHES_AT_ONCE: u64 = 2
+priv const AT_LEISURE_MS: u64 = 3_000
 /// Pages read of what one site found for one question.
-const PAGES: u64 = 3
+priv const PAGES: u64 = 3
 
-priv fn seek(tonight: bool, development: bool) needs { Seeking } {
+priv fn seek(tonight: bool, development: bool) needs { core.ReleaseMarks, digest.C, Seeking } {
     let s = Seeker { tonight }
     let name = if tonight { SEEK_NOW } else { SEEK_LATER }
     let ms: u64 = 300
@@ -53,7 +53,7 @@ priv fn seek(tonight: bool, development: bool) needs { Seeking } {
 }
 
 /// One round. Answers in how many seconds there is something to do again, unless somebody calls before.
-fn seek_once(mut s: Seeker) -> u64 needs { Seeking } fails { native.DbError, arrtery.Problem } {
+priv fn seek_once(mut s: Seeker) -> u64 needs { core.ReleaseMarks, digest.C, Seeking } fails { native.DbError, arrtery.Problem } {
     let now = Now.seconds()
     let all = store.connections()?
     s.note_recoveries(all, now)?
@@ -104,7 +104,7 @@ fn seek_once(mut s: Seeker) -> u64 needs { Seeking } fails { native.DbError, arr
         quarries.append_cloned(c.due)
     }
     for id in fresh { if !sought.any({ t => t.id == id }) && store.title_record(core.TitleId { n: id })? is .Some(f) { improve(f, ab, all, now)? } }
-    if quarries.is_empty() { return next - std.num.min(next, now) }
+    if quarries.is_empty() { return next.saturating_sub(now) }
     if full && !s.tonight {
         // What was found now would only wait, and be forgotten before its turn came. Whoever hands a download over wakes us.
         for q in quarries { if s.dues.get_cloned(q.title.id.n) is .Some(d) { s.dues.insert(q.title.id.n, NextCheck { next: now + 60, ..d }) } }
@@ -126,13 +126,13 @@ fn seek_once(mut s: Seeker) -> u64 needs { Seeking } fails { native.DbError, arr
 }
 
 /// What the seeker goes by besides the titles themselves.
-fn sign_of(a: store.SummaryContext) -> str needs { DryRun } {
+priv fn sign_of(a: store.SummaryContext) -> str needs { DryRun } {
     let out = "${a.films}|${a.shows}|${std.text.join(a.away, " ")}|${DryRun.only()}"
     for d in a.downloader_statuses { out.push("|${d.id.n} ${d.met} ${d.problem.is_some()}") }
     out
 }
 /// What was in the way of a title is known by now, or somebody was asked about it. Whose it turned out to be does not matter.
-fn Seeker.let_go(mut s: Seeker) needs { Seeking } fails { native.DbError } {
+priv fn Seeker.let_go(mut s: Seeker) needs { Seeking } fails { native.DbError } {
     let still: Vec<(u64, store.UnknownItem)> = []
     for (id, x) in std.mem.take(mut s.held) {
         if store.is_strange(x)? { still.push((id, x.clone())) } else if s.dues.get_cloned(id) is .Some(d) { s.dues.insert(id, NextCheck { next: 0, ..d }) }
@@ -140,20 +140,23 @@ fn Seeker.let_go(mut s: Seeker) needs { Seeking } fails { native.DbError } {
     s.held = still
 }
 /// A source that could not be asked for a while may have had what nobody else had.
-fn Seeker.note_recoveries(mut s: Seeker, all: Vec<store.SavedConnection>, now: u64) needs { Seeking } fails { native.DbError } {
+priv fn Seeker.note_recoveries(mut s: Seeker, all: Vec<store.SavedConnection>, now: u64) needs { Seeking } fails { native.DbError } {
     if !s.tonight { return }
     for c in all {
         if !is_source(c) { continue }
         let id = c.connection.id.n
         let was = s.unwell.find({ u => u.0 == id })
-        if c.connection.problem is .Some(_) { if was is .None { s.unwell.push((id, std.num.min(c.connection.since, now))) }; continue }
+        if c.connection.problem is .Some(_) {
+            if was is .None { s.unwell.push((id, std.num.min(c.connection.since, now))) }
+            continue
+        }
         let .Some(u) = was else { continue }
         s.unwell.retain({ x => x.0 != id })
         store.look_again_since(u.1)?
         TaskSignals.wake(SEEK_LATER)
     }
 }
-fn budgets_of(all: Vec<store.SavedConnection>, now: u64) -> Vec<core.SearchBudget> needs { native.Db } fails { native.DbError } {
+priv fn budgets_of(all: Vec<store.SavedConnection>, now: u64) -> Vec<core.SearchBudget> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.SearchBudget> = []
     for c in all {
         if !is_source(c) { continue }
@@ -166,9 +169,9 @@ fn budgets_of(all: Vec<store.SavedConnection>, now: u64) -> Vec<core.SearchBudge
 // ---- one title
 
 /// What is due for a title, and when there is something to do about it by itself.
-struct DueSearches { due: Vec<core.SearchTarget> = [], next: u64, held: Option<store.UnknownItem> = .None }
+priv struct DueSearches { priv due: Vec<core.SearchTarget> = [], priv next: u64, priv held: Option<store.UnknownItem> = .None }
 
-fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedConnection>, fresh: bool, now: u64) -> DueSearches needs { Seeking } fails { native.DbError, arrtery.Problem } {
+pub fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedConnection>, fresh: bool, now: u64) -> DueSearches needs { core.ReleaseMarks, digest.C, Seeking } fails { native.DbError, arrtery.Problem } {
     let kind = f.title.name.kind
     let a = ab.around(kind, f.around)
     if a.nowhere != "" { return DueSearches { next: now + 600 } }
@@ -228,7 +231,10 @@ fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext, al
         let search_record = f.around.search_records.find({ h => h.unit == u.id }) ?? core.SearchRecord { unit: u.id }
         if search_record.turn {
             // It waits for room, and what was found is still known. After a restart it is not.
-            if !held.is_empty() { next = std.num.min(next, now + 60); continue }
+            if !held.is_empty() {
+                next = std.num.min(next, now + 60)
+                continue
+            }
             search_record = core.SearchRecord { unit: u.id }
         }
         let since = if w.again { search_record.looked } else { core.hunted_since(f.title, u, f.around.requests) ?? now }
@@ -239,18 +245,18 @@ fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext, al
     DueSearches { next: if due.is_empty() { next } else { now }, due }
 }
 /// Whether it was worked out which copy arrtery would have ordered, since somebody asked for this unit.
-fn found_in_dry_run(f: store.TitleRecord, id: core.UnitId) -> bool {
+priv fn found_in_dry_run(f: store.TitleRecord, id: core.UnitId) -> bool {
     let (.Some(h), .Some(u)) = (f.around.search_records.find({ h => h.unit == id }), f.units.find({ u => u.id == id })) else { return false }
     h.found_in_dry_run() && h.looked >= (core.hunted_since(f.title, u, f.around.requests) ?? 0)
 }
 /// Something in the folders that nobody knows yet and that may be this very title. Before that is settled nothing of it is
 /// fetched: on the first day most of what people ask for is there already. Not what the owner has said that it is not.
-fn maybe_here(f: store.TitleRecord, unknown_items: Vec<store.UnknownItem>) -> Option<store.UnknownItem> {
+priv fn maybe_here(f: store.TitleRecord, unknown_items: Vec<store.UnknownItem>) -> Option<store.UnknownItem> {
     if unknown_items.is_empty() { return .None }
     let called = core.title_names_of(f.title)
     if unknown_items.find({ x => called.are_like(x.called) && !x.isnt.any({ p => f.title.name.ids.contains(p) }) }) is .Some(x) { .Some(x.clone()) } else { .None }
 }
-fn darkness() -> Vec<UnreadableEntry> needs { native.Db } fails { native.DbError } {
+priv fn darkness() -> Vec<UnreadableEntry> needs { native.Db } fails { native.DbError } {
     let out: Vec<UnreadableEntry> = []
     for root in ROOTS {
         let kind = kind_in(root)
@@ -263,13 +269,13 @@ fn darkness() -> Vec<UnreadableEntry> needs { native.Db } fails { native.DbError
     out
 }
 /// Why something is not looked for that may be in a folder nobody can look into.
-fn dark_said(path: str, drawer: bool, answer: Option<bool>) -> str {
+priv fn dark_said(path: str, drawer: bool, answer: Option<bool>) -> str {
     let end = if !drawer || answer is .Some(_) { "waiting" } else { "needs your answer" }
     "Folder “$path” is unreadable, $end"
 }
 /// Units that may be in a folder that cannot be read, and what to say of each. A title of which nothing is here may be in any
 /// folder with a name that says nothing, until the owner says that it is not.
-fn hidden(f: store.TitleRecord, dark: Vec<UnreadableEntry>) -> Vec<(core.UnitId, str)> {
+priv fn hidden(f: store.TitleRecord, dark: Vec<UnreadableEntry>) -> Vec<(core.UnitId, str)> {
     let out: Vec<(core.UnitId, str)> = []
     let root = store.root_of(f.title.name.kind)
     let mine = dark.filter({ d => d.root == root && d.answer != .Some(true) })
@@ -283,7 +289,7 @@ fn hidden(f: store.TitleRecord, dark: Vec<UnreadableEntry>) -> Vec<(core.UnitId,
     f.units.map({ u => (u.id, dark_said(d.path, true, d.answer)) })
 }
 /// The first time something waits for that, the owner is asked. Once for all such folders of a root.
-fn ask_about_dark(f: store.TitleRecord, dark: Vec<UnreadableEntry>, held: Vec<(core.UnitId, str)>, now: u64) needs { native.Db, ChangeFeed } fails { native.DbError } {
+priv fn ask_about_dark(f: store.TitleRecord, dark: Vec<UnreadableEntry>, held: Vec<(core.UnitId, str)>, now: u64) needs { native.Db, ChangeFeed } fails { native.DbError } {
     let root = store.root_of(f.title.name.kind)
     let open = dark.filter({ d => d.root == root && d.drawer && d.answer is .None })
     if !open.any({ d => !d.asked && held.any({ h => h.1 == dark_said(d.path, true, .None) }) }) { return }
@@ -291,12 +297,12 @@ fn ask_about_dark(f: store.TitleRecord, dark: Vec<UnreadableEntry>, held: Vec<(c
     let said = "${f.title.name.title}: may be in $what, which cannot be read"
     if store.ask_unread(root, open.map({ d => d.path.clone() }), core.News { at: now, what: .Question, said, title: .Some(f.title.id) })? { ChangeFeed.changed(["questions", "news", "title:${f.title.id.n}"]) }
 }
-fn held_back(f: store.TitleRecord, units: Vec<core.UnitId>, x: store.UnknownItem, rests: str) -> Vec<core.SearchRecord> {
+priv fn held_back(f: store.TitleRecord, units: Vec<core.UnitId>, x: store.UnknownItem, rests: str) -> Vec<core.SearchRecord> {
     let said = "May be “${x.called}” in your folder, ${if x.asked { "needs your answer" } else if rests != "" { rests } else { "checking" }}"
     held(f, units.map({ u => (u, said.clone()) }))
 }
 /// Units that a video in the folder of this title could be, which does not say what it is, and what to say of each.
-fn held_for_videos(f: store.TitleRecord, units: Vec<core.UnitId>) -> Vec<(core.UnitId, str)> needs { native.Db } fails { native.DbError } {
+priv fn held_for_videos(f: store.TitleRecord, units: Vec<core.UnitId>) -> Vec<(core.UnitId, str)> needs { native.Db } fails { native.DbError } {
     let out: Vec<(core.UnitId, str)> = []
     if units.is_empty() { return out }
     let asked = store.unsure_names(f.title.id)?.filter({ x => x.name.contains("/") })
@@ -311,7 +317,7 @@ fn held_for_videos(f: store.TitleRecord, units: Vec<core.UnitId>) -> Vec<(core.U
     out
 }
 /// These wait, and say for what.
-fn held(f: store.TitleRecord, units: Vec<(core.UnitId, str)>) -> Vec<core.SearchRecord> {
+priv fn held(f: store.TitleRecord, units: Vec<(core.UnitId, str)>) -> Vec<core.SearchRecord> {
     let out: Vec<core.SearchRecord> = []
     for (u, said) in units {
         let was = f.around.search_records.find({ h => h.unit == u }) ?? core.SearchRecord { unit: u }
@@ -320,7 +326,7 @@ fn held(f: store.TitleRecord, units: Vec<(core.UnitId, str)>) -> Vec<core.Search
     out
 }
 /// So many copies of something were no good that nothing more is fetched for a while. That is said once.
-fn tell_of_rest(f: store.TitleRecord, a: core.TitleState, now: u64) needs { native.Db, ChangeFeed } fails { native.DbError } {
+priv fn tell_of_rest(f: store.TitleRecord, a: core.TitleState, now: u64) needs { native.Db, ChangeFeed } fails { native.DbError } {
     if a.tried.is_empty() { return }
     let r = rest_in(f, a, now)
     let .Some(x) = r.longest else { return }
@@ -330,8 +336,8 @@ fn tell_of_rest(f: store.TitleRecord, a: core.TitleState, now: u64) needs { nati
     }
 }
 /// The units of a title that are wanted and rest, and the one of them that does so longest.
-struct PausedUnits { units: Vec<core.UnitId> = [], longest: Option<core.RetryPause> = .None }
-fn rest_in(f: store.TitleRecord, a: core.TitleState, now: u64) -> PausedUnits {
+priv struct PausedUnits { priv units: Vec<core.UnitId> = [], priv longest: Option<core.RetryPause> = .None }
+priv fn rest_in(f: store.TitleRecord, a: core.TitleState, now: u64) -> PausedUnits {
     let out = PausedUnits {}
     for u in f.units {
         let .Some(r) = core.resting(f.title, u, a, now) else { continue }
@@ -343,7 +349,7 @@ fn rest_in(f: store.TitleRecord, a: core.TitleState, now: u64) -> PausedUnits {
 }
 /// Whose turn is still to come after some of the line was filled. What was good and is not any more, because somebody was
 /// faster or its source has it no longer, is looked for as if nobody had looked before.
-fn turns_after(f: store.TitleRecord, units: Vec<core.UnitId>, left: Vec<core.UnitId>) -> Vec<core.SearchRecord> {
+priv fn turns_after(f: store.TitleRecord, units: Vec<core.UnitId>, left: Vec<core.UnitId>) -> Vec<core.SearchRecord> {
     let out: Vec<core.SearchRecord> = []
     for u in units {
         let was = f.around.search_records.find({ h => h.unit == u }) ?? core.SearchRecord { unit: u }
@@ -353,23 +359,23 @@ fn turns_after(f: store.TitleRecord, units: Vec<core.UnitId>, left: Vec<core.Uni
 }
 /// Whether something good for this unit is known without asking anybody: it waits for room, a download for it came to
 /// nothing a moment ago, or waits for a word from the owner, or that has just said what a name means.
-fn known_good(f: store.TitleRecord, u: core.UnitId, now: u64) -> bool {
+priv fn known_good(f: store.TitleRecord, u: core.UnitId, now: u64) -> bool {
     let .Some(h) = f.around.search_records.find({ h => h.unit == u }) else { return false }
     if f.around.downloads.any({ o => o.is_live() && o.units.contains(u) && (o.is_locked() || o.is_asking()) }) { return true }
     h.turn || h.looked == 0 || core.failed_since(h, core.failed_at(f.around.tried, u))
 }
 
 /// One unit somebody is waiting for. `again`: it is here, and the owner wants another copy.
-@derive(Copy) struct Wanted { unit: core.UnitId, urgency: arrtery.Urgency, again: bool }
-struct Purpose { all: Vec<Wanted> }
-fn Purpose.is_empty(p: Purpose) -> bool { p.all.is_empty() }
-fn Purpose.units(p: Purpose) -> Vec<core.UnitId> { p.all.map({ w => w.unit }) }
-fn Purpose.of(p: Purpose, u: core.UnitId) -> Option<Wanted> { p.all.find({ w => w.unit == u }) }
-fn Purpose.only(p: Purpose, fits: |arrtery.Urgency| -> bool from { fits }) -> Purpose { Purpose { all: p.all.filter({ w => fits(w.urgency) }) } }
-fn Purpose.among(p: Purpose, some: Vec<core.UnitId>) -> Purpose { Purpose { all: p.all.filter({ w => some.contains(w.unit) }) } }
+@derive(Copy) priv struct Wanted { priv unit: core.UnitId, priv urgency: arrtery.Urgency, priv again: bool }
+pub struct Purpose { pub all: Vec<Wanted> }
+priv fn Purpose.is_empty(p: Purpose) -> bool { p.all.is_empty() }
+pub fn Purpose.units(p: Purpose) -> Vec<core.UnitId> { p.all.map({ w => w.unit }) }
+pub fn Purpose.of(p: Purpose, u: core.UnitId) -> Option<Wanted> { p.all.find({ w => w.unit == u }) }
+pub fn Purpose.only(p: Purpose, fits: arrtery.Urgency -> bool from { fits }) -> Purpose { Purpose { all: p.all.filter({ w => fits(w.urgency) }) } }
+priv fn Purpose.among(p: Purpose, some: Vec<core.UnitId>) -> Purpose { Purpose { all: p.all.filter({ w => some.contains(w.unit) }) } }
 
 /// Everything of a title that is looked for now, and how much each matters.
-fn purpose(f: store.TitleRecord, a: core.TitleState, now: u64) -> Purpose {
+priv fn purpose(f: store.TitleRecord, a: core.TitleState, now: u64) -> Purpose {
     let needed = core.needed(f.title, f.units, a, now)
     let first: Option<u32> = .None
     for u in f.units {
@@ -385,9 +391,9 @@ fn purpose(f: store.TitleRecord, a: core.TitleState, now: u64) -> Purpose {
     p
 }
 /// Whether a copy of it can be seen. While the only one cannot, nothing is fetched in its place: rule 3.
-fn is_in_sight(a: core.TitleState, u: core.UnitId) -> bool { a.files.any({ f => f.units.contains(u) && !f.suspect() && !a.away.contains(f.place.root) }) }
+priv fn is_in_sight(a: core.TitleState, u: core.UnitId) -> bool { a.files.any({ f => f.units.contains(u) && !f.suspect() && !a.away.contains(f.place.root) }) }
 /// When something about this title changes though nobody writes anything.
-fn next_moment(f: store.TitleRecord, a: core.TitleState, now: u64) -> u64 {
+priv fn next_moment(f: store.TitleRecord, a: core.TitleState, now: u64) -> u64 {
     let next = now + 6 * 3_600
     for u in f.units {
         let s = core.status(f.title, u, a, now)
@@ -397,18 +403,18 @@ fn next_moment(f: store.TitleRecord, a: core.TitleState, now: u64) -> u64 {
     next
 }
 /// The downloaders, each with the room there is in its line for this title.
-fn lines_for(downloader_statuses: Vec<core.DownloaderStatus>, t: core.TitleId, tonight: bool) -> Vec<core.DownloaderStatus> needs { core.DownloadStore } fails { arrtery.Problem } {
+priv fn lines_for(downloader_statuses: Vec<core.DownloaderStatus>, t: core.TitleId, tonight: bool) -> Vec<core.DownloaderStatus> needs { core.DownloadStore } fails { arrtery.Problem } {
     let waiting = core.DownloadStore.running(.None)?.filter({ o => o.stage == .Asked && (!tonight || o.urgency == .Now) })
     let line = if tonight { LINE_TONIGHT } else { LINE }
     downloader_statuses.map({ d => {
         let there = waiting.filter({ o => o.downloader == d.id })
         let mine = there.count({ o => o.title == t })
-        core.DownloaderStatus { room: std.num.min(line - std.num.min(line, there.len()), LINE_EACH - std.num.min(LINE_EACH, mine)), ..d.clone() }
+        core.DownloaderStatus { room: std.num.min(line.saturating_sub(there.len()), LINE_EACH.saturating_sub(mine)), ..d.clone() }
     } })
 }
 
 /// All that deciding needs to know about one title.
-fn context_of(f: store.TitleRecord, a: core.TitleState, all: Vec<store.SavedConnection>, p: Purpose, now: u64) -> core.SearchContext needs { native.Db, Roots } fails { native.DbError } {
+priv fn context_of(f: store.TitleRecord, a: core.TitleState, all: Vec<store.SavedConnection>, p: Purpose, now: u64) -> core.SearchContext needs { native.Db, Roots } fails { native.DbError } {
     let kind = f.title.name.kind
     let early: Vec<core.UnitId> = []
     for u in f.units { if core.sought_from(f.title, u, f.around.requests) == .Some(0) { early.push(u.id) } }
@@ -419,7 +425,7 @@ fn context_of(f: store.TitleRecord, a: core.TitleState, all: Vec<store.SavedConn
     }
 }
 /// What the names of posts mean for a title.
-fn matcher_of(f: store.TitleRecord) -> core.NameMatcher needs { native.Db } fails { native.DbError } {
+priv fn matcher_of(f: store.TitleRecord) -> core.NameMatcher needs { native.Db } fails { native.DbError } {
     let others: Vec<core.TitleUnits> = []
     let near = store.titles_like(f.title.name.kind, f.title.name.title)?.filter({ t => t != f.title.id }).map({ t => t.n })
     if !near.is_empty() { for o in store.title_records(.These { ids: near })? { others.push(core.TitleUnits { title: o.title.clone(), units: o.units.clone() }) } }
@@ -428,37 +434,37 @@ fn matcher_of(f: store.TitleRecord) -> core.NameMatcher needs { native.Db } fail
 }
 /// How those who post a show count its episodes, from every name of theirs that is known now. It is kept, so that the next
 /// name they write, and the files in what they made, are read the same way.
-fn listen_to(f: store.TitleRecord) needs { native.Db, OfferCache, Now } fails { native.DbError } {
+priv fn listen_to(f: store.TitleRecord) needs { native.Db, OfferCache, Now } fails { native.DbError } {
     if f.title.name.kind == .Film { return }
     let before = store.ways_heard(f.title.id)?
     let names = OfferCache.of(f.title.id.n, Now.seconds()).map({ o => (o.offer.title.clone(), o.offer.posted) })
     store.keep_ways_heard(f.title.id, before, matcher_of(f)?.listen(names, before))?
 }
-fn candidates_in(held: Vec<Offered>, l: core.NameMatcher) -> Vec<core.Candidate> {
+priv fn candidates_in(held: Vec<Offered>, l: core.NameMatcher) -> Vec<core.Candidate> {
     held.map({ o => core.Candidate { source: o.source, offer: o.offer.clone(), read: l.read(o.offer.title, o.offer.posted) } })
 }
 
 /// Also tells the pages that show all copies of one of these.
-fn ring_offers(units: Vec<core.UnitId>, words: Vec<str>) needs { ChangeFeed } {
+priv fn ring_offers(units: Vec<core.UnitId>, words: Vec<str>) needs { ChangeFeed } {
     let all = words.clone()
     for u in units { all.push("offers:${u.n}") }
     ChangeFeed.changed(all)
 }
 /// `would`: the downloads there would be if arrtery did more than look. Whoever gets them writes them down (`would_search_records`) and says so.
-struct SearchOutcome { placed: core.StartedDownloads, verdicts: Vec<core.Verdict>, candidates: Vec<core.Candidate>, units: Vec<core.UnitId> = [], would: Vec<core.Download> = [] }
+priv struct SearchOutcome { priv placed: core.StartedDownloads, priv verdicts: Vec<core.Verdict>, priv candidates: Vec<core.Candidate>, priv units: Vec<core.UnitId> = [], priv would: Vec<core.Download> = [] }
 /// Downloads the best of what is known. `units` are those that are on their way now.
-fn download_from(b: core.SearchContext, held: Vec<Offered>, f: store.TitleRecord) -> SearchOutcome needs { Seeking } fails { native.DbError, arrtery.Problem } {
-    let known = held.filter({ o => b.sources.contains(o.source) })
+priv fn download_from(context: core.SearchContext, held: Vec<Offered>, f: store.TitleRecord) -> SearchOutcome needs { core.ReleaseMarks, digest.C, Seeking } fails { native.DbError, arrtery.Problem } {
+    let known = held.filter({ o => context.sources.contains(o.source) })
     let candidates = candidates_in(known, matcher_of(f)?)
-    let verdicts = core.decide(b, candidates)
+    let verdicts = core.decide(context, candidates)
     // Something good is there. Before it is ordered somebody looks whether it came into the folder in another way meanwhile. That
     // takes a moment, and whoever does it calls us.
     let good: Vec<core.UnitId> = []
-    for v in verdicts { if v.good() && !v.replaces { for u in v.units { if (b.needed.contains(u) || b.again.contains(u)) && !good.contains(u) { good.push(u) } } } }
+    for v in verdicts { if v.good() && !v.replaces { for u in v.units { if (context.needed.contains(u) || context.again.contains(u)) && !good.contains(u) { good.push(u) } } } }
     if !good.is_empty() && FolderChecks.ask(store.root_of(f.title.name.kind), f.title.id.n, Now.running()) != .Fine { return SearchOutcome { placed: core.StartedDownloads { left: good }, verdicts, candidates } }
-    let b = b.clone()
+    let b = context.clone()
     if FolderChecks.elsewhere(store.root_of(f.title.name.kind), f.title.id.n) is .Some(room) {
-        let coming = 0u64
+        let coming: u64 = 0
         for o in f.around.downloads { if o.is_live() { coming = std.u64.saturating_add(coming, o.bytes) } }
         b.space = .Some(core.Space { free: room.free, total: room.total, coming, apart: true })
     }
@@ -482,9 +488,9 @@ fn download_from(b: core.SearchContext, held: Vec<Offered>, f: store.TitleRecord
 
 // ---- asking
 
-struct Ask { source: core.ConnectionId, query: arrtery.Query, after: str }
-struct SourceAnswer { ask: Ask, page: Option<arrtery.Page> = .None, problem: Option<arrtery.Problem> = .None }
-fn ask_one(a: Ask) -> SourceAnswer needs { core.Sources } {
+priv struct Ask { priv source: core.ConnectionId, priv query: arrtery.Query, priv after: str }
+priv struct SourceAnswer { priv ask: Ask, priv page: Option<arrtery.Page> = .None, priv problem: Option<arrtery.Problem> = .None }
+priv fn ask_one(a: Ask) -> SourceAnswer needs { core.Sources } {
     match (try core.Sources.find(a.source, a.query, a.after)) {
         .Ok(p) => SourceAnswer { ask: a.clone(), page: .Some(p) }
         .Err(s) => SourceAnswer { ask: a.clone(), problem: .Some(s) }
@@ -492,7 +498,7 @@ fn ask_one(a: Ask) -> SourceAnswer needs { core.Sources } {
 }
 
 /// Puts one search to its sources, all of them at once, and downloads what is best. False: none of them answered.
-fn search(q: core.Search, ab: store.SummaryContext, all: Vec<store.SavedConnection>) -> bool needs { Seeking } fails { native.DbError, arrtery.Problem } {
+priv fn search(q: core.Search, ab: store.SummaryContext, all: Vec<store.SavedConnection>) -> bool needs { core.ReleaseMarks, digest.C, Seeking } fails { native.DbError, arrtery.Problem } {
     let id = q.title.n
     let asks: Vec<Ask> = []
     for s in q.sources { for x in q.queries { asks.push(Ask { source: s, query: x.clone(), after: "" }) } }
@@ -501,7 +507,10 @@ fn search(q: core.Search, ab: store.SummaryContext, all: Vec<store.SavedConnecti
         let heard = std.tasks.par_map(asks, { a => ask_one(a) })
         asks = []
         for h in heard {
-            let .Some(p) = h.page else { silent = true; continue }
+            let .Some(p) = h.page else {
+                silent = true
+                continue
+            }
             answered = true
             OfferCache.add(id, p.offers.map({ o => Offered { source: h.ask.source, offer: o.clone(), at: Now.seconds() } }))
             if p.more != "" { asks.push(Ask { after: p.more.clone(), ..h.ask.clone() }) }
@@ -538,8 +547,14 @@ fn search(q: core.Search, ab: store.SummaryContext, all: Vec<store.SavedConnecti
         let since = core.hunted_since(f.title, u, f.around.requests) ?? was.looked
         let x = core.finding(b, o.candidates, o.verdicts, u.id)
         let h = was.after(since, x.found, x.asks, core.look_done(f.around.tried, u.id, now))
-        if o.units.contains(u.id) || !p.units().contains(u.id) { search_records.push(h); continue }
-        if o.would.find({ w => w.units.contains(u.id) }) is .Some(w) { search_records.push(as_would(h, w, a.names)); continue }
+        if o.units.contains(u.id) || !p.units().contains(u.id) {
+            search_records.push(h)
+            continue
+        }
+        if o.would.find({ w => w.units.contains(u.id) }) is .Some(w) {
+            search_records.push(describe_dry_run(h, w, a.names))
+            continue
+        }
         if x.good { h = waiting_search_record(h, o.placed, a, u.id, now) } else {
             h.said = x.said
             h.until = x.until
@@ -559,7 +574,7 @@ fn search(q: core.Search, ab: store.SummaryContext, all: Vec<store.SavedConnecti
     if o.placed.downloads.is_empty() { ring_offers(q.units, ["downloads", "title:$id"]) }
     true
 }
-fn has_enough(f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedConnection>, q: core.Search) -> bool needs { Seeking } fails { native.DbError } {
+priv fn has_enough(f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedConnection>, q: core.Search) -> bool needs { core.ReleaseMarks, digest.C, Seeking } fails { native.DbError } {
     let now = Now.seconds()
     let a = ab.around(f.title.name.kind, f.around)
     let b = context_of(f, a, all, purpose(f, a, now).among(q.units), now)?
@@ -568,7 +583,7 @@ fn has_enough(f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.Sav
     q.units.all({ u => core.is_enough(candidates, verdicts, u) })
 }
 /// Something good is there and was not ordered. Why, and what happens next.
-fn waiting_search_record(h: core.SearchRecord, placed: core.StartedDownloads, a: core.TitleState, u: core.UnitId, now: u64) -> core.SearchRecord {
+priv fn waiting_search_record(h: core.SearchRecord, placed: core.StartedDownloads, a: core.TitleState, u: core.UnitId, now: u64) -> core.SearchRecord {
     if placed.left.contains(u) { return core.SearchRecord { turn: true, ..h.clone() } }
     if a.downloader_statuses.find({ d => !d.met }) is .Some(d) && !a.downloader_statuses.any({ x => x.met }) {
         return core.SearchRecord { turn: true, said: "Found, waiting for ${name_in(a.names, d.id)}", ..h.clone() }
@@ -576,13 +591,13 @@ fn waiting_search_record(h: core.SearchRecord, placed: core.StartedDownloads, a:
     let why = if placed.problems.get_view(0) is .Some(s) { s.said.clone() } else { "No longer available" }
     core.SearchRecord { said: why, until: now + 600, ..h.clone() }
 }
-fn name_in(names: Vec<arrtery.Pair>, c: core.ConnectionId) -> str { if names.find({ n => n.key == "${c.n}" }) is .Some(n) { n.value.clone() } else { "the downloader" } }
+priv fn name_in(names: Vec<arrtery.Pair>, c: core.ConnectionId) -> str { if names.find({ n => n.key == "${c.n}" }) is .Some(n) { n.value.clone() } else { "the downloader" } }
 
 // ---- what only the owner can say
 
 /// Nothing certain was found for these. If something is there that could be it, the owner is asked: once for all that the
 /// same people write, and about one name at a time.
-fn ask_about(f: store.TitleRecord, o: SearchOutcome, open: Vec<core.UnitId>, now: u64) needs { Seeking } fails { native.DbError } {
+priv fn ask_about(f: store.TitleRecord, o: SearchOutcome, open: Vec<core.UnitId>, now: u64) needs { Seeking } fails { native.DbError } {
     if open.is_empty() { return }
     let asked = store.unsure_names(f.title.id)?.map({ x => x.name.clone() })
     let crews = asked.map({ n => core.crew_of(n) })
@@ -612,14 +627,14 @@ fn ask_about(f: store.TitleRecord, o: SearchOutcome, open: Vec<core.UnitId>, now
     ChangeFeed.changed(["questions", "titles", "title:${f.title.id.n}", "news"])
 }
 /// Each unit a name could mean, the likeliest first. One that holds several is one answer all the same.
-fn meanings(f: store.TitleRecord, c: core.Candidate) -> Vec<core.UnitId> {
+priv fn meanings(f: store.TitleRecord, c: core.Candidate) -> Vec<core.UnitId> {
     let out = c.read.units.clone()
     let k = core.known_here(core.TitleUnits { title: f.title.clone(), units: f.units.clone() })
     for g in core.could_be(k, f.title.id, parse.read(c.offer.title)) { for u in g { if !out.contains(u) { out.push(u) } } }
     out
 }
 /// Questions about posts that nobody waits for any more.
-fn forget_answered(f: store.TitleRecord, p: Purpose) needs { native.Db, ChangeFeed } fails { native.DbError } {
+priv fn forget_answered(f: store.TitleRecord, p: Purpose) needs { native.Db, ChangeFeed } fails { native.DbError } {
     let units = p.units()
     let over = store.unsure_names(f.title.id)?.filter({ x => !x.name.contains("/") && !x.could_be.any({ u => units.contains(u) }) }).map({ x => x.name.clone() })
     if over.is_empty() { return }
@@ -631,7 +646,7 @@ fn forget_answered(f: store.TitleRecord, p: Purpose) needs { native.Db, ChangeFe
 
 /// What is known about a title may have a better copy of something that is here. It is only suggested, unless the owner
 /// said once that arrtery may trade copies by itself.
-fn improve(f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u64) needs { Seeking } fails { native.DbError, arrtery.Problem } {
+priv fn improve(f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u64) needs { core.ReleaseMarks, digest.C, Seeking } fails { native.DbError, arrtery.Problem } {
     if f.around.files.is_empty() || f.removed { return }
     let a = ab.around(f.title.name.kind, f.around)
     let b = context_of(f, a, all, Purpose { all: [] }, now)?
@@ -668,7 +683,7 @@ fn improve(f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedC
     }
     if new { ChangeFeed.changed(["suggestions"]) }
 }
-fn why_better(instead: Vec<core.ReplacedFile>, c: core.Candidate) -> str {
+priv fn why_better(instead: Vec<core.ReplacedFile>, c: core.Candidate) -> str {
     let old: Option<core.Resolution> = if instead.get_view(0) is .Some(x) { x.resolution } else { .None }
     if old == c.read.resolution { "Repaired version" } else { "" }
 }
@@ -677,7 +692,7 @@ fn why_better(instead: Vec<core.ReplacedFile>, c: core.Candidate) -> str {
 
 /// Finds out whose the new offers are. A name is first compared loosely with all titles there are, and only those that it
 /// could be about read it properly.
-fn sort_new(now: u64) needs { native.Db, OfferCache, Now } fails { native.DbError } {
+priv fn sort_new(now: u64) needs { native.Db, OfferCache, Now } fails { native.DbError } {
     let new = OfferCache.take_new()
     if new.is_empty() { return }
     let names = store.all_names()?.map({ c => (c.title, squashed(c.words)) }).filter({ n => n.1 != "" })
@@ -696,28 +711,28 @@ fn sort_new(now: u64) needs { native.Db, OfferCache, Now } fails { native.DbErro
     for id in piles.keys_view() {
         let .Some(f) = store.title_record(core.TitleId { n: id })? else { continue }
         let l = matcher_of(f)?
-        let mine = (piles.get_cloned(id) ?? []).filter({ o => !(l.read(o.offer.title, o.offer.posted).sure is .No { .. }) })
+        let mine = (piles.get_cloned(id) ?? []).filter({ o => !(l.read(o.offer.title, o.offer.posted).sure is .No) })
         if mine.is_empty() { continue }
         OfferCache.add(id, mine)
         listen_to(f)?
         OfferCache.freshen(id)
     }
 }
-fn squashed(words: str) -> str { std.text.join(words.split(" ").filter({ w => !(w is "the" | "a" | "an" | "and") }), "") }
+priv fn squashed(words: str) -> str { std.text.join(words.split(" ").filter({ w => !(w is "the" | "a" | "an" | "and") }), "") }
 
 /// Questions about posts of titles for which nothing is looked for any more.
-fn drop_idle_questions(sought: Vec<store.WantedTitle>) needs { native.Db, ChangeFeed } fails { native.DbError } {
+priv fn drop_idle_questions(sought: Vec<store.WantedTitle>) needs { native.Db, ChangeFeed } fails { native.DbError } {
     let idle = store.asked_names()?.filter({ a => !a.name.contains("/") && !sought.any({ t => t.id == a.title.n }) })
     for a in idle { store.drop_names(a.title, [a.name.clone()])? }
     if !idle.is_empty() { ChangeFeed.changed(["questions"]) }
 }
 
 /// How long a picked copy waits before its source is asked for it again, after each time that nobody was to blame.
-const PICK_GAPS: [u64; 7] = [60, 300, 900, 1_800, 3_600, 10_800, 21_600]
-const PICK_KEPT: u64 = 30 * 86_400
+priv const PICK_GAPS: [u64; 7] = [60, 300, 900, 1_800, 3_600, 10_800, 21_600]
+priv const PICK_KEPT: u64 = 30 * 86_400
 
 /// Downloads what the owner picked. Answers in how many seconds to come back for what has to wait.
-fn take_picks(ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u64) -> u64 needs { Seeking } fails { native.DbError } {
+priv fn take_picks(ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u64) -> u64 needs { core.ReleaseMarks, digest.C, Seeking } fails { native.DbError } {
     let wait: u64 = 3_600
     // They are kept until it may.
     if DryRun.only() { return wait }
@@ -732,8 +747,14 @@ fn take_picks(ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u6
             wait = std.num.min(wait, p.next - now)
             continue
         }
-        let .Some(f) = store.title_record(p.title)? else { store.drop_pick(p.id)?; continue }
-        if f.removed { store.drop_pick(p.id)?; continue }
+        let .Some(f) = store.title_record(p.title)? else {
+            store.drop_pick(p.id)?
+            continue
+        }
+        if f.removed {
+            store.drop_pick(p.id)?
+            continue
+        }
         let units = p.units.filter({ u => f.units.any({ x => x.id == u }) })
         let r = if units.is_empty() { PickResult { gone: "No longer in the episode list" } } else { take_pick(p, units, f, ab, all, now)? }
         if r.stopping { return wait }
@@ -757,9 +778,9 @@ fn take_picks(ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u6
     wait
 }
 /// `gone`: why it can never be had. `waits`: why not now, and `until`: when that is over. All empty: it is ordered.
-struct PickResult { gone: str = "", waits: str = "", until: u64 = 0, stopping: bool = false }
+priv struct PickResult { priv gone: str = "", priv waits: str = "", priv until: u64 = 0, priv stopping: bool = false }
 /// At the source it was found at, and then at any other that lists the very same upload.
-fn take_pick(p: store.Pick, units: Vec<core.UnitId>, f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u64) -> PickResult needs { Seeking } fails { native.DbError } {
+priv fn take_pick(p: store.Pick, units: Vec<core.UnitId>, f: store.TitleRecord, ab: store.SummaryContext, all: Vec<store.SavedConnection>, now: u64) -> PickResult needs { core.ReleaseMarks, digest.C, Seeking } fails { native.DbError } {
     let a = ab.around(f.title.name.kind, f.around)
     let b = context_of(f, a, [], Purpose { all: [] }, now)?
     let read = matcher_of(f)?.read(p.offer.title, p.offer.posted)
@@ -797,17 +818,17 @@ fn take_pick(p: store.Pick, units: Vec<core.UnitId>, f: store.TitleRecord, ab: s
     r
 }
 /// The same name, and the same size but for ways of counting.
-fn is_same_upload(a: arrtery.Offer, b: arrtery.Offer) -> bool {
+priv fn is_same_upload(a: arrtery.Offer, b: arrtery.Offer) -> bool {
     let (small, large) = (std.num.min(a.bytes, b.bytes), std.num.max(a.bytes, b.bytes))
     a.kind == b.kind && core.same_text(a.title, b.title) && (small == 0 || large - small <= large / 50)
 }
 
 // ---- a look that somebody watches
 
-const SEARCH_ONE: str = "search one"
+priv const SEARCH_ONE: str = "search one"
 
 /// Fills the page on which the owner chooses for themselves, as fast as the sources answer.
-pub fn fill_pages() needs { Seeking } {
+priv fn fill_pages() needs { Seeking } {
     while TaskSignals.rest(SEARCH_ONE, 60_000) {
         while OfferCache.next_look() is .Some(unit) {
             if !TaskSignals.open() { return }
@@ -823,7 +844,7 @@ pub fn fill_pages() needs { Seeking } {
     }
 }
 /// Answers why nobody could say anything, if that is so.
-fn look_for_page(unit: core.UnitId) -> Option<arrtery.Problem> needs { Seeking } fails { native.DbError } {
+priv fn look_for_page(unit: core.UnitId) -> Option<arrtery.Problem> needs { Seeking } fails { native.DbError } {
     let .Some(t) = store.title_of(unit)? else { return .None }
     let .Some(f) = store.title_record(t)? else { return .None }
     let .Some(u) = f.units.find({ x => x.id == unit }) else { return .None }
@@ -844,13 +865,16 @@ fn look_for_page(unit: core.UnitId) -> Option<arrtery.Problem> needs { Seeking }
     for s in problems { if s is .Some(x) { return .Some(x.clone()) } }
     all[0].connection.problem.clone()
 }
-fn fill_from(source: core.ConnectionId, title: u64, unit: u64, queries: Vec<arrtery.Query>) -> Option<arrtery.Problem> needs { core.Sources, Fetching, ChangeFeed, Now } {
+priv fn fill_from(source: core.ConnectionId, title: u64, unit: u64, queries: Vec<arrtery.Query>) -> Option<arrtery.Problem> needs { core.Sources, Fetching, ChangeFeed, Now } {
     let problem: Option<arrtery.Problem> = .None
     let answered = false
     for q in queries {
         let after = ""
         for _ in 0..PAGES {
-            let p = core.Sources.find(source, q, after) catch { s => { problem = .Some(s); break } }
+            let p = core.Sources.find(source, q, after) catch { s => {
+                problem = .Some(s)
+                break
+            } }
             answered = true
             OfferCache.add(title, p.offers.map({ o => Offered { source, offer: o.clone(), at: Now.seconds() } }))
             ChangeFeed.changed(["offers:$unit"])

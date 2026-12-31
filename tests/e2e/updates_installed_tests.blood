@@ -1,38 +1,41 @@
 /// Updating an installed copy against mock downloads.
 namespace tests
 
-fn installed_copy(page: str = "page") needs { Effects } {
+priv fn installed_copy(page: str = "page") needs { Effects } {
     start_mock([])
     prepare_install(page)
     Server.start()
     owner()
-    if page == "app" { let _ = post("/api/setup/step", "{at: done}"); return }
+    if page == "app" {
+        let _ = post("/api/setup/step", "{at: done}")
+        return
+    }
     knows_films()
     Usenet.takes(1)
     let _ = choose_folders()
     for part in ["newznab", "sabnzbd"] { TestEnv.note("id $part", "${connect(part, "{}")}") }
 }
-fn check_link(v: str) needs { Effects } {
+priv fn check_link(v: str) needs { Effects } {
     assert (std.sys.Fs.resolve(install_link()) ?? "") == "${release_dir(v)}/arrtery"
 }
-fn only_release(v: str) needs { Effects } {
+priv fn only_release(v: str) needs { Effects } {
     check_link(v)
     assert names_in(install_base()) == [name_of(release_dir(v))]
     assert !exists(update_record())
 }
-fn unchanged_install() needs { Effects } {
+priv fn unchanged_install() needs { Effects } {
     assert running_version() == our_version()
     assert update_status().is_null("progress")
     only_release(our_version())
     assert db_number(sql"PRAGMA user_version") == 1
 }
-fn update_failure() -> Json needs { Effects } { patiently { => update_status().at("failed") } }
-fn failed_update(words: [str]) needs { Effects } {
-    let failure = eventually("an update failure", 60) { => update_failure() }
-    for word in words { it_says(failure.text("said"), word) }
+priv fn update_failure() -> Json needs { Effects } { patiently { => update_status().at("failed") } }
+priv fn failed_update(words: [str]) needs { Effects } {
+    let failure = expect_eventually("an update failure", 60) { => update_failure() }
+    for word in words { assert_contains(failure.text("said"), word) }
     unchanged_install()
 }
-fn before_update() -> Vec<str> needs { Effects } {
+priv fn before_update() -> Vec<str> needs { Effects } {
     names_in("${home()}/backups").filter({ n => n.contains("before-${next_version()}") }).map({ n => "${home()}/backups/$n" })
 }
 
@@ -53,27 +56,27 @@ test "an update replaces the program in place and keeps the household" { provide
     proven()
     only_release(next_version())
     assert call(Server.port(), Ask { path: "/" }).text().contains("arrtery ${next_version()}")
-    let _ = eventually("the news of the update", 20) { => news().contains("arrtery updated to ${next_version()}") }
+    let _ = expect_eventually("the news of the update", 20) { => news().contains("arrtery updated to ${next_version()}") }
     assert update_status().show("version | newest | failed | progress") == "${next_version()} | null | null | null"
     if before != 0 {
-        let _ = eventually("the open files to close", 20) { => names_in(fds).len() <= before + 4 }
-        let _ = run_well(program(["node", "-e", "const mask=require('node:fs').readFileSync('/proc/$pid/status','utf8').match(/^SigIgn:\\s+([0-9a-f]+)/m)[1]; if(BigInt('0x'+mask)&(1n<<14n))process.exit(1)"], []))
+        let _ = expect_eventually("the open files to close", 20) { => names_in(fds).len() <= before + 4 }
+        let _ = expect_success(program(["node", "-e", "const mask=require('node:fs').readFileSync('/proc/$pid/status','utf8').match(/^SigIgn:\\s+([0-9a-f]+)/m)[1]; if(BigInt('0x'+mask)&(1n<<14n))process.exit(1)"], []))
     }
     let kept = before_update()
     assert kept.len() == 1 && db_number_in(kept[0], sql"PRAGMA user_version") == 1
     Server.restart_gently()
     assert running_version() == next_version()
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "only the signed in owner may install the newest release" { provide { TestEnv.Set } {
     installed_copy()
     publish_update()
-    assert refused(409, "POST", "/api/updates", update_body()).text("code") == "not_the_newest"
+    assert expect_refusal(409, "POST", "/api/updates", update_body()).text("code") == "not_the_newest"
     assert asked("github", "").is_empty()
     offered_update()
     for v in ["99.0.0", our_version(), "../../x", ""] {
-        assert refused(409, "POST", "/api/updates", "{version: '$v'}").text("code") == "not_the_newest"
+        assert expect_refusal(409, "POST", "/api/updates", "{version: '$v'}").text("code") == "not_the_newest"
     }
     let script = with_key(post("/api/keys", "{name: Script}").text("key"))
     let denied = script.ask("POST", "/api/updates", update_body())
@@ -109,7 +112,11 @@ test "a signed release is required when a public key is configured" { provide { 
     offer_release()
     start_update()
     failed_update(["404"])
-    for how in ["bad", "changed"] { publish_update(how); start_update(); failed_update(["valid signature"]) }
+    for how in ["bad", "changed"] {
+        publish_update(how)
+        start_update()
+        failed_update(["valid signature"])
+    }
     publish_update("signed")
     start_update()
     upgraded()
@@ -121,6 +128,7 @@ test "a release download survives two short interruptions" { provide { TestEnv.S
     let _ = mock_set("trouble", "{service: github, how: error, times: 2, after: 3}")
     start_update()
     upgraded()
+    assert running_version() == next_version()
 } }
 test "a release download can be retried after losing the connection" { provide { TestEnv.Set } {
     installed_copy()
@@ -149,7 +157,7 @@ test "an update that cannot make its backup leaves the program running" { provid
     write_text(backups, "")
     let pid = Server.pid()
     start_update()
-    let trouble = eventually("the backup failure", 60) { => update_failure() }
+    let trouble = expect_eventually("the backup failure", 60) { => update_failure() }
     assert trouble.text("said").contains("backups")
     assert Server.pid() == pid && running_version() == our_version()
     assert db_number(sql"PRAGMA user_version") == 1
@@ -188,12 +196,12 @@ test "an update waits for a file being moved between disks" { provide { TestEnv.
     let _ = new_post("kettle-and-co", "Kettle.and.Co.S01E01.720p.WEB-DL.H.264-SMALL", "{group: SMALL, units: ['kettle-and-co/s01e01'], resolution: 720, bytes: 230000000}")
     offer_release()
     let id = ask_for_with("kettle-and-co", "{monitor: none}")
-    let _ = eventually("the episodes", 30) { => !units(id).is_empty() }
+    let _ = expect_eventually("the episodes", 30) { => !units(id).is_empty() }
     Server.inject(["apart", "slow 6000"])
     monitor(id, "{monitor: unit, unit: ${unit(id, "1x01").text("id")}}")
-    let _ = eventually("the copy to begin", 60) { => Server.passed().contains("before disk.copy") }
+    let _ = expect_eventually("the copy to begin", 60) { => Server.passed().contains("before disk.copy") }
     start_update()
-    let _ = eventually_every(50, "the update to wait for the copy", 30) { => update_status().at("progress").whole() == json("{step: waiting, percent: null, files: 1}").whole() }
+    let _ = expect_eventually_every(50, "the update to wait for the copy", 30) { => update_status().at("progress").whole() == json("{step: waiting, percent: null, files: 1}").whole() }
     Server.inject(["apart"])
     upgraded()
     let _ = ready(id, "1x01")
@@ -204,7 +212,7 @@ test "a download continues after an update" { provide { TestEnv.Set } {
     installed_copy()
     Usenet.takes(600)
     let id = ask_for("copperwing")
-    let _ = eventually("the download to start", 60) { => status_of_film(id) == "fetching" }
+    let _ = expect_eventually("the download to start", 60) { => status_of_film(id) == "fetching" }
     offer_release()
     start_update()
     upgraded()
@@ -221,14 +229,14 @@ test "an update keeps Dry run on" { provide { TestEnv.Set } {
     proven()
     assert get("/api/dry-run").is("only")
 } }
-fn consistent_version() -> str needs { Effects } {
+priv fn consistent_version() -> str needs { Effects } {
     let v = running_version()
     assert v == our_version() || v == next_version()
     assert db_number(sql"PRAGMA user_version") == (if v == our_version() { 1 } else { 2 })
     assert db_texts(sql"PRAGMA quick_check") == ["ok"]
     assert get("/api/owner").text("name") == "rowan"
     check_link(v)
-    let _ = eventually("the staging folder to go", 30) { => !exists("${install_base()}/.update") }
+    let _ = expect_eventually("the staging folder to go", 30) { => !exists("${install_base()}/.update") }
     v
 }
 test "power is lost at each step of the update" { provide { TestEnv.Set } {
@@ -244,10 +252,10 @@ test "power is lost at each step of the update" { provide { TestEnv.Set } {
     }
     proven()
 } }
-fn clear_test_db() needs { Effects } {
+priv fn clear_test_db() needs { Effects } {
     for f in names_in(home()) { if f.starts_with("arrtery.db") { remove("${home()}/$f") } }
 }
-fn reset_install_fixture(program: str) needs { Effects } {
+priv fn reset_install_fixture(program: str) needs { Effects } {
     Server.kill()
     if exists(update_record()) { remove(update_record()) }
     if !exists(release_dir(our_version())) {
@@ -294,13 +302,13 @@ test "a power cut at an arbitrary moment of updating leaves a whole installation
 @tag("app") test "the page of the new version appears after updating" { provide { TestEnv.Set } {
     installed_copy("app")
     publish_update("app")
-    play(["updating"])
+    verify_scenarios(["updating"])
     assert running_version() == next_version()
-    no_strangers()
+    assert_no_strangers()
 } }
 
 // Starting the next release by hand on the same data, as a container or installer does.
-fn manual_update() needs { Effects } {
+priv fn manual_update() needs { Effects } {
     start_mock([])
     let info = json(release_tool(["install", folder(), binary(), "page"]))
     TestEnv.note("current program", binary())
@@ -310,12 +318,12 @@ fn manual_update() needs { Effects } {
     Server.start()
     owner()
 }
-fn use_next() needs { Effects } { Server.is("${root()}/out/arrtery-next") }
-fn use_current() needs { Effects } { Server.is(TestEnv.noted("current program")) }
+priv fn use_next() needs { Effects } { Server.is("${root()}/out/arrtery-next") }
+priv fn use_current() needs { Effects } { Server.is(TestEnv.noted("current program")) }
 /// SQL content rather than file bytes. SQLite updates its own statistics on startup.
-fn db_content(path: str) -> str needs { Effects } {
+priv fn db_content(path: str) -> str needs { Effects } {
     let script = "import {DatabaseSync} from 'node:sqlite'; import {createHash} from 'node:crypto'; import {written} from '${root()}/tools/freeze_schema.ts'; const db=new DatabaseSync(process.argv[1],{readOnly:true}); console.log(db.prepare('PRAGMA user_version').get().user_version,createHash('sha256').update(written(db,'\\0')).digest('hex'))"
-    run_well(program(["node", "--input-type=module", "-e", script, path.clone()], [])).trim()
+    expect_success(program(["node", "--input-type=module", "-e", script, path.clone()], [])).trim()
 }
 
 test "a new release upgrades the database and an older program leaves it alone" { provide { TestEnv.Set } {
@@ -387,14 +395,14 @@ test "power loss during a database upgrade leaves a whole database" { provide { 
     // Under load all 24 timed cuts can land before the commit. Also cut as soon as the backup
     // is in place and as soon as another reader sees the new schema.
     for previous in before_update() { remove(previous) }
-    for i in 0u64..26 {
+    for i in 0..26 {
         clear_test_db()
         copy(first, database())
         Server.begin()
         if i == 0 {
-            let _ = eventually_every(10, "the backup before the upgrade", 20) { => before_update().any({ path => path.ends_with(".db") }) }
+            let _ = expect_eventually_every(10, "the backup before the upgrade", 20) { => before_update().any({ path => path.ends_with(".db") }) }
         } else if i == 25 {
-            let _ = eventually_every(10, "the upgrade to commit", 20) { => db_number(sql"PRAGMA user_version") == 2 }
+            let _ = expect_eventually_every(10, "the upgrade to commit", 20) { => db_number(sql"PRAGMA user_version") == 2 }
         } else {
             rest((elapsed * (2 * i - 1) / 32).to_i64())
         }

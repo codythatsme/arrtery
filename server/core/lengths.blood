@@ -8,17 +8,17 @@ namespace core
 /// How long the videos of one season that are here run, or those of the whole show when there is no `season`: for each minute
 /// of the list so many thousandths of one, in order. Where the list says nothing (`listed` is false) it is thousandths of a
 /// minute for each episode.
-struct Pace { season: Option<u32>, listed: bool, runs: Vec<u64> }
+priv struct Pace { priv season: Option<u32>, priv listed: bool, priv runs: Vec<u64> }
 
 /// One among fewer videos than this may be a long first episode. So nothing gets more room because of them.
-const WITNESSES: u64 = 3
+priv const WITNESSES: u64 = 3
 
 /// What the list says of it, in minutes. 0: nothing. What it says of a usual episode is true of all but the specials.
-fn Unit.listed(u: Unit, t: Title) -> u64 { (if u.minutes > 0 || u.is_special() { u.minutes } else { t.minutes }).to_u64() }
-fn Unit.is_special(u: Unit) -> bool { u.season() == .Some(0) }
+pub fn Unit.listed(u: Unit, t: Title) -> u64 { (if u.minutes > 0 || u.is_special() { u.minutes } else { t.minutes }).to_u64() }
+priv fn Unit.is_special(u: Unit) -> bool { u.season() == .Some(0) }
 
 /// `units`: every unit of the title. `files`: the videos of it that are here. Those nobody has opened say nothing.
-fn paces_of(t: Title, units: Vec<Unit>, files: Vec<File>) -> Vec<Pace> {
+priv fn paces_of(t: Title, units: Vec<Unit>, files: Vec<File>) -> Vec<Pace> {
     let out: Vec<Pace> = []
     if t.name.kind == .Film { return out }
     let at: Map<u64, u64> = Map.new()
@@ -46,12 +46,12 @@ fn paces_of(t: Title, units: Vec<Unit>, files: Vec<File>) -> Vec<Pace> {
     for p in mut out { p.runs.sort() }
     out
 }
-fn put_pace(mut all: Vec<Pace>, season: Option<u32>, listed: bool, runs: u64) {
+priv fn put_pace(mut all: Vec<Pace>, season: Option<u32>, listed: bool, runs: u64) {
     if all.find_index({ p => p.season == season && p.listed == listed }) is .Some(i) { all[i].runs.push(runs) } else { all.push(Pace { season, listed, runs: [runs] }) }
 }
 
 /// How long it runs, from the shortest that is likely to the longest. `paces`: those of its title.
-fn Unit.likely(u: Unit, t: Title, paces: Vec<Pace>) -> Minutes {
+pub fn Unit.likely(u: Unit, t: Title, paces: Vec<Pace>) -> Minutes {
     let long = u.long(t)
     if t.name.kind == .Film { return long }
     // An hour on the list is often three quarters of one.
@@ -71,4 +71,4 @@ fn Unit.likely(u: Unit, t: Title, paces: Vec<Pace>) -> Minutes {
     Minutes { least: p.minutes(out, says), most: p.minutes(n - 1 - out, says) }
 }
 /// How long one runs of which the list says so many minutes, when it is like the `i`th of these.
-fn Pace.minutes(p: Pace, i: u64, says: u64) -> u64 { std.num.max((std.num.max(says, 1) * p.runs[i] + 500) / 1_000, 1) }
+priv fn Pace.minutes(p: Pace, i: u64, says: u64) -> u64 { std.num.max((std.num.max(says, 1) * p.runs[i] + 500) / 1_000, 1) }

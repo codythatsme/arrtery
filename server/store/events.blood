@@ -3,31 +3,31 @@
 namespace store
 
 pub struct Event {
-    at: u64
-    action: str
-    outcome: str
-    said: str
-    title: Option<u64> = .None
-    job: str = ""
-    trace: str = ""
-    duration_ms: Option<u64> = .None
+    pub at: u64
+    pub action: str
+    pub outcome: str
+    pub said: str
+    pub title: Option<u64> = .None
+    pub job: str = ""
+    pub trace: str = ""
+    pub duration_ms: Option<u64> = .None
 }
 
 pub fn record_operation(e: Event) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx => record_event(mut tx, e)? }?
 }
-pub fn record_event(mut tx: native.Tx, e: Event) -> bool needs { native.Db } fails { native.DbError } {
+priv fn record_event(mut tx: native.Tx, e: Event) -> bool needs { native.Db } fails { native.DbError } {
     insert_event(mut tx, "arrtery", .None, e)? > 0
 }
 /// Re-reading a page or retrying after a crash must never duplicate an imported event or notify anyone.
-pub fn import_event(mut tx: native.Tx, source: str, external_id: str, e: Event) -> bool needs { native.Db } fails { native.DbError } {
+priv fn import_event(mut tx: native.Tx, source: str, external_id: str, e: Event) -> bool needs { native.Db } fails { native.DbError } {
     if source == "arrtery" || source == "" || external_id == "" || !event_key(source) || !event_key(external_id) { return false }
     insert_event(mut tx, source, .Some(external_id.clone()), e)? > 0
 }
-fn event_key(s: str) -> bool {
+priv fn event_key(s: str) -> bool {
     s.len() <= 128 && std.text.skip_bytes(s, 0, { c => std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c) || c is '-' | '_' | '.' | ':' }) == s.len()
 }
-pub fn event_line(s: str) -> str {
+priv fn event_line(s: str) -> str {
     let line = ""
     for c in s.chars() {
         if line.len() > 508 { break }
@@ -36,7 +36,7 @@ pub fn event_line(s: str) -> str {
     if line.contains("://") || line.contains("\\") || line.contains(" /") || line.starts_with("/") { return "Details withheld" }
     line
 }
-fn insert_event(mut tx: native.Tx, source: str, external_id: Option<str>, e: Event) -> u64 needs { native.Db } fails { native.DbError } {
+priv fn insert_event(mut tx: native.Tx, source: str, external_id: Option<str>, e: Event) -> u64 needs { native.Db } fails { native.DbError } {
     if e.action == "" || !event_key(e.action) || !event_key(e.job) || !event_key(e.trace) { return 0 }
     if !(e.outcome is "started" | "success" | "failure" | "pending" | "cancelled" | "info") { return 0 }
     if e.at > 253_402_300_799 || (e.title ?? 0) > 9_000_000_000_000_000 || (e.duration_ms ?? 0) > 9_000_000_000_000_000 { return 0 }
@@ -48,27 +48,27 @@ fn insert_event(mut tx: native.Tx, source: str, external_id: Option<str>, e: Eve
     if done.id % 1024 == 0 { trim_events(mut tx, 100_000)? }
     done.id.to_u64()
 }
-fn trim_events(mut tx: native.Tx, keep: u64) needs { native.Db } fails { native.DbError } {
+priv fn trim_events(mut tx: native.Tx, keep: u64) needs { native.Db } fails { native.DbError } {
     tx.run(sql"DELETE FROM event WHERE external_id IS NULL AND id <= (SELECT id FROM event WHERE external_id IS NULL ORDER BY id DESC LIMIT 1 OFFSET $keep)")?
     let _ = tx.run(sql"DELETE FROM event WHERE external_id IS NOT NULL AND (at,id) <= (SELECT at,id FROM event WHERE external_id IS NOT NULL ORDER BY at DESC,id DESC LIMIT 1 OFFSET $keep)")?
 }
 
 @derive(sql.Row, std.Json, Eq, Show) pub struct HistoryEvent {
-    v: u64, id: u64, at: u64, action: str, outcome: str, source: str, said: str, title: Option<u64>
-    job: str, trace: str, duration_ms: Option<u64>, historical: bool
+    pub v: u64, pub id: u64, pub at: u64, pub action: str, pub outcome: str, pub source: str, pub said: str, pub title: Option<u64>
+    pub job: str, pub trace: str, pub duration_ms: Option<u64>, pub historical: bool
 }
 pub struct HistoryFilter {
-    id: Option<u64> = .None
-    title: Option<u64> = .None
-    action: str = ""
-    outcome: str = ""
-    source: str = ""
-    job: str = ""
-    trace: str = ""
-    q: str = ""
-    since: u64 = 0
-    until: Option<u64> = .None
-    before: Option<(u64, u64)> = .None
+    pub id: Option<u64> = .None
+    pub title: Option<u64> = .None
+    pub action: str = ""
+    pub outcome: str = ""
+    pub source: str = ""
+    pub job: str = ""
+    pub trace: str = ""
+    pub q: str = ""
+    pub since: u64 = 0
+    pub until: Option<u64> = .None
+    pub before: Option<(u64, u64)> = .None
 }
 
 pub fn history(f: HistoryFilter, most: u64) -> Vec<HistoryEvent> needs { native.Db } fails { native.DbError } {
@@ -90,7 +90,7 @@ pub fn history(f: HistoryFilter, most: u64) -> Vec<HistoryEvent> needs { native.
 }
 
 /// Keep titles searchable after removal, without storing a file or release name.
-fn title_event(mut tx: native.Tx, action: core.Action, title: u64, job: str, at: u64, pending: bool = false) needs { native.Db } fails { native.DbError } {
+priv fn title_event(mut tx: native.Tx, action: core.Action, title: u64, job: str, at: u64, pending: bool = false) needs { native.Db } fails { native.DbError } {
     let k = action.kind()
     let name = tx.value<str>(sql"SELECT coalesce((SELECT f.name FROM title t JOIN ${shown_facts()} WHERE t.id = $title), '')")?
     let label = if action == .RequestCreated { if pending { "Approval needed" } else { "New request" } } else { k.label.clone() }

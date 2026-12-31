@@ -2,17 +2,17 @@
 namespace app
 
 /// A file on one of our disks, a piece at a time. Each piece is a trip to a disk that may be in another room.
-layer ChunkedFile(path: str, links: bool): media.Bytes needs { native.Disk } fails { native.DiskError } {
+priv layer ChunkedFile(path: str, links: bool): media.Bytes needs { native.Disk } fails { native.DiskError } {
     let r: native.Reading = open_file(path, links)?
     defer close_file(r)
     fn size() -> u64 { r.bytes }
     fn piece(at: u64, n: u64) -> Vec<u8> fails { media.Unread } { native.Disk.read_some(r, at, n) catch { t => fail media.Unread { said: t.said } } }
 }
 
-fn open_file(path: str, links: bool) -> native.Reading needs { native.Disk } fails { native.DiskError } { native.Disk.read_begin(path, links, true)? }
-fn close_file(r: native.Reading) needs { native.Disk } { native.Disk.read_end(r) }
+priv fn open_file(path: str, links: bool) -> native.Reading needs { native.Disk } fails { native.DiskError } { native.Disk.read_begin(path, links, true)? }
+priv fn close_file(r: native.Reading) needs { native.Disk } { native.Disk.read_end(r) }
 
-fn probe_at(s: ResolvedPath, mock: bool) -> core.Probe needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Fault, arrtery.Problem } {
+priv fn probe_at(s: ResolvedPath, mock: bool) -> core.Probe needs { native.Disk, Roots, std.sys.Fs } fails { arrtery.Fault, arrtery.Problem } {
     s.straight()?
     try { provide { ChunkedFile(s.path(), s.root.is_some()) } {
         let v = media.look()?
@@ -30,9 +30,9 @@ fn probe_at(s: ResolvedPath, mock: bool) -> core.Probe needs { native.Disk, Root
 }
 
 /// Who writes the videos of docs/mock-server.md.
-const MOCKS_OWN: str = "arrtery mock server"
+priv const MOCKS_OWN: str = "arrtery mock server"
 
-fn probe_of(v: media.Video, mock: bool) -> core.Probe {
+priv fn probe_of(v: media.Video, mock: bool) -> core.Probe {
     let tracks: Vec<core.EmbeddedTrack> = []
     for s in v.sounds {
         // Somebody talking about the film is not the film in that language.
@@ -55,10 +55,10 @@ fn probe_of(v: media.Video, mock: bool) -> core.Probe {
     }
 }
 /// Where a file says no language for a voice, its name often does: "Nederlands", "English 5.1".
-fn speaks(language: str, name: str) -> str { if language == "" { core.language_in(name) } else { language.clone() } }
+priv fn speaks(language: str, name: str) -> str { if language == "" { core.language_in(name) } else { language.clone() } }
 
 /// Where the credits begin, when somebody has marked it: a chapter of that name in the last fifth.
-fn credits_in(v: media.Video) -> u64 {
+priv fn credits_in(v: media.Video) -> u64 {
     for c in v.chapters {
         let low = std.text.lower(c.name)
         if c.at_ms > v.length_ms / 5 * 4 && c.at_ms < v.length_ms && (low.contains("credits") || low is "ending" | "outro" | "abspann" | "aftiteling" | "générique de fin") { return c.at_ms }
@@ -71,10 +71,10 @@ fn credits_in(v: media.Video) -> u64 {
 /// Opens every video that nobody has looked into, one at a time and with a pause after each. A file is a few pieces from
 /// a disk that others are using too, so while somebody is watching nothing is opened at all. What was opened is in the
 /// books, so this goes on where it was, and comes to an end.
-pub fn open_videos(development: bool) needs { native.Db, native.Disk, Roots, LibrarySignals, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
+priv fn open_videos(development: bool) needs { native.Db, native.Disk, Roots, LibrarySignals, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     let later: Vec<(u64, u64)> = []       // files that a disk would not hand over, and until when they are left alone
     let next: Vec<store.UnprobedVideo> = []        // the last of them comes first
-    let wait = 1_000u64
+    let wait: u64 = 1_000
     while LibrarySignals.rest(.Opener, wait) {
         wait = if development { 200 } else { 20_000 }
         try {
@@ -104,7 +104,7 @@ pub fn open_videos(development: bool) needs { native.Db, native.Disk, Roots, Lib
 }
 
 /// False: the disk was in the way, and nobody knows any more about it than before.
-fn open_one(s: store.UnprobedVideo, development: bool) -> bool needs { native.Db, native.Disk, Roots, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+priv fn open_one(s: store.UnprobedVideo, development: bool) -> bool needs { native.Db, native.Disk, Roots, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     if !store.opening(s)? { return true }
     let broken: Option<arrtery.Fault> = .None
     try {

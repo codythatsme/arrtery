@@ -5,7 +5,7 @@ pub fn string(s: str) -> std.json.Value { .Str { value: s.clone() } }
 pub fn number(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
 pub fn boolean(b: bool) -> std.json.Value { .Bool { value: b } }
 pub fn json<T: std.Json>(v: T) -> std.json.Value { std.json.Value.parse(std.json.encode(v)) ?? .Null }
-fn literal(s: str) -> std.json.Value { std.json.Value.parse(s) ?? .Null }
+priv fn literal(s: str) -> std.json.Value { std.json.Value.parse(s) ?? .Null }
 
 pub fn object(pairs: [(str, std.json.Value)]) -> std.json.Value {
     let result = std.json.object()
@@ -84,7 +84,7 @@ pub fn select(v: std.json.Value, names: [str]) -> std.json.Value {
 pub fn unique_keys(v: std.json.Value) -> bool {
     match v {
         .Object { keys, values } => {
-            let seen: Map<str, bool> = Map.new()
+            let seen: std.BTreeMap<str, bool> = std.BTreeMap.new()
             for i in 0..keys.len() {
                 let k = keys.get(i)
                 if seen.contains(k) || !unique_keys(values.get(i)) { return false }
@@ -100,15 +100,15 @@ pub fn unique_keys(v: std.json.Value) -> bool {
 }
 
 pub struct Failure {
-    code: str
-    said: str
-    field: str = ""
-    status: u64 = 0
-    retry: Option<u64> = .None
-    details: std.json.Value = .Null
+    pub code: str
+    pub said: str
+    pub field: str = ""
+    pub status: u64 = 0
+    pub retry: Option<u64> = .None
+    pub details: std.json.Value = .Null
 }
 
 pub fn problem(code: str, said: str) -> Failure { Failure { code: code.clone(), said: said.clone() } }
 pub fn usage(said: str) -> Failure { problem("usage", said) }
-fn invalid(field: str, said: str) -> Failure { Failure { code: "usage", field: field.clone(), said: said.clone() } }
-fn malformed() -> Failure { problem("unexpected", "Unexpected response. Check the server version and read current state.") }
+priv fn invalid(field: str, said: str) -> Failure { Failure { code: "usage", field: field.clone(), said: said.clone() } }
+priv fn malformed() -> Failure { problem("unexpected", "Unexpected response. Check the server version and read current state.") }

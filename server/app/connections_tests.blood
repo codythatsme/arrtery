@@ -1,6 +1,6 @@
 namespace app
 
-fn client() -> arrtery.Part {
+priv fn client() -> arrtery.Part {
     arrtery.Part { id: "attic", name: "Attic", role: .Downloader { accepts: [] }, settings: [
         arrtery.Setting { key: "address", label: "Address", needed: true, leads: true }
         arrtery.Setting { key: "key", label: "API key", help: "In Attic: Config.", input: .Secret, needed: true }
@@ -12,16 +12,16 @@ fn client() -> arrtery.Part {
         arrtery.Setting { key: "trust", label: "Trust", leads: true }
     ] }
 }
-fn typed(json: str) -> Map<str, std.json.Value> { std.json.decode<Map<str, std.json.Value>>(json) ?? Map.new() }
-fn plain(pairs: [(str, str)]) -> Map<str, str> {
+priv fn typed(json: str) -> Map<str, std.json.Value> { std.json.decode<Map<str, std.json.Value>>(json) ?? Map.new() }
+priv fn plain(pairs: [(str, str)]) -> Map<str, str> {
     let m: Map<str, str> = Map.new()
     for (k, v) in pairs { m.insert(k.clone(), v.clone()) }
     m
 }
-fn why_not(json: str, kept: Option<Map<str, str>>) -> (str, str) {
+priv fn why_not(json: str, kept: Option<Map<str, str>>) -> (str, str) {
     match (try checked(client(), typed(json), kept, [])) { .Err(n) => (n.field.clone(), n.code.clone()), .Ok(_) => ("fine", "") }
 }
-const HERE: str = "\"address\": \"http://192.0.2.10:8080\""
+priv const HERE: str = "\"address\": \"http://192.0.2.10:8080\""
 
 test "what is typed is kept as text, trimmed, and nothing that was left out" {
     let m = checked(client(), typed("{\"address\": \" http://192.0.2.10:8080 \", \"key\": \"k\\n\", \"category\": \"\", \"lines\": 8, \"check\": true, \"order\": \"last\"}"), .None, [])?
@@ -63,7 +63,7 @@ test "nor is it told to anybody who is only believed now" {
     assert checked(client(), typed("{$at, \"trust\": \"sha256//two\", \"key\": \"new\"}"), .Some(kept), [])?.lookup("trust") == .Some("sha256//two")
 }
 
-fn engine() -> arrtery.Part {
+priv fn engine() -> arrtery.Part {
     arrtery.Part { id: "engine", name: "Engine", role: .Downloader { accepts: [] }, several: "Server", settings: [
         arrtery.Setting { key: "address", label: "Address", needed: true, leads: true, each: true }
         arrtery.Setting { key: "name", label: "Name", needed: true, each: true }
@@ -72,10 +72,10 @@ fn engine() -> arrtery.Part {
         arrtery.Setting { key: "folder", label: "Folder" }
     ] }
 }
-fn checked_as(json: str, kept: Option<Map<str, str>>) -> str {
+priv fn checked_as(json: str, kept: Option<Map<str, str>>) -> str {
     match (try checked(engine(), typed(json), kept, [])) { .Err(n) => "${n.code} ${n.field}", .Ok(m) => std.text.join([1u64, 2, 3].to_vec().map({ n => "${m.lookup(arrtery.nth_key("name", n)) ?? "-"}:${m.lookup(arrtery.nth_key("password", n)) ?? "-"}" }), " ") }
 }
-const ONE: str = "\"address\": \"news.example\", \"name\": \"a\""
+priv const ONE: str = "\"address\": \"news.example\", \"name\": \"a\""
 
 test "of what there may be several of each has fields of its own" {
     assert checked_as("{$ONE, \"password\": \"1\", \"folder\": \"/x\"}", .None) == "a:1 -:- -:-"
@@ -102,7 +102,7 @@ test "of several only what is new is tried, each as if it were alone" {
     let one = [("address", "news.example"), ("name", "a"), ("password", "1"), ("folder", "/x")]
     let two = ConnectionInput { part: engine(), name: "", settings: plain([("address", "news.example"), ("name", "a"), ("password", "1"), ("folder", "/x"), ("address.2", "other.example"), ("name.2", "b"), ("password.2", "2")]), id: .None, earned_name: "" }
     assert one_by_one(two, Map.new()).map({ x => x.0 }) == [1, 2]
-    assert one_by_one(two, plain(one)) == [(2u64, plain([("address", "other.example"), ("name", "b"), ("password", "2"), ("folder", "/x")]))]
+    assert one_by_one(two, plain(one)) == [(2, plain([("address", "other.example"), ("name", "b"), ("password", "2"), ("folder", "/x")]))]
     assert one_by_one(two, two.settings).map({ x => x.0 }) == [1, 2]
     let wrong = did_not_work(engine(), plain(one), arrtery.Problem { cause: .Login, said: "No." }, 2)
     assert wrong.field == .Some("password.2") && wrong.hints == ["It is in their mail."]
@@ -186,7 +186,7 @@ test "a site is called what it calls itself, and one of many behind one address 
     let t = ConnectionInput { part: arrtery.Part { id: "site", name: "A site", role: .Source }, name: "", settings: plain([("address", "https://harbour.example")]), id: .None, earned_name: "" }
     assert call_it(t, [linked("Harbour Index")], "Harbour Index") == "Harbour Index (harbour.example)"
 }
-fn linked(name: str) -> store.SavedConnection { store.SavedConnection { connection: core.Connection { id: core.ConnectionId { n: 1 }, part: "attic", name: name.clone() }, settings: Map.new(), found: Map.new() } }
+priv fn linked(name: str) -> store.SavedConnection { store.SavedConnection { connection: core.Connection { id: core.ConnectionId { n: 1 }, part: "attic", name: name.clone() }, settings: Map.new(), found: Map.new() } }
 
 test "what did not work is said under the field that is wrong, with what to do about it" {
     let s = plain([("address", "http://localhost:8080"), ("key", "k")])
@@ -250,4 +250,18 @@ test "a ticket opens what it was made for, for as long as it lasts" {
         for i in 0..100 { PendingSignIns.begin("x$i", "plex", "", 1_000) }
         assert PendingSignIns.find("x99", 1_000) is .Some(_) && PendingSignIns.find("x1", 1_000) is .None
     }
+}
+
+test "only distinct fields belonging to the connection form enter its settings" {
+    for fields in [
+        "\"key\":1,\"k\\u0065y\":2"
+        "\"unknown\":1"
+        "\"address.2\":1"
+        "\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6,\"g\":7,\"h\":8,\"i\":9,\"j\":10"
+    ] {
+        let input = std.json.Value.parse("{\"settings\":{$fields}}")?
+        assert (try given_settings(client(), input)) is .Err(e) && e.status == 400
+    }
+    let valid = std.json.Value.parse("{\"settings\":{\"address\":\"host\",\"key\":null}}")?
+    assert given_settings(client(), valid)?.len() == 2
 }

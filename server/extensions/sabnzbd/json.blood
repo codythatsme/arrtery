@@ -2,7 +2,7 @@
 /// insists on a kind.
 namespace sabnzbd
 
-fn text(v: std.json.Value, key: str) -> str {
+priv fn text(v: std.json.Value, key: str) -> str {
     let .Some(x) = v.get_view(key) else { return "" }
     if x.as_str() is .Some(s) { return s.clone() }
     if x.is_number() { return x.encode() }
@@ -10,25 +10,25 @@ fn text(v: std.json.Value, key: str) -> str {
     ""
 }
 /// 0 when it is no number. A fraction is cut off.
-fn count(v: std.json.Value, key: str) -> u64 { whole(text(v, key)) }
-fn whole(text: str) -> u64 { std.num.parse_u64(text.trim().split(".")[0]) ?? 0 }
-fn is_on(v: std.json.Value, key: str) -> bool { !(text(v, key) is "" | "0" | "False" | "false") }
+priv fn count(v: std.json.Value, key: str) -> u64 { whole(text(v, key)) }
+priv fn whole(text: str) -> u64 { std.num.parse_u64(text.trim().split(".")[0]) ?? 0 }
+priv fn is_on(v: std.json.Value, key: str) -> bool { !(text(v, key) is "" | "0" | "False" | "false") }
 /// "1277.65" megabytes in bytes.
-fn megabytes(v: std.json.Value, key: str) -> u64 {
+priv fn megabytes(v: std.json.Value, key: str) -> u64 {
     let mb = std.num.parse_f64(text(v, key).trim()) ?? 0.0
     if mb > 0.0 && mb < 1_000_000_000_000.0 { (mb * 1_048_576.0).to_u64() } else { 0 }
 }
-fn list(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+priv fn list(v: std.json.Value, key: str) -> Vec<std.json.Value> {
     let out: Vec<std.json.Value> = []
     if v.get_view(key) is .Some(x) && x.is_array() {
         for i in 0..x.len() { if x.at_view(i) is .Some(e) { out.push(e.to_owned()) } }
     }
     out
 }
-fn words_in(v: std.json.Value, key: str) -> Vec<str> {
+priv fn words_in(v: std.json.Value, key: str) -> Vec<str> {
     let out: Vec<str> = []
     for x in list(v, key) { if x.as_str() is .Some(s) { out.push(s.clone()) } }
     out
 }
 /// The object under `key`, or an empty one.
-fn part(v: std.json.Value, key: str) -> std.json.Value { if v.get_view(key) is .Some(x) { x.to_owned() } else { std.json.Value.Null } }
+priv fn part(v: std.json.Value, key: str) -> std.json.Value { if v.get_view(key) is .Some(x) { x.to_owned() } else { .Null } }

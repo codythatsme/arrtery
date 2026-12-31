@@ -20,7 +20,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     }
 }
 
-fn check() needs { native.Db, std.sys.Stdio } fails { native.DbError, std.sys.IoError } {
+priv fn check() needs { native.Db, std.sys.Stdio } fails { native.DbError, std.sys.IoError } {
     // Killed before its very first write was kept: an empty database, and nothing was reported safe.
     if native.value<u64>(sql"SELECT count(*) FROM sqlite_schema WHERE name = 'kept'")? == 0 {
         say("sound")?
@@ -33,7 +33,7 @@ fn check() needs { native.Db, std.sys.Stdio } fails { native.DbError, std.sys.Io
 }
 
 /// Three at once, with rows of different sizes, so a kill lands in a commit, between two and in a checkpoint.
-fn write() needs { native.Db, std.sys.Stdio, std.tasks.Tasks } fails { native.DbError } {
+priv fn write() needs { native.Db, std.sys.Stdio, std.tasks.Tasks } fails { native.DbError } {
     native.write { mut tx => tx.script("
         CREATE TABLE IF NOT EXISTS kept(id INTEGER PRIMARY KEY, body BLOB NOT NULL) STRICT;
         CREATE TABLE IF NOT EXISTS pair(of INTEGER PRIMARY KEY REFERENCES kept(id)) STRICT;
@@ -41,7 +41,7 @@ fn write() needs { native.Db, std.sys.Stdio, std.tasks.Tasks } fails { native.Db
     let _ = all { lane(1), lane(3_000), lane(20_000) }
 }
 
-fn lane(size: u64) needs { native.Db, std.sys.Stdio } {
+priv fn lane(size: u64) needs { native.Db, std.sys.Stdio } {
     let body: Vec<u8> = Vec.filled(size, 5)
     try {
         while true {
@@ -58,4 +58,4 @@ fn lane(size: u64) needs { native.Db, std.sys.Stdio } {
     }
 }
 
-fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }

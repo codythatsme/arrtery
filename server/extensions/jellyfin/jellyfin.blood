@@ -11,6 +11,8 @@ pub fn parts() -> Vec<arrtery.Part> {
     }]
 }
 
+priv const BOOK_LIMIT: u64 = 5_000
+
 pub layer Server(config: arrtery.PartConfig): arrtery.MediaServer needs { arrtery.Web } {
     let book: std.sync.Mutex<Book> = open_book()
     defer close_book(move book)
@@ -25,20 +27,29 @@ pub layer Server(config: arrtery.PartConfig): arrtery.MediaServer needs { arrter
         let shows: Vec<str> = []
         for s in on { if s.show != "" && !shows.contains(s.show) && !book.with({ mut b => b.shows.contains(s.show) }) { shows.push(s.show.clone()) } }
         // A playback without its ids is still a playback, so trouble here is not trouble.
-        let found = look_up(config, shows) ?? Map.new()
+        let found = look_up(config, shows) ?? std.BTreeMap.new()
+        let credits: std.BTreeMap<str, u64> = std.BTreeMap.new()
         for s in on {
-            if book.with({ mut b => b.credits.contains(s.item) }) { continue }
-            if (try credits_of(config, s.item)) is .Ok(at) { book.with { mut b => b.credits.insert(s.item.clone(), at) } }
+            if credits.contains(s.item) || book.with({ mut b => b.credits.contains(s.item) }) { continue }
+            if (try credits_of(config, s.item)) is .Ok(at) { credits.insert(s.item.clone(), at) }
         }
         book.with { mut b => {
-            if b.shows.len() > 5_000 || b.credits.len() > 5_000 { b.shows.clear(); b.credits.clear() }
-            found.for_each({ k, v => { if !v.ids.is_empty() { b.shows.insert(k.clone(), v.clone()) } } })
             for s in mut on {
-                s.playback.credits_ms = b.credits.lookup(s.item) ?? 0
-                let known = b.shows.lookup(s.show) ?? continue
+                s.playback.credits_ms = b.credits.get_cloned(s.item) ?? credits.get_cloned(s.item) ?? 0
+                let known = b.shows.get_cloned(s.show) ?? found.get_cloned(s.show) ?? continue
+                if known.ids.is_empty() { continue }
                 s.playback.showing.name.ids = known.ids
                 s.playback.showing.name.year = known.year
             }
+            // A full cache can be replaced once every playback has its answer.
+            credits.for_each({ k, v => {
+                if b.credits.len() >= BOOK_LIMIT { b.credits.clear() }
+                b.credits.insert(k.clone(), v)
+            } })
+            found.for_each({ k, v => if !v.ids.is_empty() {
+                if b.shows.len() >= BOOK_LIMIT { b.shows.clear() }
+                b.shows.insert(k.clone(), v.clone())
+            } })
         } }
         [s.playback.clone() for s in on]
     }
@@ -50,24 +61,31 @@ pub layer Server(config: arrtery.PartConfig): arrtery.MediaServer needs { arrter
         let missing: Vec<str> = []
         for f in files { if f.1 != "" && !missing.contains(f.1) && !book.with({ mut b => b.shows.contains(f.1) }) { missing.push(f.1.clone()) } }
         let found = look_up(config, missing)?
-        book.with { mut b => {
-            if b.shows.len() > 5_000 { b.shows.clear() }
-            found.for_each({ k, v => { b.shows.insert(k.clone(), v.clone()) } })
-        } }
         let out: Vec<arrtery.FileMatch> = []
         for f in files {
             let h = f.0.clone()
-            if f.1 != "" && book.with({ mut b => b.shows.lookup(f.1) }) is .Some(k) { h.name.ids = k.ids; h.name.year = k.year }
+            let known = book.with { mut b => b.shows.get_cloned(f.1) }
+            if known is .None { known = found.get_cloned(f.1) }
+            if f.1 != "" && known is .Some(k) {
+                h.name.ids = k.ids
+                h.name.year = k.year
+            }
             out.push(h)
         }
+        book.with { mut b => {
+            found.for_each({ k, v => {
+                if b.shows.len() >= BOOK_LIMIT { b.shows.clear() }
+                b.shows.insert(k.clone(), v.clone())
+            } })
+        } }
         arrtery.FileMatches { files: out, there, more }
     }
 }
 
-const PORTION: u64 = 200
+priv const PORTION: u64 = 200
 /// Films and episodes in the order in which they came, from the so-manieth on, each with the show it is of. That order is the same
 /// the next time, and what comes meanwhile is at its end.
-fn portion(config: arrtery.PartConfig, after: str) -> (Vec<(arrtery.FileMatch, str)>, Vec<arrtery.ServerFile>, str) needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn portion(config: arrtery.PartConfig, after: str) -> (Vec<(arrtery.FileMatch, str)>, Vec<arrtery.ServerFile>, str) needs { arrtery.Web } fails { arrtery.Problem } {
     let start = std.num.parse_u64(after) ?? 0
     let ask: Vec<arrtery.Pair> = [
         arrtery.Pair { key: "recursive", value: "true" }, arrtery.Pair { key: "includeItemTypes", value: "Movie,Episode" }, arrtery.Pair { key: "fields", value: "ProviderIds,Path,MediaSources" }, arrtery.Pair { key: "sortBy", value: "DateCreated,SortName" }
@@ -100,7 +118,7 @@ fn portion(config: arrtery.PartConfig, after: str) -> (Vec<(arrtery.FileMatch, s
     (files, there, if got > 0 && next < total { "$next" } else { "" })
 }
 /// Two copies of one film are one item there.
-fn files_of(i: std.json.DocNode) -> Vec<str> {
+priv fn files_of(i: std.json.DocNode) -> Vec<str> {
     let out: Vec<str> = []
     if arrtery.text(i, "Path") != "" { out.push(arrtery.text(i, "Path")) }
     arrtery.each(i, "MediaSources", { m => if arrtery.text(m, "Path") != "" && !out.contains(arrtery.text(m, "Path")) { out.push(arrtery.text(m, "Path")) } })
@@ -108,23 +126,23 @@ fn files_of(i: std.json.DocNode) -> Vec<str> {
 }
 
 /// What is known of a show, and where the credits begin in a film or episode.
-struct Known { ids: Vec<arrtery.Pair> = [], year: Option<u32> = .None }
-priv struct Book { shows: Map<str, Known>, credits: Map<str, u64> }
-priv fn open_book() -> std.sync.Mutex<Book> { std.sync.Mutex.new(Book { shows: Map.new(), credits: Map.new() }) }
+priv struct Known { priv ids: Vec<arrtery.Pair> = [], priv year: Option<u32> = .None }
+priv struct Book { priv shows: std.BTreeMap<str, Known>, priv credits: std.BTreeMap<str, u64> }
+priv fn open_book() -> std.sync.Mutex<Book> { std.sync.Mutex.new(Book { shows: std.BTreeMap.new(), credits: std.BTreeMap.new() }) }
 priv fn close_book(move book: std.sync.Mutex<Book>) { let _ = std.sync.Mutex.into_inner(move book) }
 
 // ---- asking -------------------------------------------------------------------------------------------------------
 
-fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
-fn not_jellyfin() -> arrtery.Problem { problem(.Setup, "That is not Jellyfin. Include its path, such as /jellyfin, if it has one.") }
+priv fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+priv fn not_jellyfin() -> arrtery.Problem { problem(.Setup, "That is not Jellyfin. Include its path, such as /jellyfin, if it has one.") }
 
-fn trust(config: arrtery.PartConfig) -> arrtery.Trust {
+priv fn trust(config: arrtery.PartConfig) -> arrtery.Trust {
     let print = config.setting("trust").trim()
     if print.is_empty() { .Own } else { .Key { print } }
 }
 
 /// `.None` when Jellyfin does not know what was asked for.
-fn send(config: arrtery.PartConfig, method: str, path: str, body: str) -> Option<arrtery.WebResponse> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn send(config: arrtery.PartConfig, method: str, path: str, body: str) -> Option<arrtery.WebResponse> needs { arrtery.Web } fails { arrtery.Problem } {
     let key = ""
     std.enc.push_percent(mut key, config.setting("key").trim(), .Component)
     let headers: Vec<arrtery.Pair> = [arrtery.Pair { key: "Authorization", value: "MediaBrowser Token=\"$key\"" }, arrtery.Pair { key: "Accept", value: "application/json" }, arrtery.Pair { key: "Content-Type", value: "application/json" }]
@@ -150,33 +168,36 @@ fn send(config: arrtery.PartConfig, method: str, path: str, body: str) -> Option
 }
 /// It says who it is to anybody, without a key. Before an owner is told to make a new one they should know that they are
 /// at the wrong door. When it does not say, it gets the benefit of the doubt.
-fn is_jellyfin(config: arrtery.PartConfig) -> bool needs { arrtery.Web } {
+priv fn is_jellyfin(config: arrtery.PartConfig) -> bool needs { arrtery.Web } {
     let a = arrtery.Web.send(arrtery.WebRequest { url: "${arrtery.address(config.setting("address"), "/web")}/System/Info/Public", wait_ms: 10_000, trust: trust(config), changes: false }) catch { arrtery.Problem { .. } => return true }
     let doc = std.json.Doc.parse_bytes(a.body) catch { std.json.Bad { .. } => return false }
     a.status == 200 && arrtery.text(doc.root(), "Id") != "" && arrtery.text(doc.root(), "Version") != ""
 }
-fn read<T>(config: arrtery.PartConfig, path: str, f: |std.json.DocNode| -> T from { f }) -> Option<T> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn read<T>(config: arrtery.PartConfig, path: str, f: std.json.DocNode -> T from { f }) -> Option<T> needs { arrtery.Web } fails { arrtery.Problem } {
     let .Some(a) = send(config, "GET", path, "")? else { return .None }
     let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail not_jellyfin() }
     .Some(f(doc.root()))
 }
 /// Some of their lists come bare.
-fn each_in(n: std.json.DocNode, f: |std.json.DocNode| -> () from { f }) {
+priv fn each_in(n: std.json.DocNode, f: std.json.DocNode -> () from { f }) {
     let i = n.elems()
     while i.next(n) is .Some(e) { f(e) }
 }
 
 /// Everything a question about items comes to, page by page. The whole of it or a failure. `f` says whether to go on.
-fn items(config: arrtery.PartConfig, ask: Vec<arrtery.Pair>, f: |std.json.DocNode| -> bool from { f }) needs { arrtery.Web } fails { arrtery.Problem } {
-    let start = 0u64
+priv fn items(config: arrtery.PartConfig, ask: Vec<arrtery.Pair>, f: std.json.DocNode -> bool from { f }) needs { arrtery.Web } fails { arrtery.Problem } {
+    let start: u64 = 0
     loop {
         let question = ask.clone()
         question.push(arrtery.Pair { key: "startIndex", value: "$start" })
         question.push(arrtery.Pair { key: "limit", value: "200" })
-        let got = 0u64
+        let got: u64 = 0
         let more = true
         let total = read(config, "/Items${arrtery.query(question)}", { d => {
-            arrtery.each(d, "Items", { i => { got += 1; if more { more = f(i) } } })
+            arrtery.each(d, "Items", { i => {
+                got += 1
+                if more { more = f(i) }
+            } })
             arrtery.number(d, "TotalRecordCount")
         } })? ?? fail not_jellyfin()
         start += got
@@ -185,17 +206,17 @@ fn items(config: arrtery.PartConfig, ask: Vec<arrtery.Pair>, f: |std.json.DocNod
     }
 }
 
-fn ids(i: std.json.DocNode) -> Vec<arrtery.Pair> {
+priv fn ids(i: std.json.DocNode) -> Vec<arrtery.Pair> {
     let out: Vec<arrtery.Pair> = []
     let .Some(p) = i.get("ProviderIds") else { return out }
     for name in ["Tmdb", "Tvdb", "Imdb", "TvMaze"] { if arrtery.text(p, name) != "" { out.push(arrtery.Pair { key: std.text.lower(name), value: arrtery.text(p, name) }) } }
     out
 }
-fn year(i: std.json.DocNode) -> Option<u32> { if arrtery.number(i, "ProductionYear") == 0 { .None } else { arrtery.number_if_any(i, "ProductionYear") } }
+priv fn year(i: std.json.DocNode) -> Option<u32> { if arrtery.number(i, "ProductionYear") == 0 { .None } else { arrtery.number_if_any(i, "ProductionYear") } }
 
-fn look_up(config: arrtery.PartConfig, keys: Vec<str>) -> Map<str, Known> needs { arrtery.Web } fails { arrtery.Problem } {
-    let out: Map<str, Known> = Map.new()
-    let i = 0u64
+priv fn look_up(config: arrtery.PartConfig, keys: Vec<str>) -> std.BTreeMap<str, Known> needs { arrtery.Web } fails { arrtery.Problem } {
+    let out: std.BTreeMap<str, Known> = std.BTreeMap.new()
+    let i: u64 = 0
     while i < keys.len() {
         let some = keys.slice(i, std.num.min(i + 40, keys.len()))
         i += some.len()
@@ -205,19 +226,19 @@ fn look_up(config: arrtery.PartConfig, keys: Vec<str>) -> Map<str, Known> needs 
 }
 
 /// Ten million of their ticks are a second.
-const TICKS: u64 = 10_000
+priv const TICKS: u64 = 10_000
 
-fn credits_of(config: arrtery.PartConfig, item: str) -> u64 needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn credits_of(config: arrtery.PartConfig, item: str) -> u64 needs { arrtery.Web } fails { arrtery.Problem } {
     let all = read(config, "/MediaSegments/$item?includeSegmentTypes=Outro", { d => arrtery.gather(d, "Items", { s => if arrtery.text(s, "Type") == "Outro" { .Some(arrtery.number(s, "StartTicks") / TICKS) } else { .None } }) })? ?? []
     if all.is_empty() { 0 } else { all[all.len() - 1] }
 }
 
 // ---- who is watching ----------------------------------------------------------------------------------------------
 
-struct Session { playback: arrtery.Playback, item: str, show: str }
+priv struct Session { priv playback: arrtery.Playback, priv item: str, priv show: str }
 
 /// Every open app is listed. Only those that play a film or an episode are of interest.
-fn read_session(config: arrtery.PartConfig, s: std.json.DocNode) -> Option<Session> {
+priv fn read_session(config: arrtery.PartConfig, s: std.json.DocNode) -> Option<Session> {
     let .Some(i) = s.get("NowPlayingItem") else { return .None }
     if !(arrtery.text(i, "Type") is "Movie" | "Episode") { return .None }
     let playback = arrtery.Playback {
@@ -242,13 +263,16 @@ fn read_session(config: arrtery.PartConfig, s: std.json.DocNode) -> Option<Sessi
         playback.sound = if arrtery.yes(t, "IsAudioDirect") { .Remuxed } else { .Converted }
         playback.kbps = arrtery.number(t, "Bitrate") / 1_000
         playback.why = why(reasons(t))
-    } else if !as_it_is { playback.video = .Remuxed; playback.sound = .Remuxed }
+    } else if !as_it_is {
+        playback.video = .Remuxed
+        playback.sound = .Remuxed
+    }
     .Some(Session { playback, item: arrtery.text(i, "Id"), show: if arrtery.text(i, "Type") == "Episode" { arrtery.text(i, "SeriesId") } else { "" } })
 }
 
-fn person(id: str, name: str) -> arrtery.Person { arrtery.Person { id: id.clone(), name: if name.is_empty() { "Somebody" } else { name.clone() } } }
+priv fn person(id: str, name: str) -> arrtery.Person { arrtery.Person { id: id.clone(), name: if name.is_empty() { "Somebody" } else { name.clone() } } }
 
-fn showing(i: std.json.DocNode, move place: Option<arrtery.Place>) -> arrtery.PlayedItem {
+priv fn showing(i: std.json.DocNode, move place: Option<arrtery.Place>) -> arrtery.PlayedItem {
     let key = arrtery.text(i, "Id")
     if arrtery.text(i, "Type") != "Episode" { return arrtery.PlayedItem { name: arrtery.Name { kind: .Film, title: arrtery.text(i, "Name"), year: year(i), ids: ids(i) }, place, key } }
     // The ids and the year in here are the episode's own.
@@ -258,10 +282,10 @@ fn showing(i: std.json.DocNode, move place: Option<arrtery.Place>) -> arrtery.Pl
     }
 }
 
-fn player_name(device: str, app: str) -> str { if device.is_empty() || app.is_empty() || device == app { if device.is_empty() { app.clone() } else { device.clone() } } else { "$device ($app)" } }
+priv fn player_name(device: str, app: str) -> str { if device.is_empty() || app.is_empty() || device == app { if device.is_empty() { app.clone() } else { device.clone() } } else { "$device ($app)" } }
 
 /// Jellyfin says from where, but not whether that is home. Homes have these addresses, and nobody else has.
-fn at_home(address: str) -> bool {
+priv fn at_home(address: str) -> bool {
     let a = std.text.lower(address)
     if a.starts_with("::ffff:") { a = a["::ffff:".len()..].clone() }
     if a.contains(":") {
@@ -274,7 +298,7 @@ fn at_home(address: str) -> bool {
 }
 
 /// A list, or in older ones a line with commas in it.
-fn reasons(t: std.json.DocNode) -> Vec<str> {
+priv fn reasons(t: std.json.DocNode) -> Vec<str> {
     let out: Vec<str> = []
     let .Some(r) = t.get("TranscodeReasons") else { return out }
     each_in(r, { x => if x.as_str() is .Some(s) { out.push(s) } })
@@ -282,7 +306,7 @@ fn reasons(t: std.json.DocNode) -> Vec<str> {
     out
 }
 /// Their 28 reasons in words, each said once.
-fn why(all: Vec<str>) -> str {
+priv fn why(all: Vec<str>) -> str {
     let said: Vec<str> = []
     for r in all {
         let words = match r {
@@ -302,7 +326,7 @@ fn why(all: Vec<str>) -> str {
 
 // ---- what was watched before --------------------------------------------------------------------------------------
 
-fn history(config: arrtery.PartConfig, since: u64) -> Vec<arrtery.PastPlay> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn history(config: arrtery.PartConfig, since: u64) -> Vec<arrtery.PastPlay> needs { arrtery.Web } fails { arrtery.Problem } {
     let people = read(config, "/Users", { d => {
         let out: Vec<arrtery.Person> = []
         each_in(d, { u => if arrtery.text(u, "Id") != "" { out.push(person(arrtery.text(u, "Id"), arrtery.text(u, "Name"))) } })
@@ -330,7 +354,7 @@ fn history(config: arrtery.PartConfig, since: u64) -> Vec<arrtery.PastPlay> need
     for s in shows { if s != "" && !keys.contains(s) { keys.push(s.clone()) } }
     let found = look_up(config, keys)?
     for n in 0..out.len() {
-        let known = found.lookup(shows[n]) ?? continue
+        let known = found.get_cloned(shows[n]) ?? continue
         out[n].showing.name.ids = known.ids
         out[n].showing.name.year = known.year
     }
@@ -338,20 +362,20 @@ fn history(config: arrtery.PartConfig, since: u64) -> Vec<arrtery.PastPlay> need
     out
 }
 /// "2026-12-20T20:00:00.0000000Z" in seconds, and nought for anything else.
-fn moment(text: str) -> u64 {
+priv fn moment(text: str) -> u64 {
     let t = std.time.parse_rfc3339(text) ?? return 0
     if t.ns < 0 { 0 } else { (t.ns / 1_000_000_000).to_u64() }
 }
 
 // ---- new files ------------------------------------------------------------------------------------------------------
 
-@derive(std.Json) struct News { @std.Json(rename: "Updates") updates: Vec<Update> }
-@derive(std.Json) struct Update { @std.Json(rename: "Path") path: str, @std.Json(rename: "UpdateType") how: str }
+@derive(std.Json) priv struct News { @std.Json(rename: "Updates") priv updates: Vec<Update> }
+@derive(std.Json) priv struct Update { @std.Json(rename: "Path") priv path: str, @std.Json(rename: "UpdateType") priv how: str }
 
-struct Folder { path: str, kinds: str }
+priv struct Folder { priv path: str, priv kinds: str }
 
 /// The folders of its libraries, and what kind of things each holds.
-fn folders(config: arrtery.PartConfig) -> Vec<Folder> needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn folders(config: arrtery.PartConfig) -> Vec<Folder> needs { arrtery.Web } fails { arrtery.Problem } {
     read(config, "/Library/VirtualFolders", { d => {
         let out: Vec<Folder> = []
         each_in(d, { v => {
@@ -363,15 +387,21 @@ fn folders(config: arrtery.PartConfig) -> Vec<Folder> needs { arrtery.Web } fail
 }
 
 /// It looks into the folder around each, and waits a minute before it does, in case more is coming.
-fn look_again(config: arrtery.PartConfig, places: Vec<arrtery.Place>) needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn look_again(config: arrtery.PartConfig, places: Vec<arrtery.Place>) needs { arrtery.Web } fails { arrtery.Problem } {
     if places.is_empty() { return }
     let all = folders(config)?
     let trouble: Option<arrtery.Problem> = .None
     let told: Vec<str> = []
     for p in places {
-        let .Some(path) = config.theirs(p) else { trouble = .Some(problem(.Setup, "A folder's name in Jellyfin is unknown")); continue }
+        let .Some(path) = config.theirs(p) else {
+            trouble = .Some(problem(.Setup, "A folder's name in Jellyfin is unknown"))
+            continue
+        }
         // It says yes to anything, also to what it will never look at.
-        if !all.any({ f => arrtery.below(f.path, path) }) { trouble = .Some(problem(.Setup, "No Jellyfin library has ${arrtery.above(path)}. Add it in Jellyfin, or enter its name there.")); continue }
+        if !all.any({ f => arrtery.below(f.path, path) }) {
+            trouble = .Some(problem(.Setup, "No Jellyfin library has ${arrtery.above(path)}. Add it in Jellyfin, or enter its name there."))
+            continue
+        }
         if !told.contains(path) { told.push(path) }
     }
     if !told.is_empty() {
@@ -382,7 +412,7 @@ fn look_again(config: arrtery.PartConfig, places: Vec<arrtery.Place>) needs { ar
 }
 
 /// Looks where a new file must be, then under its title. Never through the whole library.
-fn is_there(config: arrtery.PartConfig, place: arrtery.Place) -> bool needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn is_there(config: arrtery.PartConfig, place: arrtery.Place) -> bool needs { arrtery.Web } fails { arrtery.Problem } {
     let path = config.theirs(place) ?? fail problem(.Setup, "A folder's name in Jellyfin is unknown")
     let kinds = (folders(config)?.find({ f => arrtery.below(f.path, path) }) ?? return false).kinds
     if holds(config, [arrtery.Pair { key: "includeItemTypes", value: kinds.clone() }, arrtery.Pair { key: "sortBy", value: "DateCreated" }, arrtery.Pair { key: "sortOrder", value: "Descending" }], path)? { return true }
@@ -402,7 +432,7 @@ fn is_there(config: arrtery.PartConfig, place: arrtery.Place) -> bool needs { ar
     }
     false
 }
-fn holds(config: arrtery.PartConfig, ask: Vec<arrtery.Pair>, path: str) -> bool needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn holds(config: arrtery.PartConfig, ask: Vec<arrtery.Pair>, path: str) -> bool needs { arrtery.Web } fails { arrtery.Problem } {
     let question: Vec<arrtery.Pair> = [arrtery.Pair { key: "recursive", value: "true" }, arrtery.Pair { key: "limit", value: "100" }, arrtery.Pair { key: "fields", value: "Path,MediaSources" }]
     question.append_cloned(ask)
     let found = false

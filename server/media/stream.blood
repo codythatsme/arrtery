@@ -4,9 +4,9 @@
 namespace media
 
 /// How packets lie in it: where the first begins, and how far apart they are.
-@derive(Copy, Eq, Show) struct Packets { from: u64, apart: u64 }
+@derive(Copy, Eq, Show) priv struct Packets { priv from: u64, priv apart: u64 }
 
-fn packets_in(b: [u8]) -> Option<Packets> {
+priv fn packets_in(b: [u8]) -> Option<Packets> {
     // Discs put four bytes with the time in front of each, and some receivers sixteen behind it.
     for apart in [188u64, 192, 204] {
         for from in 0..std.num.min(apart, b.len) {
@@ -22,25 +22,25 @@ fn packets_in(b: [u8]) -> Option<Packets> {
 }
 
 /// Clocks in these go round after 26 and a half hours.
-const ROUND: u64 = 8_589_934_592
-fn between(first: u64, last: u64) -> u64 { ((if last < first { last + ROUND } else { last }) - first) / 90 }
+priv const ROUND: u64 = 8_589_934_592
+priv fn between(first: u64, last: u64) -> u64 { ((if last < first { last + ROUND } else { last }) - first) / 90 }
 
 /// How much of the beginning is looked at before giving up on the picture, and how much of the end for a clock.
-const STEP: u64 = 524_288
-const STEPS: u64 = 6
+priv const STEP: u64 = 524_288
+priv const STEPS: u64 = 6
 
-struct Voice { pid: u64, codec: str, picture: bool = false }
-struct Stream {
-    programs: Vec<u64> = []               // where each program says what is in it
-    table: Vec<u8> = []                   // what one of them says, as far as it has come
-    voices: Vec<Voice> = []
-    first: Option<u64> = .None
-    last: Option<u64> = .None
-    shape: Shape = Shape {}
-    codec: str = ""
+pub struct Voice { pub pid: u64, pub codec: str, pub picture: bool = false }
+pub struct Stream {
+    pub programs: Vec<u64> = []               // where each program says what is in it
+    pub table: Vec<u8> = []                   // what one of them says, as far as it has come
+    pub voices: Vec<Voice> = []
+    pub first: Option<u64> = .None
+    pub last: Option<u64> = .None
+    pub shape: Shape = Shape {}
+    pub codec: str = ""
 }
 
-fn look_stream(mut w: Window, p: Packets) -> Video needs { Bytes } fails { NoVideo, Unread } {
+priv fn look_stream(mut w: Window, p: Packets) -> Video needs { Bytes } fails { NoVideo, Unread } {
     let v = Video { wrap: .Stream }
     let s = Stream {}
     let picture = std.bytes.Bytes.new()   // the first of it, put together again
@@ -64,7 +64,7 @@ fn look_stream(mut w: Window, p: Packets) -> Video needs { Bytes } fails { NoVid
     v.rate = s.shape.rate
     v.light = light_of(s.shape.light)
     if s.first is .Some(first) {
-        let tail = std.num.max(p.from, w.size - std.num.min(w.size, STEP))
+        let tail = std.num.max(p.from, w.size.saturating_sub(STEP))
         // In step with the packets from the beginning, and if some bytes went missing on the way, wherever they are now.
         let from = p.from + (tail - p.from) / p.apart * p.apart
         let b = w.take(from, w.size - from)?
@@ -76,7 +76,7 @@ fn look_stream(mut w: Window, p: Packets) -> Video needs { Bytes } fails { NoVid
     v
 }
 
-fn read_packets(mut s: Stream, mut v: Video, b: [u8], apart: u64, mut picture: std.bytes.Bytes) -> () {
+priv fn read_packets(mut s: Stream, mut v: Video, b: [u8], apart: u64, mut picture: std.bytes.Bytes) -> () {
     let at: u64 = 0
     while at + 188 <= b.len {
         let one = b[at..at + 188]
@@ -88,7 +88,7 @@ fn read_packets(mut s: Stream, mut v: Video, b: [u8], apart: u64, mut picture: s
             if begins { s.table.clear() }
             s.table.append_copy(one[body..].to_vec())
             let from = 1 + byte_at(s.table, 0)
-            if be(s.table, from + 1, 2) & 0xFFF <= s.table.len() - std.num.min(s.table.len(), from + 3) || s.table.len() > 4_200 { s.voices = voices_in(mut v, s.table) }
+            if be(s.table, from + 1, 2) & 0xFFF <= s.table.len().saturating_sub(from + 3) || s.table.len() > 4_200 { s.voices = voices_in(mut v, s.table) }
         }
         let film = s.voices.find_index({ x => x.picture && x.pid == pid })
         if film is .Some(_) {
@@ -102,7 +102,7 @@ fn read_packets(mut s: Stream, mut v: Video, b: [u8], apart: u64, mut picture: s
         }
     }
 }
-fn read_clocks(mut s: Stream, b: [u8], p: Packets) -> () {
+priv fn read_clocks(mut s: Stream, b: [u8], p: Packets) -> () {
     let at = p.from
     while at + 188 <= b.len {
         let one = b[at..at + 188]
@@ -111,7 +111,7 @@ fn read_clocks(mut s: Stream, b: [u8], p: Packets) -> () {
     }
 }
 /// Whose a packet is, whether something begins in it, and where its own bytes do.
-fn opened(b: [u8]) -> Option<(u64, bool, u64)> {
+priv fn opened(b: [u8]) -> Option<(u64, bool, u64)> {
     if b[0] != 0x47 || b[1] & 0x80 != 0 { return .None }
     let how = b[3] >> 4 & 3
     if how & 1 == 0 { return .None }
@@ -119,7 +119,7 @@ fn opened(b: [u8]) -> Option<(u64, bool, u64)> {
     if body >= 188 { return .None }
     .Some((be(b, 1, 2) & 0x1FFF, b[1] & 0x40 != 0, body))
 }
-fn note_time(mut s: Stream, b: [u8]) -> () {
+priv fn note_time(mut s: Stream, b: [u8]) -> () {
     if be(b, 0, 3) != 1 || byte_at(b, 7) & 0x80 == 0 { return }
     let t = clock_at(b, 9)
     if s.first is .None { s.first = .Some(t) }
@@ -128,18 +128,18 @@ fn note_time(mut s: Stream, b: [u8]) -> () {
     s.last = .Some(t)
 }
 /// 33 bits, with a one between them here and there.
-fn clock_at(b: [u8], at: u64) -> u64 { (be(b, at, 1) >> 1 & 7) << 30 | (be(b, at + 1, 2) >> 1) << 15 | be(b, at + 3, 2) >> 1 }
+priv fn clock_at(b: [u8], at: u64) -> u64 { (be(b, at, 1) >> 1 & 7) << 30 | (be(b, at + 1, 2) >> 1) << 15 | be(b, at + 3, 2) >> 1 }
 
 /// A table that begins in this packet: from behind its length, to where its checksum begins.
-fn table_in(b: [u8], id: u64) -> Option<[u8]> {
+priv fn table_in(b: [u8], id: u64) -> Option<[u8]> {
     let at = 1 + byte_at(b, 0)
     if byte_at(b, at) != id { return .None }
     let n = be(b, at + 1, 2) & 0xFFF
-    let end = std.num.min(at + 3 + n - std.num.min(n, 4), b.len)
+    let end = std.num.min(at + 3 + n.saturating_sub(4), b.len)
     if at + 3 > end { return .None }
     .Some(b[at + 3..end])
 }
-fn programs_in(b: [u8]) -> Vec<u64> {
+priv fn programs_in(b: [u8]) -> Vec<u64> {
     let out: Vec<u64> = []
     let .Some(t) = table_in(b, 0) else { return out }
     let at: u64 = 5
@@ -149,7 +149,7 @@ fn programs_in(b: [u8]) -> Vec<u64> {
     }
     out
 }
-fn voices_in(mut v: Video, b: [u8]) -> Vec<Voice> {
+priv fn voices_in(mut v: Video, b: [u8]) -> Vec<Voice> {
     let out: Vec<Voice> = []
     let .Some(t) = table_in(b, 2) else { return out }
     let at = 9 + (be(t, 7, 2) & 0xFFF)
@@ -167,7 +167,7 @@ fn voices_in(mut v: Video, b: [u8]) -> Vec<Voice> {
     out
 }
 /// Notes one voice, and answers it when it is the picture or something else worth following.
-fn voice_of(mut v: Video, kind: u64, pid: u64, about: [u8], disc: bool) -> Option<Voice> {
+priv fn voice_of(mut v: Video, kind: u64, pid: u64, about: [u8], disc: bool) -> Option<Voice> {
     let picture = match kind {
         1 => "mpeg1"
         2 => "mpeg2"
@@ -224,11 +224,11 @@ fn voice_of(mut v: Video, kind: u64, pid: u64, about: [u8], disc: bool) -> Optio
     else { return .None }
     .Some(Voice { pid, codec: sound })
 }
-fn letters(b: [u8], at: u64) -> str { if at + 3 <= b.len { std.text.from_utf8_lossy(b[at..at + 3]) } else { "" } }
+priv fn letters(b: [u8], at: u64) -> str { if at + 3 <= b.len { std.text.from_utf8_lossy(b[at..at + 3]) } else { "" } }
 
 // ---- as on a DVD
 
-fn look_disc(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
+priv fn look_disc(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
     let v = Video { wrap: .Disc }
     let (first, last, met): (Option<u64>, Option<u64>, Vec<u64>) = (.None, .None, [])
     for step in 0..STEPS {
@@ -237,7 +237,7 @@ fn look_disc(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
         if b.len() < STEP || (v.width > 0 && step > 0) { break }
     }
     if v.width == 0 && met.is_empty() { fail NoVideo { said: "Disc copy without a picture" } }
-    let from = w.size - std.num.min(w.size, STEP)
+    let from = w.size.saturating_sub(STEP)
     last = .None
     let nothing: Option<u64> = .None
     let after: Vec<u64> = met.clone()
@@ -248,7 +248,7 @@ fn look_disc(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
     v
 }
 /// Each part begins with 00 00 01 and a number that says what it is.
-fn read_packs(mut v: Video, mut met: Vec<u64>, b: [u8], mut first: Option<u64>, mut last: Option<u64>) -> () {
+priv fn read_packs(mut v: Video, mut met: Vec<u64>, b: [u8], mut first: Option<u64>, mut last: Option<u64>) -> () {
     let at: u64 = 0
     while at + 14 < b.len {
         at = b.find_byte(at, b.len, 1)

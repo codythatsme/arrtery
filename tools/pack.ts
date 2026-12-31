@@ -115,7 +115,7 @@ if (import.meta.main) {
   fs.copyFileSync(join(web, 'licences.txt'), join(folder, 'LICENCES.txt'))
   const repo = fs
     .readFileSync(join(root, 'server/app/updates.blood'), 'utf8')
-    .match(/pub const MADE_AT: str = "([^"]+)"/)![1]
+    .match(/priv const MADE_AT: str = "([^"]+)"/)![1]
   fs.writeFileSync(
     join(folder, 'README.txt'),
     `arrtery ${about.version}

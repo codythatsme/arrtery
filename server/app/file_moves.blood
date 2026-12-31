@@ -2,7 +2,7 @@
 /// are under way: a copy to another disk may take half an hour, and stopping in the middle would mean doing it again.
 namespace app
 
-pub shareable service FileMoves {
+priv shareable service FileMoves {
     /// False: not now. Whoever may begin says `end` afterwards.
     fn begin() -> bool
     fn end()
@@ -12,7 +12,7 @@ pub shareable service FileMoves {
     fn release()
 }
 
-@derive(Copy) struct MoveCount { running: u64 = 0, held: bool = false }
+@derive(Copy) priv struct MoveCount { priv running: u64 = 0, priv held: bool = false }
 pub layer FileMoves.Counted: FileMoves {
     let count: std.sync.Mutex<MoveCount> = no_moves()
     defer drop_moves(move count)
@@ -27,5 +27,5 @@ pub layer FileMoves.Counted: FileMoves {
     fn hold() { count.with { mut c => { c.held = true } } }
     fn release() { count.with { mut c => { c.held = false } } }
 }
-fn no_moves() -> std.sync.Mutex<MoveCount> { std.sync.Mutex.new(MoveCount {}) }
-fn drop_moves(move c: std.sync.Mutex<MoveCount>) { let _ = std.sync.Mutex.into_inner(move c) }
+priv fn no_moves() -> std.sync.Mutex<MoveCount> { std.sync.Mutex.new(MoveCount {}) }
+priv fn drop_moves(move c: std.sync.Mutex<MoveCount>) { let _ = std.sync.Mutex.into_inner(move c) }

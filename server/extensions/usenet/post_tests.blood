@@ -1,7 +1,7 @@
 namespace usenet
 
 /// A list with these files, each with so many articles of a thousand bytes.
-fn listed(files: [(str, u64)]) -> nzb.List {
+priv fn listed(files: [(str, u64)]) -> nzb.List {
     let out = "<nzb>"
     for (name, n) in files {
         out.push("<file date=\"1766000000\" subject=\"&quot;$name&quot; yEnc (1/$n)\"><segments>")
@@ -10,19 +10,19 @@ fn listed(files: [(str, u64)]) -> nzb.List {
     }
     nzb.read(std.bytes.of_str("$out</nzb>"))
 }
-const ONE: [Standing; 1] = [Standing {}]
-fn piece_of(p: Post, a: u64) -> yenc.Piece {
+priv const ONE: [Standing; 1] = [Standing {}]
+priv fn piece_of(p: Post, a: u64) -> yenc.Piece {
     let f = p.files[p.file_of(a)]
     yenc.Piece { name: f.said.clone(), size: f.count * 900, number: a - f.first + 1, of: f.count, at: (a - f.first) * 900, bytes: 900 }
 }
 /// It came, whole and right.
-fn comes(mut p: Post, a: u64, head: str) {
+priv fn comes(mut p: Post, a: u64, head: str) {
     let x = piece_of(p, a)
-    assert p.begin(a, x) is .Goes { .. }
+    assert p.begin(a, x) is .Goes
     p.arrived(a, Got { at: x.at, bytes: 900, crc: 7 }, std.bytes.of_str(head))
 }
 /// Everything server 0 is sent for, in order, by file and number.
-fn download_of(mut p: Post, all: [Standing]) -> str {
+priv fn download_of(mut p: Post, all: [Standing]) -> str {
     let out: Vec<str> = []
     while p.next(0, all) is .Some(a) {
         out.push("${p.files[p.file_of(a)].said}:${a - p.files[p.file_of(a)].first + 1}")
@@ -97,7 +97,10 @@ test "one that a server will not hand over is asked for after all others, and co
     assert p.next(0, both) == .Some(0)
     p.broke(0, 0, true, both, 100, 0)
     // Everything else goes first, and a few seconds have to pass as well.
-    for a in 1..4u64 { assert p.next(0, both, 100, a) == .Some(a); comes(mut p, a, "") }
+    for a in 1..4 {
+        assert p.next(0, both, 100, a) == .Some(a)
+        comes(mut p, a, "")
+    }
     assert !p.has_some(0, both, 104) && p.next(0, both, 104, 3) is .None && p.has_some(0, both, 105) && !p.is_done()
     // Each time somewhat later, and four times in all.
     for (now, wait, seen) in [(105u64, 10u64, 3u64), (115, 20, 4)] {
@@ -117,7 +120,7 @@ test "one that a server will not hand over is asked for after all others, and co
     assert p.files[0].gone == 1 && p.is_done()
     // A server that is in trouble hands out nothing at all, however often it is asked.
     let q = Post.of(listed([("a.rar", 2)]), 1)
-    for i in 0..50u64 {
+    for i in 0..50 {
         let a = q.next(0, ONE, i * 1_000, 7) ?? 99
         assert a < 2
         q.broke(a, 0, true, ONE, i * 1_000, 7)
@@ -145,14 +148,14 @@ test "nothing an article says about itself is believed when it cannot be" {
     let p = Post.of(listed([("a.rar", 4)]), 1)
     for _ in 0..4 { let _ = p.next(0, ONE) }
     let x = piece_of(p, 0)
-    assert p.begin(0, yenc.Piece { size: 1 << 40, ..x.clone() }) is .Refused { .. } && p.files[0].name == ""
-    assert p.begin(0, yenc.Piece { at: std.u64.MAX, ..x.clone() }) is .Refused { .. } && p.begin(99, x) is .Refused { .. }
+    assert p.begin(0, yenc.Piece { size: 1 << 40, ..x.clone() }) is .Refused && p.files[0].name == ""
+    assert p.begin(0, yenc.Piece { at: std.u64.MAX, ..x.clone() }) is .Refused && p.begin(99, x) is .Refused
     comes(mut p, 0, "")
     comes(mut p, 2, "")
     let y = piece_of(p, 1)
-    assert p.begin(1, yenc.Piece { size: 3_601, ..y.clone() }) is .Refused { .. }
-    for at in [0u64, 899, 901, 1_800, 2_000] { assert p.begin(1, yenc.Piece { at, ..y.clone() }) is .Refused { .. } }
-    assert p.begin(1, y) is .Goes { .. }
+    assert p.begin(1, yenc.Piece { size: 3_601, ..y.clone() }) is .Refused
+    for at in [0u64, 899, 901, 1_800, 2_000] { assert p.begin(1, yenc.Piece { at, ..y.clone() }) is .Refused }
+    assert p.begin(1, y) is .Goes
     // Settled twice is settled once.
     p.lacking(1, 0, ONE)
     p.arrived(1, Got { at: 900, bytes: 900 }, [])
@@ -162,10 +165,10 @@ test "of two on their way that say they belong to the same place only one is bel
     let p = Post.of(listed([("a.rar", 3)]), 1)
     for _ in 0..3 { let _ = p.next(0, ONE) }
     let x = piece_of(p, 1)
-    assert p.begin(1, x) is .Goes { .. } && p.begin(2, x) is .Refused { .. } && p.begin(2, piece_of(p, 2)) is .Goes { .. }
+    assert p.begin(1, x) is .Goes && p.begin(2, x) is .Refused && p.begin(2, piece_of(p, 2)) is .Goes
     // The first one broke off, so its place is free again.
     p.broke(1, 0, false, ONE)
-    assert p.begin(0, x) is .Goes { .. }
+    assert p.begin(0, x) is .Goes
 }
 test "an article that says it belongs where a later one does leaves no hole that nobody sees" {
     for restarted in [false, true] {
@@ -173,7 +176,7 @@ test "an article that says it belongs where a later one does leaves no hole that
         for _ in 0..4 { let _ = p.next(0, ONE) }
         comes(mut p, 0, "")
         // The third says that it is the fifth, and nobody is there yet.
-        assert p.begin(2, yenc.Piece { at: 3_600, ..piece_of(p, 2) }) is .Goes { .. }
+        assert p.begin(2, yenc.Piece { at: 3_600, ..piece_of(p, 2) }) is .Goes
         p.arrived(2, Got { at: 3_600, bytes: 900 }, [])
         comes(mut p, 1, "")
         comes(mut p, 3, "")
@@ -182,9 +185,9 @@ test "an article that says it belongs where a later one does leaves no hole that
             p = Post.of(listed([("a.rar", 6)]), 1)
             assert p.replay(log).0 == log.len()
         }
-        for a in 4..6u64 { assert p.next(0, ONE) == .Some(a) }
+        for a in 4..6 { assert p.next(0, ONE) == .Some(a) }
         comes(mut p, 5, "")
-        assert p.begin(4, piece_of(p, 4)) is .Refused { .. }
+        assert p.begin(4, piece_of(p, 4)) is .Refused
         p.lacking(4, 0, ONE)
         assert p.is_done() && p.has_holes() && p.files[0].gone == 1
     }
@@ -192,10 +195,10 @@ test "an article that says it belongs where a later one does leaves no hole that
 test "what an article brings is held against how long its file is, whatever the list says" {
     // All that are listed came, and there should have been twice as many.
     let p = Post.of(listed([("film.mkv", 4)]), 1)
-    for a in 0..4u64 {
+    for a in 0..4 {
         // The first one says how long the file is, and that is more than there is in the list.
         assert p.is_beyond() == (a > 0) && p.next(0, ONE) == .Some(a)
-        assert p.begin(a, yenc.Piece { size: 7_200, at: a * 900, bytes: 900 }) is .Goes { .. }
+        assert p.begin(a, yenc.Piece { size: 7_200, at: a * 900, bytes: 900 }) is .Goes
         p.arrived(a, Got { at: a * 900, bytes: 900 }, [])
     }
     assert p.is_done() && p.has_holes() && p.is_beyond() && p.toll() == (0, 4, 8)
@@ -205,15 +208,18 @@ test "what an article brings is held against how long its file is, whatever the 
     // An empty one is no piece of anything.
     let q = Post.of(listed([("film.mkv", 2)]), 1)
     for (a, bytes) in [(0u64, 900u64), (1, 0)] {
-        assert q.next(0, ONE) == .Some(a) && q.begin(a, yenc.Piece { size: 1_800, at: a * 900, bytes }) is .Goes { .. }
+        assert q.next(0, ONE) == .Some(a) && q.begin(a, yenc.Piece { size: 1_800, at: a * 900, bytes }) is .Goes
         q.arrived(a, Got { at: a * 900, bytes: bytes.to_u32() }, [])
     }
     assert q.has_holes() && q.is_beyond() && q.toll() == (0, 1, 3)
     // It has a hole where one is gone, and is known to be too short long before all of it is here.
     let r = Post.of(listed([("film.mkv", 20), ("film.vol0+1.par2", 8), ("film.par2", 1)]), 1)
     while r.next(0, ONE) is .Some(a) {
-        if a >= 20 { comes(mut r, a, ""); continue }
-        assert r.begin(a, yenc.Piece { size: 180_000, at: a * 900, bytes: 900 }) is .Goes { .. }
+        if a >= 20 {
+            comes(mut r, a, "")
+            continue
+        }
+        assert r.begin(a, yenc.Piece { size: 180_000, at: a * 900, bytes: 900 }) is .Goes
         r.arrived(a, Got { at: a * 900, bytes: 900 }, [])
         // Twenty of two hundred are listed, however many of those have come. The other nine are for repairs.
         assert "$a ${r.is_beyond()} ${r.toll()}" == "$a true (0, 180, 209)"
@@ -223,7 +229,7 @@ test "what an article brings is held against how long its file is, whatever the 
     let s = Post.of(nzb.read(std.bytes.of_str(small)), 1)
     while s.next(0, ONE) is .Some(a) {
         let x = piece_of(s, a)
-        assert s.begin(a, x) is .Goes { .. } && !s.is_beyond()
+        assert s.begin(a, x) is .Goes && !s.is_beyond()
         s.arrived(a, Got { at: x.at, bytes: 900 }, [])
         assert !s.is_beyond()
     }
@@ -234,9 +240,15 @@ test "sizes that cannot be right for all of a file say nothing about how long it
     // All of it is there, whatever its list says.
     for odd in [2u64, 100] {
         let body = "<nzb><file date=\"1766000000\" subject=\"&quot;film.mkv&quot; yEnc (1/100)\"><segments>"
-        for i in 0..100u64 { let size: u64 = if i % odd == 0 { 1_000 } else { 1 }; body.push("<segment bytes=\"$size\" number=\"${i + 1}\">$i@x</segment>") }
+        for i in 0..100 {
+            let size: u64 = if i % odd == 0 { 1_000 } else { 1 }
+            body.push("<segment bytes=\"$size\" number=\"${i + 1}\">$i@x</segment>")
+        }
         let p = Post.of(nzb.read(std.bytes.of_str("$body</segments></file></nzb>")), 1)
-        while p.next(0, ONE) is .Some(a) { comes(mut p, a, ""); assert !p.is_beyond() }
+        while p.next(0, ONE) is .Some(a) {
+            comes(mut p, a, "")
+            assert !p.is_beyond()
+        }
         assert p.is_done() && !p.has_holes()
     }
 }
@@ -281,10 +293,10 @@ test "a subject that counts something else than articles makes nobody miss any" 
 }
 test "somebody who numbered his articles the wrong way round is understood" {
     let p = Post.of(listed([("a.rar", 3)]), 1)
-    for a in 0..3u64 {
+    for a in 0..3 {
         assert p.next(0, ONE) == .Some(a)
         let x = yenc.Piece { name: "a.rar", size: 2_700, at: (2 - a) * 900, bytes: 900 }
-        assert p.begin(a, x) is .Goes { .. }
+        assert p.begin(a, x) is .Goes
         p.arrived(a, Got { at: x.at, bytes: 900 }, [])
     }
     assert p.is_done() && p.files[0].here == 3
@@ -299,8 +311,8 @@ test "names are fit for a disk, and no two are the same" {
 }
 test "a long name keeps what says which of many it is, and two that are not the same stay two" {
     let long = "ü".repeat(200)
-    let set = [ clean_name("$long.part0$i.rar") for i in 1..6u64 ]
-    for i in 0..5u64 { assert set[i].ends_with(".part0${i + 1}.rar") && set[i].len() <= LONGEST_NAME && set[i][..set[i].len() - 11] == set[0][..set[0].len() - 11] }
+    let set = [ clean_name("$long.part0$i.rar") for i in 1..6 ]
+    for i in 0..5 { assert set[i].ends_with(".part0${i + 1}.rar") && set[i].len() <= LONGEST_NAME && set[i][..set[i].len() - 11] == set[0][..set[0].len() - 11] }
     for end in [".rar", ".vol015+16.par2", ".7z.001", ".mkv"] { assert clean_name("$long$end").ends_with(end) }
     assert clean_name("$long a.rar") != clean_name("$long b.rar") && clean_name("x".repeat(240)) == "x".repeat(240) && clean_name("x".repeat(1_000_000)).len() <= LONGEST_NAME
 }
@@ -338,12 +350,12 @@ test "numbers that are made to break sums break none" {
         p.block = block
         let _ = (p.is_beyond(), p.toll())
         assert p.want_blocks(std.u64.MAX)
-        for g in mut p.files { if g.kind is .Volume { .. } { g.wanted = false } }
+        for g in mut p.files { if g.kind is .Volume { g.wanted = false } }
     }
 }
 test "it is said as soon as too much is gone, and never too early" {
     let p = Post.of(listed([("a.rar", 100), ("a.nfo", 1), ("a.vol0+10.par2", 10), ("a.par2", 1)]), 1)
-    let gone = 0u64
+    let gone: u64 = 0
     while p.next(0, ONE) is .Some(a) {
         let f = p.files[p.file_of(a)].said.clone()
         if f == "a.nfo" || (f == "a.rar" && a % 5 == 0) {
@@ -370,9 +382,15 @@ test "one that is gone costs its own blocks, and not those of all that is still 
     let p = Post.of(listed([("a.rar", 40), ("a.vol0+1.par2", 5), ("a.par2", 1)]), 1)
     p.block = 1_800
     while p.next(0, ONE) is .Some(a) {
-        if p.files[p.file_of(a)].said == "a.par2" { comes(mut p, a, ""); continue }
-        if a == 0 { p.lacking(a, 0, ONE); continue }
-        if a == 1 { assert p.begin(a, piece_of(p, a)) is .Goes { .. } }
+        if p.files[p.file_of(a)].said == "a.par2" {
+            comes(mut p, a, "")
+            continue
+        }
+        if a == 0 {
+            p.lacking(a, 0, ONE)
+            continue
+        }
+        if a == 1 { assert p.begin(a, piece_of(p, a)) is .Goes }
         assert "$a ${p.is_beyond()}" == "$a false"
     }
     // The last one is shorter than the others, and says all the same how long those are.
@@ -380,7 +398,7 @@ test "one that is gone costs its own blocks, and not those of all that is still 
     short.block = 1_800
     while short.next(0, ONE) is .Some(a) {
         if short.files[short.file_of(a)].said == "a.par2" { comes(mut short, a, "") } else if a == 2 { short.lacking(a, 0, ONE) } else if a == 3 {
-            assert short.begin(a, yenc.Piece { size: 2_800, bytes: 100, ..piece_of(short, a) }) is .Goes { .. }
+            assert short.begin(a, yenc.Piece { size: 2_800, bytes: 100, ..piece_of(short, a) }) is .Goes
             short.arrived(a, Got { at: 2_700, bytes: 100, crc: 7 }, [])
         }
     }
@@ -404,13 +422,18 @@ test "whatever servers do, everything is settled in the end, once" (seed: u64) {
             for a in 0..p.state.len() { if rng.below(3) == 0 { p.lose(a) } }
         }
         let out: Vec<(u64, u64)> = []
-        let turns = 0u64
+        let turns: u64 = 0
         let seen: Vec<u64> = Vec.filled(n, 0)
         while !(p.is_done() && out.is_empty()) {
             turns += 1
             // Whoever is counted twice comes back once, and then it waits for nobody and for ever.
             assert turns < 20_000 && p.out == out.len() && p.out == p.state.count({ x => x == OUT })
-            if rng.below(300) == 0 { let s = rng.below(n); all[s].hopeless = true; all[s].up = false; p.without(s, all) }
+            if rng.below(300) == 0 {
+                let s = rng.below(n)
+                all[s].hopeless = true
+                all[s].up = false
+                p.without(s, all)
+            }
             if rng.below(2) == 0 {
                 let s = rng.below(n)
                 if !all[s].up { continue }
@@ -418,11 +441,17 @@ test "whatever servers do, everything is settled in the end, once" (seed: u64) {
                 if p.next(s, all, turns, seen[s]) is .Some(a) {
                     out.push((a, s))
                     assert some
-                } else if p.proof(s, turns, seen[s]) is .Some(_) { seen[s] += 1; assert some } else { assert !some }
+                } else if p.proof(s, turns, seen[s]) is .Some(_) {
+                    seen[s] += 1
+                    assert some
+                } else { assert !some }
             } else if !out.is_empty() {
                 let (a, s) = out.try_remove(rng.below(out.len())) ?? (0, 0)
                 match rng.below(6) {
-                    0 => { p.lacking(a, s, all); seen[s] += 1 }
+                    0 => {
+                        p.lacking(a, s, all)
+                        seen[s] += 1
+                    }
                     1 => p.broke(a, s, rng.below(2) == 0, all, turns, seen[s])
                     _ => comes(mut p, a, if rng.below(2) == 0 { "PAR2\0PKT" } else { "Rar!" })
                 }

@@ -1,12 +1,12 @@
 namespace usenet
 
-fn at(address: str, reserve: bool) -> Server { Server { address: address.clone(), reserve, ..somebody() } }
-fn job_of(id: str, seq: u64, files: [(str, u64)], servers: u64) -> Job {
+priv fn at(address: str, reserve: bool) -> Server { Server { address: address.clone(), reserve, ..somebody() } }
+priv fn job_of(id: str, seq: u64, files: [(str, u64)], servers: u64) -> Job {
     let j = Job { key: seq, kept: Kept { id: id.clone(), title: id.clone(), seq } }
     j.opened(Post.of(listed(files), servers), servers)
     j
 }
-fn word(b: Board, now: u64) -> str {
+priv fn word(b: Board, now: u64) -> str {
     let (jobs, room, problem, hints) = b.view(now)
     let all = jobs.map({ j => match j.state { .Working { doing } => "${j.id} $doing", .Waiting { on } => "${j.id} waits ${on.cause}", .Done => "${j.id} done", .Failed { fault } => "${j.id} ${fault.fault_kind}" } })
     "${std.text.join(all, ", ")}; room $room${if problem is .Some(s) { "; ${s.said}" } else { "" }}${if hints.is_empty() { "" } else { "; hint" }}"
@@ -19,7 +19,7 @@ test "a look at a few articles says that a post is dead only when it is" {
     assert verdict(30, 34, 100, false) == .Dead && verdict(0, 64, 333, false) == .Dead
     // Nearly as much as there is for repairs: nobody knows, so it is fetched.
     assert verdict(560, 60, 100, true) == .Alive && verdict(500, 120, 100, true) == .Dead
-    for gone in 0..64u64 { if verdict(64 - gone, gone, 100, false) == .Dead { assert gone > 12 } }
+    for gone in 0..64 { if verdict(64 - gone, gone, 100, false) == .Dead { assert gone > 12 } }
 }
 test "a server is left alone for longer each time, and eight who come back with one story are one" {
     let b = Board.of([at("one", false), at("two", false)])
@@ -28,7 +28,7 @@ test "a server is left alone for longer each time, and eight who come back with 
     // As many as were said, counted with those who are still on their way, and never more on the way than are in.
     let ways: Vec<u64> = []
     while b.desks[0].hands < b.desks[0].server.connections {
-        let n = 0u64
+        let n: u64 = 0
         while b.may_dial(0, 100) { n += 1 }
         if n == 0 { break }
         ways.push(n)
@@ -134,7 +134,7 @@ test "one server of two in trouble is a hint and no more" {
     assert word(b, 1) == "a Downloading; room 3; hint"
     // What the first one lacks waits for the second, and it is said why. One no may have been a mistake.
     for _ in 0..3 { let _ = b.claim(0, 1) }
-    for a in 1..3u64 { b.arrived(1, a, 0, Got {}, []) }
+    for a in 1..3 { b.arrived(1, a, 0, Got {}, []) }
     b.lacking(1, 0, 0, 1)
     assert b.jobs[0].post is .Some(p) && p.files[0].gone == 0
     assert word(b, 1) == "a waits Cause.Offline; room 3; hint"
@@ -163,7 +163,7 @@ test "one that lets us in and does not do any more is not well yet" {
     assert !b.served(0, first, 1_001) && b.desks[0].nth == 1 && b.served(0, second, 1_001) && b.desks[0].nth == 0 && b.standing(1_001)[0].up && b.may_dial(0, 1_001)
 }
 test "a post from the future is young from when it was ordered" {
-    let day = 86_400u64
+    let day: u64 = 86_400
     assert is_young(1_000_000, 0, 1_000_000 + YOUNG_S - 1) == false && is_young(1_000_000, 1_000_000, 1_000_000 + YOUNG_S - 1) && !is_young(1_000_000, 1_000_000, 1_000_000 + YOUNG_S)
     // Our clock may be a few hours off.
     assert is_young(1_000_000 + day, 1_000_000, 1_000_000 + day)
@@ -188,20 +188,27 @@ test "a job goes from one step to the next by what is there" {
     assert word(b, 1) == "a done; room 4"
 }
 /// Fetches from this server, article for article, until it has nothing more to give or a post is refused. `refuses`: this job.
-fn fetches(mut b: Board, refuses: u64, now: u64, most: u64) -> str {
+priv fn fetches(mut b: Board, refuses: u64, now: u64, most: u64) -> str {
     let out: Vec<str> = []
     for _ in 0..most {
         let e = b.claim(0, now) ?? break
         match e {
             .Fetch { key, article, shuts, .. } => {
-                if key == refuses { out.push("${if b.unserved(e, 0, true, [], now) { "refused for itself" } else { "refused" }}"); continue }
+                if key == refuses {
+                    out.push("${if b.unserved(e, 0, true, [], now) { "refused for itself" } else { "refused" }}")
+                    continue
+                }
                 b.over_with(0, e)
                 b.arrived(key, article, 0, Got {}, [])
                 let _ = b.served(0, shuts, now)
                 out.push("$key")
             }
-            .Prove { shuts, .. } => { b.over_with(0, e); let _ = b.served(0, shuts, now); out.push("proof") }
-            .Ask { .. } => out.push("ask")
+            .Prove { shuts, .. } => {
+                b.over_with(0, e)
+                let _ = b.served(0, shuts, now)
+                out.push("proof")
+            }
+            .Ask => out.push("ask")
         }
     }
     std.text.join(out, ", ")
@@ -225,12 +232,12 @@ test "a post that a server refuses does not hold up the next one, and is asked f
     assert "${b.go_on(0, 20_250)} ${b.has_work(0, 20_250)} ${b.go_on(0, 20_251)} ${b.jobs[0].stage is .Fetching} ${b.has_work(0, 20_251)}" == "false false false true true"
     // It goes on like that, less and less often. In the end it is said that nobody knows.
     let tries: Vec<u64> = []
-    let now = 20_251u64
+    let now: u64 = 20_251
     while now < 40_000 && !b.jobs[0].stage.is_over() {
-        let before = b.jobs[0].stage is .Refused { .. }
+        let before = b.jobs[0].stage is .Refused
         if fetches(mut b, 1, now, 9) != "" && before { tries.push(now) }
         let _ = b.go_on(0, now)
-        if b.jobs[0].stage is .Refused { .. } && !before { tries.push(now) }
+        if b.jobs[0].stage is .Refused && !before { tries.push(now) }
         now += 5
     }
     assert b.jobs[0].stage is .Failed { fault } && fault == arrtery.Fault { fault_kind: .Unasked, said: "News server refused 30 articles for an hour" }
@@ -245,7 +252,10 @@ test "one that is refused and alone does not keep others from coming, and one of
     b.turned_away(0, no, 20_000)
     assert word(b, 20_001) == "a waits Cause.Offline; room 3; ${no.said}" && b.in_doubt(20_001)
     // Of a night of that nothing changes, but that it is asked less and less often.
-    for now in [20_005u64, 20_015, 20_035, 20_075, 20_155, 20_315, 20_615] { assert b.desks[0].may_try(now) && fetches(mut b, 1, now, 2) == "refused, refused"; b.turned_away(0, no, now) }
+    for now in [20_005u64, 20_015, 20_035, 20_075, 20_155, 20_315, 20_615] {
+        assert b.desks[0].may_try(now) && fetches(mut b, 1, now, 2) == "refused, refused"
+        b.turned_away(0, no, now)
+    }
     assert b.in_doubt(20_616) && !b.desks[0].may_try(20_616)
     // Another one comes. It is asked for at once, before the other, and its first article says it all.
     b.jobs.push(job_of("b", 2, [("b.rar", 4)], 1))
@@ -287,7 +297,11 @@ test "a server that refuses whatever it is asked for is given fewer and fewer to
     // Nor does one of two servers keep the other from having as much to do as always.
     let b = Board.of([at("one", false), at("two", false)])
     b.jobs.push(job_of("a", 1, [("a.rar", 3)], 2))
-    for s in 0..2u64 { assert !b.in_doubt(101); b.desks[s].doubt(1, 100); b.turned_away(s, no, 100) }
+    for s in 0..2 {
+        assert !b.in_doubt(101)
+        b.desks[s].doubt(1, 100)
+        b.turned_away(s, no, 100)
+    }
     assert b.in_doubt(101)
     // What is said of an account, and a line that is dead, is no matter of single posts.
     for (why, inside) in [(Why.Spent, true), (.Crowded, true), (.Away, false), (.Lost, true)] {
@@ -302,15 +316,26 @@ test "a post that lacks too much without what was refused is gone, and nobody wa
         let b = Board.of([at("one", false)])
         // Three of a hundred are there for repairs.
         b.jobs.push(job_of("a", 1, [("a.rar", 30), ("a.vol0+3.par2", 3)], 1))
-        let now = 20_000u64
+        let now: u64 = 20_000
         while now < 27_000 && !b.jobs[0].stage.is_over() {
             while b.claim(0, now) is .Some(e) {
                 match e {
-                    .Fetch { key, article, shuts, .. } => if article < lacks { b.over_with(0, e); b.lacking(key, article, 0, now); let _ = b.served(0, shuts, now) }
+                    .Fetch { key, article, shuts, .. } => if article < lacks {
+                        b.over_with(0, e)
+                        b.lacking(key, article, 0, now)
+                        let _ = b.served(0, shuts, now)
+                    }
                         else if article >= 25 && article < 30 { let _ = b.unserved(e, 0, true, [], now) }
-                        else { b.over_with(0, e); b.arrived(key, article, 0, Got {}, []); let _ = b.served(0, shuts, now) }
-                    .Prove { shuts, .. } => { b.over_with(0, e); let _ = b.served(0, shuts, now) }
-                    .Ask { .. } => {}
+                        else {
+                            b.over_with(0, e)
+                            b.arrived(key, article, 0, Got {}, [])
+                            let _ = b.served(0, shuts, now)
+                        }
+                    .Prove { shuts, .. } => {
+                        b.over_with(0, e)
+                        let _ = b.served(0, shuts, now)
+                    }
+                    .Ask => {}
                 }
             }
             let _ = b.go_on(0, now)
@@ -326,17 +351,30 @@ test "a server that is in trouble with one post for a while costs that one nothi
     b.jobs[0].kept.urgent = 0
     // Ten came. Then nothing of it comes for six minutes, while the other one does.
     assert fetches(mut b, 9, 20_000, 10) == std.text.join([ "1" for _ in 0..10 ], ", ")
-    let now = 20_000u64
-    while now < 20_360 { let _ = fetches(mut b, 1, now, 1); let _ = b.go_on(0, now); let _ = b.go_on(1, now); now += 1 }
+    let now: u64 = 20_000
+    while now < 20_360 {
+        let _ = fetches(mut b, 1, now, 1)
+        let _ = b.go_on(0, now)
+        let _ = b.go_on(1, now)
+        now += 1
+    }
     assert !b.jobs[0].stage.is_over()
-    while now < 23_000 && !(b.jobs[0].stage is .Mending { .. }) { let _ = fetches(mut b, 9, now, 1); let _ = b.go_on(0, now); let _ = b.go_on(1, now); now += 1 }
-    assert b.jobs[0].stage is .Mending { .. } && b.jobs[0].post is .Some(p) && p.files[0].here == 30 && p.files[0].gone == 0
+    while now < 23_000 && !(b.jobs[0].stage is .Mending) {
+        let _ = fetches(mut b, 9, now, 1)
+        let _ = b.go_on(0, now)
+        let _ = b.go_on(1, now)
+        now += 1
+    }
+    assert b.jobs[0].stage is .Mending && b.jobs[0].post is .Some(p) && p.files[0].here == 30 && p.files[0].gone == 0
 }
 test "what a server says it does not have is gone, whatever it refused before" {
     let p = Post.of(listed([("a.rar", 2)]), 1)
     assert p.next(0, ONE) == .Some(0) && p.next(0, ONE) == .Some(1)
     p.lacking(1, 0, ONE)
-    for i in 1..5u64 { p.broke(0, 0, true, ONE, i * 100, i); if i < 4 { assert p.next(0, ONE, i * 100 + 50, i + 1) == .Some(0) } }
+    for i in 1..5 {
+        p.broke(0, 0, true, ONE, i * 100, i)
+        if i < 4 { assert p.next(0, ONE, i * 100 + 50, i + 1) == .Some(0) }
+    }
     // The first is asked for anew after a restart, and the second is not.
     assert p.files[0].gone == 2 && p.refused() == 1 && p.lines == "x 1\n"
     p.beg(ONE)
@@ -348,7 +386,10 @@ test "a server that hands out nothing at all is in trouble, and no post is given
     let b = Board.of([at("one", false)])
     b.jobs.push(job_of("a", 1, [("a.rar", 3)], 1))
     b.jobs.push(job_of("b", 2, [("b.rar", 3)], 1))
-    for i in 0..60u64 { let e = b.claim(0, i * 1_000) ?? break; assert !b.unserved(e, 0, true, [], i * 1_000) }
+    for i in 0..60 {
+        let e = b.claim(0, i * 1_000) ?? break
+        assert !b.unserved(e, 0, true, [], i * 1_000)
+    }
     assert b.jobs.all({ j => j.post is .Some(p) && p.files[0].gone == 0 && p.out == 0 })
 }
 test "when all servers were away and one is back, the others are tried again before anything is given up" {
@@ -375,16 +416,22 @@ test "one no is no reason to give up on a server, and whoever was given up gets 
     for (why, bears) in [(Why.Refused, 900u64), (.Shut, 900), (.Spent, 900), (.Wrong, 60), (.Crowded, 3_600), (.Away, 300)] {
         let b = Board.of([at("one", false), at("two", true)])
         let no = Barrier { why, said: "no" }
-        let now = 1_000u64
+        let now: u64 = 1_000
         b.turned_away(1, no, now)
-        let tries = 1u64
+        let tries: u64 = 1
         while !b.standing(now)[1].hopeless && tries < 99 {
             now += 1
-            if b.desks[1].may_try(now) { tries += 1; b.turned_away(1, no, now) }
+            if b.desks[1].may_try(now) {
+                tries += 1
+                b.turned_away(1, no, now)
+            }
         }
         assert "$why ${tries > 1} ${now >= 1_000 + bears && now < 1_000 + bears * 2 + 600}" == "$why true true"
         // Until its pause is over nothing is sent there, and then something is.
-        while !b.desks[1].may_try(now) { assert b.standing(now)[1].hopeless; now += 1 }
+        while !b.desks[1].may_try(now) {
+            assert b.standing(now)[1].hopeless
+            now += 1
+        }
         assert !b.standing(now)[1].hopeless
     }
 }
@@ -399,9 +446,9 @@ test "what is wrong is said while it is so, and a server that may be well again 
 }
 test "nobody is dialed again and again, whatever comes of it" {
     let b = Board.of([at("one", false)])
-    let dials = 0u64
+    let dials: u64 = 0
     // It lets somebody in, hands out one article, and hangs up.
-    for ms in 0..60_000u64 {
+    for ms in 0..60_000 {
         let now = 1_000 + ms / 1_000
         if !b.may_dial(0, now) { continue }
         dials += 1
@@ -412,9 +459,18 @@ test "nobody is dialed again and again, whatever comes of it" {
     assert dials == 18 + 14
     // And one with many connections may open all of them again after a while.
     let c = Board.of([Server { connections: 60, ..at("one", false) }])
-    for _ in 0..2 { for _ in 0..60 { assert c.may_dial(0, 1_000); c.welcomed(0) }; c.desks[0].hands = 0 }
-    let more = 0u64
-    while c.may_dial(0, 1_000) { more += 1; c.welcomed(0) }
+    for _ in 0..2 {
+        for _ in 0..60 {
+            assert c.may_dial(0, 1_000)
+            c.welcomed(0)
+        }
+        c.desks[0].hands = 0
+    }
+    let more: u64 = 0
+    while c.may_dial(0, 1_000) {
+        more += 1
+        c.welcomed(0)
+    }
     assert more == 2 && c.desks[0].dials == 122
     c.desks[0].hands = 0
     assert c.may_dial(0, 1_061) && c.desks[0].dials < 65
@@ -446,7 +502,10 @@ test "one asks whether a server is well, and not everybody" {
     let .Some(.Fetch { shuts, .. }) = b.claim(0, 1) else { fail std.NotFound {} }
     b.arrived(1, 0, 0, Got {}, [])
     let _ = b.served(0, shuts, 1)
-    for _ in 0..2 { let e = b.claim(0, 1) ?? break; b.unserved(e, 0, true, [], 1) }
+    for _ in 0..2 {
+        let e = b.claim(0, 1) ?? break
+        b.unserved(e, 0, true, [], 1)
+    }
     let .Some(.Prove { name, .. }) = b.claim(0, 60) else { fail std.NotFound {} }
     assert name == "a.rar.1@x" && b.claim(0, 60) is .None && !b.has_work(0, 60)
 }
@@ -477,7 +536,11 @@ test "a server that said it lacks what it has is not asked what it has any more"
     let .Some(.Fetch { article, .. }) = b.claim(0, 1) else { fail std.NotFound {} }
     b.arrived(1, article, 0, Got {}, [])
     assert b.desks[0].deaf == (article == which[0])
-    b.jobs[0].look = .Some(Look { waits: [[]], lacks: { let m: Map<u64, u16> = Map.new(); m.insert(7, 1); m } })
+    b.jobs[0].look = .Some(Look { waits: [[]], lacks: {
+        let m: Map<u64, u16> = Map.new()
+        m.insert(7, 1)
+        m
+    } })
     b.on(1, ()) { mut p => { while p.next(0, ONE) is .Some(a) { if a == 7 { break } } } }
     b.arrived(1, 7, 0, Got {}, [])
     assert b.desks[0].deaf
@@ -489,7 +552,7 @@ test "a server that said it lacks what it has is not asked what it has any more"
 
 test "how often a line broke does not count when a password is refused" {
     let b = Board.of([somebody()])
-    let now = 1_000u64
+    let now: u64 = 1_000
     for _ in 0..4 {
         b.turned_away(0, Barrier { why: .Away, said: "away" }, now)
         now += 400

@@ -1,11 +1,11 @@
 namespace replay
 
 /// How one answer compares with its label.
-@derive(Copy, Eq) enum Mark { Exact, Unsure, None, WrongUnit, WrongTitle }
+@derive(Copy, Eq) priv enum Mark { Exact, Unsure, None, WrongUnit, WrongTitle }
 
-@derive(Copy) struct Tally { all: u64 = 0, exact: u64 = 0, unsure: u64 = 0, none: u64 = 0, wrong_unit: u64 = 0, wrong_title: u64 = 0 }
+@derive(Copy) priv struct Tally { priv all: u64 = 0, priv exact: u64 = 0, priv unsure: u64 = 0, priv none: u64 = 0, priv wrong_unit: u64 = 0, priv wrong_title: u64 = 0 }
 
-fn Tally.add(mut t: Tally, m: Mark) {
+priv fn Tally.add(mut t: Tally, m: Mark) {
     t.all = t.all + 1
     match m {
         .Exact => t.exact = t.exact + 1,
@@ -17,38 +17,38 @@ fn Tally.add(mut t: Tally, m: Mark) {
 }
 
 /// "12 (3.40%)"
-fn part(n: u64, all: u64) -> str {
+priv fn part(n: u64, all: u64) -> str {
     let bp = if all == 0 { 0 } else { (n * 10000 + all / 2) / all }
     let cents = bp % 100
     "$n (${bp / 100}.${if cents < 10 { "0" } else { "" }}$cents%)"
 }
 
-fn Tally.show(t: Tally, title: str) needs { std.sys.Stdio } {
+priv fn Tally.show(t: Tally, title: str) needs { std.sys.Stdio } {
     say("  $title: ${t.all} names, exact ${part(t.exact, t.all)}, unsure ${part(t.unsure, t.all)}, none ${part(t.none, t.all)}, wrong unit ${t.wrong_unit}, wrong title ${t.wrong_title}")
 }
 
-fn say(line: str) needs { std.sys.Stdio } {
+priv fn say(line: str) needs { std.sys.Stdio } {
     std.sys.Stdio.write_out("$line\n") ?? ()
 }
 
-fn sorted(units: Vec<u64>) -> Vec<u64> {
+priv fn sorted(units: Vec<u64>) -> Vec<u64> {
     let v = units.clone()
     v.sort()
     v
 }
 
 /// The season a unit is in, from its id.
-fn season_of(unit: u64) -> u64 { unit / 10000 }
+priv fn season_of(unit: u64) -> u64 { unit / 10000 }
 
-fn same_seasons(a: Vec<u64>, b: Vec<u64>) -> bool {
+priv fn same_seasons(a: Vec<u64>, b: Vec<u64>) -> bool {
     a.all { x => b.any { y => season_of(x) == season_of(y) } } && b.all { x => a.any { y => season_of(x) == season_of(y) } }
 }
 
 /// With a list of episodes the units can be compared.
-fn mark_units(fit: parse.Fit, r: Labelled) -> Mark {
+priv fn mark_units(fit: parse.Fit, r: Labelled) -> Mark {
     match fit {
-        .No { .. } => .None,
-        .Unsure { .. } => .Unsure,
+        .No => .None,
+        .Unsure => .Unsure,
         .Sure { title, units, pack, .. } => {
             let want: Vec<u64> = [unit_id(e[0], e[1]) for e in r.eps]
             if title != r.series {
@@ -62,10 +62,10 @@ fn mark_units(fit: parse.Fit, r: Labelled) -> Mark {
 
 /// Without one, only what the name says can. Everything is then "unsure" at best, so an answer counts
 /// when the missing list is its only doubt.
-fn mark_says(fit: parse.Fit, r: Labelled) -> Mark {
+priv fn mark_says(fit: parse.Fit, r: Labelled) -> Mark {
     match fit {
-        .No { .. } => .None,
-        .Sure { .. } => .WrongUnit,
+        .No => .None,
+        .Sure => .WrongUnit,
         .Unsure { maybe, why } => {
             if why != parse.NO_EPISODES || maybe.is_empty() {
                 return .Unsure
@@ -87,7 +87,7 @@ fn mark_says(fit: parse.Fit, r: Labelled) -> Mark {
 }
 
 /// The number other software gives this copy, to compare with the label.
-fn quality(r: parse.Read, film: bool) -> u32 {
+priv fn quality(r: parse.Read, film: bool) -> u32 {
     let resolution = r.resolution
     if r.origin is .Some(.Dvd) {
         return 2
@@ -109,7 +109,7 @@ fn quality(r: parse.Read, film: bool) -> u32 {
 }
 
 /// One set of names against the shows, printed by kind of show.
-fn replay_shows(title: str, rows: Vec<Labelled>, known: parse.Known, listed: bool, each: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+priv fn replay_shows(title: str, rows: Vec<Labelled>, known: parse.Known, listed: bool, each: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     say(title)
     let kinds: Vec<str> = ["standard", "anime", "daily"]
     let tallies: Vec<Tally> = [Tally {}, Tally {}, Tally {}]
@@ -135,14 +135,14 @@ fn replay_shows(title: str, rows: Vec<Labelled>, known: parse.Known, listed: boo
 }
 
 /// For whoever looks into a miss. It holds private names, so it goes only where they say.
-fn note(mut out: std.bytes.Bytes, r: Labelled, read: parse.Read, fit: parse.Fit, mark: Mark) {
+priv fn note(mut out: std.bytes.Bytes, r: Labelled, read: parse.Read, fit: parse.Fit, mark: Mark) {
     let word = match mark { .Exact => "exact", .Unsure => "unsure", .None => "none", .WrongUnit => "wrong unit", .WrongTitle => "wrong title" }
     let why = match fit { .Sure { why, .. } | .Unsure { why, .. } | .No { why } => why.clone() }
-    let units = match fit { .Sure { units, .. } => std.text.join(units.map { u => "$u" }, ","), .Unsure { maybe, .. } => std.text.join(maybe.map { g => "${g.title}:${std.text.join(g.units.map { u => "$u" }, ",")}" }, " | "), .No { .. } => "" }
+    let units = match fit { .Sure { units, .. } => std.text.join(units.map { u => "$u" }, ","), .Unsure { maybe, .. } => std.text.join(maybe.map { g => "${g.title}:${std.text.join(g.units.map { u => "$u" }, ",")}" }, " | "), .No => "" }
     out.push_str("$word\t${r.counted}\t${r.series}\t${r.name}\t$units\t$why\tgroup ${read.group} want ${r.group ?? ""}\trepack ${read.repack} want ${r.version}\tquality ${quality(read, false)} want ${r.quality_id}\tlang ${std.text.join(read.languages, ",")}\n")
 }
 
-fn facts(rows: Vec<Labelled>) needs { std.sys.Stdio } {
+priv fn facts(rows: Vec<Labelled>) needs { std.sys.Stdio } {
     let quality_right: u64 = 0
     let group_right: u64 = 0
     let group_said: u64 = 0
@@ -165,14 +165,14 @@ fn facts(rows: Vec<Labelled>) needs { std.sys.Stdio } {
     say("  facts: quality ${part(quality_right, rows.len())}, repack ${part(again_right, rows.len())}, group ${part(group_right, group_said)}")
 }
 
-fn replay_films(title: str, rows: Vec<FilmLabelled>, known: parse.Known, each: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+priv fn replay_films(title: str, rows: Vec<FilmLabelled>, known: parse.Known, each: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     let t = Tally {}
     let quality_right: u64 = 0
     let out = std.bytes.Bytes.new()
     for r in rows {
         let read = parse.read(r.name)
         let fit = known.fit(read)
-        let mark: Mark = match fit { .No { .. } => .None, .Unsure { .. } => .Unsure, .Sure { title: film, .. } => if film == r.movie { .Exact } else { .WrongTitle } }
+        let mark: Mark = match fit { .No => .None, .Unsure => .Unsure, .Sure { title: film, .. } => if film == r.movie { .Exact } else { .WrongTitle } }
         t.add(mark)
         if quality(read, true) == r.quality_id {
             quality_right = quality_right + 1
@@ -191,24 +191,33 @@ fn replay_films(title: str, rows: Vec<FilmLabelled>, known: parse.Known, each: s
 }
 
 /// How often a name is taken for a title it is not.
-fn accepted(fit: parse.Fit) -> bool {
-    match fit { .Sure { .. } => true, .Unsure { why, .. } => why == parse.NO_EPISODES, .No { .. } => false }
+priv fn accepted(fit: parse.Fit) -> bool {
+    match fit { .Sure => true, .Unsure { why, .. } => why == parse.NO_EPISODES, .No => false }
 }
 
-fn main() -> u8 {
+pub fn main() -> u8 {
     provide { std.sys.Host } {
         try {
             if (std.sys.Env.arg(0) ?? "") == "look" { look()? } else { run()? }
             0
         } catch {
-            std.sys.IoError { kind, .. } => { say("a file could not be read: ${std.text.show(kind)}"); 1 }
-            std.Malformed { .. } => { say("a file is not text"); 1 }
-            std.json.Bad { at, .. } => { say("a line is not the JSON it should be, at byte $at"); 1 }
+            std.sys.IoError { kind, .. } => {
+                say("a file could not be read: ${std.text.show(kind)}")
+                1
+            }
+            std.Malformed { .. } => {
+                say("a file is not text")
+                1
+            }
+            std.json.Bad { at, .. } => {
+                say("a line is not the JSON it should be, at byte $at")
+                1
+            }
         }
     }
 }
 
-fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+priv fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let folder: str = std.sys.Env.var("ARRTERY_PRIVATE_CORPUS") ?? ""
     if folder.is_empty() {
         say("Set ARRTERY_PRIVATE_CORPUS to the folder with train.jsonl, holdout.jsonl and series.json. Nothing was replayed.")
@@ -258,7 +267,7 @@ fn run() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoErro
 }
 
 /// Real names with a few bytes lost, doubled or turned. A trap would end the program here.
-fn damaged(rows: Vec<Labelled>, shows: parse.Known, films: parse.Known) needs { std.sys.Stdio } {
+priv fn damaged(rows: Vec<Labelled>, shows: parse.Known, films: parse.Known) needs { std.sys.Stdio } {
     let rng = std.rand.seeded(4747)
     let n: u64 = 0
     let sure: u64 = 0
@@ -275,10 +284,10 @@ fn damaged(rows: Vec<Labelled>, shows: parse.Known, films: parse.Known) needs { 
             }
             let read = parse.read(std.text.from_utf8_lossy(bytes))
             read.posted = parse.Day.of(2020, 1 + rng.below(12).to_u32(), 1)
-            if shows.fit(read) is .Sure { .. } {
+            if shows.fit(read) is .Sure {
                 sure = sure + 1
             }
-            if films.fit(read) is .Sure { .. } {
+            if films.fit(read) is .Sure {
                 sure = sure + 1
             }
             n = n + 1
@@ -287,16 +296,16 @@ fn damaged(rows: Vec<Labelled>, shows: parse.Known, films: parse.Known) needs { 
     say("$n damaged names read and matched without a trap, $sure still sure")
 }
 
-fn both_ways(name: str, rows: Vec<Labelled>, bare: parse.Known, listed: parse.Known, each: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+priv fn both_ways(name: str, rows: Vec<Labelled>, bare: parse.Known, listed: parse.Known, each: str) needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
     replay_shows("$name, names alone", rows, bare, false, path(each, "$name-bare.tsv"))?
     replay_shows("$name, with episode lists made from the labels", rows, listed, true, path(each, "$name-listed.tsv"))?
     facts(rows)
 }
 
-fn path(folder: str, name: str) -> str { if folder.is_empty() { "" } else { "$folder/$name" } }
+priv fn path(folder: str, name: str) -> str { if folder.is_empty() { "" } else { "$folder/$name" } }
 
 /// Show names against films and the other way round. Nothing should fit.
-fn crossed(rows: Vec<Labelled>, film_rows: Vec<FilmLabelled>, shows: parse.Known, films: parse.Known) needs { std.sys.Stdio } {
+priv fn crossed(rows: Vec<Labelled>, film_rows: Vec<FilmLabelled>, shows: parse.Known, films: parse.Known) needs { std.sys.Stdio } {
     let a: u64 = 0
     let b: u64 = 0
     for r in rows {
@@ -313,7 +322,7 @@ fn crossed(rows: Vec<Labelled>, film_rows: Vec<FilmLabelled>, shows: parse.Known
 }
 
 /// Every name against a library without its own title. Nothing should fit.
-fn removed(series: Vec<Series>, rows: Vec<Labelled>, film_rows: Vec<FilmLabelled>) needs { std.sys.Stdio } {
+priv fn removed(series: Vec<Series>, rows: Vec<Labelled>, film_rows: Vec<FilmLabelled>) needs { std.sys.Stdio } {
     let wrong: u64 = 0
     let asked: u64 = 0
     for s in series {
@@ -325,7 +334,7 @@ fn removed(series: Vec<Series>, rows: Vec<Labelled>, film_rows: Vec<FilmLabelled
         let known = parse.Known.of(shows(rest, [], false, []))
         for r in mine {
             match known.fit(parse.read(r.name)) {
-                .No { .. } => {}
+                .No => {}
                 f => if accepted(f) { wrong = wrong + 1 } else { asked = asked + 1 },
             }
         }
@@ -348,7 +357,7 @@ fn removed(series: Vec<Series>, rows: Vec<Labelled>, film_rows: Vec<FilmLabelled
     say("with its own film taken out: $wrong of ${film_rows.len()} names taken for another")
 }
 
-fn speed(rows: Vec<Labelled>, known: parse.Known) needs { std.sys.Stdio } {
+priv fn speed(rows: Vec<Labelled>, known: parse.Known) needs { std.sys.Stdio } {
     let reads: Vec<parse.Read> = []
     let from = std.perf.now_ns()
     for r in rows {
@@ -357,7 +366,7 @@ fn speed(rows: Vec<Labelled>, known: parse.Known) needs { std.sys.Stdio } {
     let middle = std.perf.now_ns()
     let sure: u64 = 0
     for r in reads {
-        if known.fit(r) is .Sure { .. } {
+        if known.fit(r) is .Sure {
             sure = sure + 1
         }
     }

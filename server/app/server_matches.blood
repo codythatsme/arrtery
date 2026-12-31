@@ -4,7 +4,7 @@
 namespace app
 
 /// Runs beside `watch_server`, with a layer and a time of its own: a large library takes a minute or two to say.
-fn learn(v: ConnectionConfig) needs { arrtery.MediaServer, Deadline, ActiveStreams, LibrarySignals, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } {
+priv fn learn(v: ConnectionConfig) needs { arrtery.MediaServer, Deadline, ActiveStreams, LibrarySignals, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } {
     let (next, fails): (u64, u64) = (0, 0)
     while ActiveStreams.rest(1_000) {
         try {
@@ -34,7 +34,7 @@ fn learn(v: ConnectionConfig) needs { arrtery.MediaServer, Deadline, ActiveStrea
 }
 /// How many of our files it knows. `names`: nobody knows yet what it calls our folders. What goes wrong is no news: whoever watches there
 /// notices, and says so.
-fn learn_all(v: ConnectionConfig, names: bool) -> Result<u64, arrtery.Problem> needs { arrtery.MediaServer, Deadline, ActiveStreams, LibrarySignals, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+priv fn learn_all(v: ConnectionConfig, names: bool) -> Result<u64, arrtery.Problem> needs { arrtery.MediaServer, Deadline, ActiveStreams, LibrarySignals, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     // Something in it may be more than arrtery can read. Then only that is left alone, and not the server.
     let what = "what ${v.id} has"
     if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Err(skipped()) }
@@ -76,12 +76,15 @@ fn learn_all(v: ConnectionConfig, names: bool) -> Result<u64, arrtery.Problem> n
 
 /// Keeps what it calls our folders, now that all its files were looked through, or what to tell the owner. True: arrtery goes by another
 /// name from now on.
-fn settle_names(v: ConnectionConfig, b: core.PathMappingCounts) -> bool needs { native.Db, ChangeFeed, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+priv fn settle_names(v: ConnectionConfig, b: core.PathMappingCounts) -> bool needs { native.Db, ChangeFeed, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     let (found, ours): (Vec<arrtery.Root>, Vec<core.Naming>) = ([], [])
     let roots = store.roots()?
     for r in roots {
         let (called, typed) = (name_typed(v.settings, r.id), true)
-        if called == "" { called = v.found.lookup(r.id) ?? r.path; typed = false }
+        if called == "" {
+            called = v.found.lookup(r.id) ?? r.path
+            typed = false
+        }
         match b.of(r.id) {
             .Is { at } => found.push(arrtery.Root { id: r.id.clone(), theirs: at.clone() })
             // A few files are enough for a name that is there already. And it may be about to look at everything anew, and then there are

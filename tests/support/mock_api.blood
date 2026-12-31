@@ -7,12 +7,12 @@
 ///     assert said_no("clock", "{advance: soon}").contains("6h")
 namespace tests
 
-pub fn start_stopped_mock() needs { Effects } { start_mock(["--at", "2026-12-24T18:00:00Z", "--stopped"]) }
+priv fn start_stopped_mock() needs { Effects } { start_mock(["--at", "2026-12-24T18:00:00Z", "--stopped"]) }
 
 /// Asks one of its services. `headers` stand one behind the other: "Accept: text/html | X-Plex-Token: abc".
-pub fn visit(path: str, headers: str = "") -> Answer needs { Effects } { submit(path, "", headers, "GET") }
+priv fn visit(path: str, headers: str = "") -> Answer needs { Effects } { submit(path, "", headers, "GET") }
 /// Sends something: JSON as `json` reads it when it begins like that, and otherwise a form, as it is.
-pub fn submit(path: str, body: str, headers: str = "", method: str = "POST") -> Answer needs { Effects } {
+priv fn submit(path: str, body: str, headers: str = "", method: str = "POST") -> Answer needs { Effects } {
     let is_json = body.starts_with("{") || body.starts_with("[")
     let all = headers_in(headers)
     if body != "" && !all.any({ h => std.text.lower(h.0) == "content-type" }) {
@@ -23,7 +23,7 @@ pub fn submit(path: str, body: str, headers: str = "", method: str = "POST") -> 
 }
 /// Sends a form with a file in it, the way a web page does. `file` is what the field and the file are called, and what is in
 /// it. Without a name there is none.
-pub fn submit_file(path: str, fields: [(str, str)], file: (str, str, Vec<u8>), headers: str = "") -> Answer needs { Effects } {
+priv fn submit_file(path: str, fields: [(str, str)], file: (str, str, Vec<u8>), headers: str = "") -> Answer needs { Effects } {
     let out = std.bytes.Bytes.new()
     for (k, v) in fields { out.push_str("--edge\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n") }
     let (name, filename, bytes) = file
@@ -37,16 +37,16 @@ pub fn submit_file(path: str, fields: [(str, str)], file: (str, str, Vec<u8>), h
     all.push(("Content-Type", "multipart/form-data; boundary=edge"))
     call(mock_port(), Ask { method: "POST", path: path.clone(), headers: move all, body: std.bytes.Bytes.into_vec(move out) })
 }
-fn headers_in(headers: str) -> Vec<(str, str)> {
+priv fn headers_in(headers: str) -> Vec<(str, str)> {
     let all: Vec<(str, str)> = []
     for h in headers.split(" | ") {
-        let at = h.find(": ") catch { _ => continue }
+        let at = h.find(": ") catch { std.NotFound { .. } => continue }
         all.push((h[0..at].clone(), h[at + 2..].clone()))
     }
     all
 }
 /// The sentence with which it refuses to have one of its strings pulled.
-pub fn said_no(path: str, body: str, method: str = "POST") -> str needs { Effects } {
+priv fn said_no(path: str, body: str, method: str = "POST") -> str needs { Effects } {
     let a = submit("/mock/$path", body, "", method)
     if a.status != 400 { wrong("the mock server says to $method $path $body: ${a.shortly()}, but should refuse it") }
     a.text()
@@ -54,25 +54,25 @@ pub fn said_no(path: str, body: str, method: str = "POST") -> str needs { Effect
 
 /// Run a module alongside the mock server. For what no service of it
 /// shows. `folder` is the folder of this test.
-pub fn mock_inside(lines: str) -> str needs { Effects } {
+priv fn mock_inside(lines: str) -> str needs { Effects } {
     if folder() == "" { make_folder("arrtery-e2e-") }
     let c = std.sys.command("node")
     c.cwd = "${root()}/tools/mock"
     c.args = ["--input-type=module", "-e", "import fs from 'node:fs'\nimport {crc32} from 'node:zlib'\nimport {execFileSync,spawnSync} from 'node:child_process'\nconst folder=process.argv[1]\n$lines", folder()]
-    run_well(c)
+    expect_success(c)
 }
 
 // ---- XML, as far as a test looks into it
 
 /// Every element of that name with all that is in it. None may stand in another of the same name.
-pub fn xml_tags(xml: str, name: str) -> Vec<str> {
+priv fn xml_tags(xml: str, name: str) -> Vec<str> {
     let out: Vec<str> = []
     let at: u64 = 0
     loop {
-        let from = xml.find_from("<$name", at) catch { _ => break }
+        let from = xml.find_from("<$name", at) catch { std.NotFound { .. } => break }
         at = from + name.len() + 1
         if ![" ", ">", "/", "\n"].any({ x => xml[at..].starts_with(x) }) { continue }
-        let head = xml.find_from(">", at) catch { _ => break }
+        let head = xml.find_from(">", at) catch { std.NotFound { .. } => break }
         let to = head + 1
         if !xml[from..to].ends_with("/>") { to = (xml.find_from("</$name>", head) ?? break) + name.len() + 3 }
         out.push(xml[from..to].clone())
@@ -81,16 +81,16 @@ pub fn xml_tags(xml: str, name: str) -> Vec<str> {
     out
 }
 /// The first of them, or "".
-pub fn xml_tag(xml: str, name: str) -> str { xml_tags(xml, name).get_cloned(0) ?? "" }
+priv fn xml_tag(xml: str, name: str) -> str { xml_tags(xml, name).get_cloned(0) ?? "" }
 /// What stands between its two ends, or "".
-pub fn xml_text(xml: str, name: str) -> str {
+priv fn xml_text(xml: str, name: str) -> str {
     let t = xml_tag(xml, name)
     if t == "" || t.ends_with("/>") { return "" }
     let head = t.find(">") ?? return ""
     from_xml(t[head + 1..t.len() - name.len() - 3].clone())
 }
 /// One of the attributes that it begins with, or "".
-pub fn xml_attr(tag: str, name: str) -> str {
+priv fn xml_attr(tag: str, name: str) -> str {
     let head = tag.find(">") ?? return ""
     let from = tag.find(" $name=\"") ?? return ""
     if from > head { return "" }
@@ -99,25 +99,31 @@ pub fn xml_attr(tag: str, name: str) -> str {
     from_xml(tag[start..to].clone())
 }
 /// The same of each: `xml_attrs(xml, "Video", "title")`.
-pub fn xml_attrs(xml: str, name: str, which: str) -> Vec<str> { xml_tags(xml, name).map({ t => xml_attr(t, which) }) }
-fn from_xml(text: str) -> str { text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#10;", "\n").replace("&amp;", "&") }
+priv fn xml_attrs(xml: str, name: str, which: str) -> Vec<str> { xml_tags(xml, name).map({ t => xml_attr(t, which) }) }
+priv fn from_xml(text: str) -> str { text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#10;", "\n").replace("&amp;", "&") }
 
 /// "Thu, 24 Dec 2026 18:00:00 +0200" in seconds since 1970, or 0 when it is written in any other way.
-pub fn mail_date(text: str) -> i64 {
+priv fn mail_date(text: str) -> i64 {
     let bits = text.split(" ")
     if bits.len() != 6 { return 0 }
     let month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ").find_index({ m => m == bits[2] }) ?? return 0
     let zone = bits[5].clone()
     if zone.len() != 5 { return 0 }
     let n = if month < 9 { "0${month + 1}" } else { "${month + 1}" }
-    let t = std.time.parse_rfc3339("${bits[3]}-$n-${bits[1]}T${bits[4]}${zone[0..3]}:${zone[3..5]}") catch { _ => return 0 }
+    let t = std.time.parse_rfc3339("${bits[3]}-$n-${bits[1]}T${bits[4]}${zone[0..3]}:${zone[3..5]}") catch { std.Malformed { .. } => return 0 }
     t.ns / 1_000_000_000
 }
 
 /// Some bytes out of the middle of a file, which may say that it has gigabytes.
-pub fn piece_of(path: str, at: u64, n: u64) -> Vec<u8> needs { Effects } {
-    let fd = std.sys.Fs.open(path, .Read) catch { _ => { wrong("cannot open $path"); return [] } }
-    let got = std.sys.Fs.read_exact_at(fd, at, n) catch { _ => { wrong("$path has no $n bytes at $at"); [] } }
+priv fn piece_of(path: str, at: u64, n: u64) -> Vec<u8> needs { Effects } {
+    let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => {
+        wrong("cannot open $path")
+        return []
+    } }
+    let got = std.sys.Fs.read_exact_at(fd, at, n) catch { std.sys.IoError { .. } => {
+        wrong("$path has no $n bytes at $at")
+        []
+    } }
     std.sys.Fs.close_quiet(move fd)
     got
 }

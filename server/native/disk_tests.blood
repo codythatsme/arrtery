@@ -1,7 +1,7 @@
 namespace native
 
-fn text_at(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) }
-fn trouble_of(r: Result<(), DiskError>) -> Option<DiskErrorKind> { if r is .Err(t) { .Some(t.why) } else { .None } }
+priv fn text_at(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) }
+priv fn trouble_of(r: Result<(), DiskError>) -> Option<DiskErrorKind> { if r is .Err(t) { .Some(t.why) } else { .None } }
 
 test "room, and whether two folders share a disk" {
     provide { std.sys.Host, C } { provide { Disk.Real } {
@@ -80,10 +80,13 @@ test "a copy tells how far it is, and is whole or not there" {
         let temp = folder()?
         defer std.r#test.TempDir.close(move temp)?
         let dir = temp.path().clone()
-        let film: Vec<u8> = [(i % 251).to_u8() for i in 0..3_000_000u64]
+        let film: Vec<u8> = [(i % 251).to_u8() for i in 0..3_000_000]
         std.sys.Fs.write("$dir/a", film)?
         let last = (0u64, 0u64)
-        copy("$dir/a", "$dir/b", { done, all => last = (done, all); true })?
+        copy("$dir/a", "$dir/b", {
+            done, all => last = (done, all)
+            true
+        })?
         assert last == (3_000_000, 3_000_000) && std.sys.Fs.read("$dir/b")? == film
         let (was, is) = (std.sys.Fs.stat("$dir/a")?, std.sys.Fs.stat("$dir/b")?)
         assert was.modified == is.modified && was.mode == is.mode && was.inode != is.inode
@@ -94,7 +97,10 @@ test "a copy tells how far it is, and is whole or not there" {
         // Somebody goes on writing to it meanwhile. Half of one and half of another is nothing to keep.
         for how in [std.sys.OpenHow.Append, .ReadWrite] {
             std.sys.Fs.write("$dir/w", film)?
-            assert trouble_of(try copy("$dir/w", "$dir/x", { _, _ => scribble("$dir/w", how) ?? (); true })) == .Some(.Changed)
+            assert trouble_of(try copy("$dir/w", "$dir/x", {
+                _, _ => scribble("$dir/w", how) ?? ()
+                true
+            })) == .Some(.Changed)
             assert !std.sys.Fs.exists("$dir/x")?
         }
         assert trouble_of(try copy("$dir/a", "$dir/no/c", { _, _ => true })) == .Some(.Missing)
@@ -106,7 +112,7 @@ test "a copy tells how far it is, and is whole or not there" {
 
 /// Into the file that is there. `Fs.write` would put a new one in its place. The pause is for Linux, where a file's
 /// time moves in steps of some milliseconds.
-fn scribble(path: str, how: std.sys.OpenHow) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+priv fn scribble(path: str, how: std.sys.OpenHow) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Clock.sleep(std.time.millis(30))
     let f = std.sys.Fs.open(path, how)?
     defer std.sys.Fs.close_quiet(move f)
@@ -148,7 +154,7 @@ test "between two real disks a file is copied piece by piece, and a full one lea
         defer std.r#test.TempDir.close(move other)?
         let far = other.path().clone()
         assert !Disk.together(dir, far)?
-        let film: Vec<u8> = [(i % 251).to_u8() for i in 0..3_000_000u64]
+        let film: Vec<u8> = [(i % 251).to_u8() for i in 0..3_000_000]
         std.sys.Fs.write("$dir/a", film)?
         assert trouble_of(try Disk.link("$dir/a", "$far/a")) == .Some(.Apart)
         assert trouble_of(try Disk.rename("$dir/a", "$far/a", true)) == .Some(.Apart)
@@ -192,13 +198,16 @@ test "two files are the same when all of their bytes are" {
         let temp = folder()?
         defer std.r#test.TempDir.close(move temp)?
         let dir = temp.path().clone()
-        let film: Vec<u8> = [(i % 251).to_u8() for i in 0..5_000_000u64]
+        let film: Vec<u8> = [(i % 251).to_u8() for i in 0..5_000_000]
         std.sys.Fs.write("$dir/a", film)?
         std.sys.Fs.write("$dir/b", film)?
         film[4_999_999] ^= 1
         std.sys.Fs.write("$dir/c", film)?
-        let far = 0u64
-        assert same_bytes("$dir/a", "$dir/b", { at => far = at; true })? && far == 5_000_000
+        let far: u64 = 0
+        assert same_bytes("$dir/a", "$dir/b", {
+            at => far = at
+            true
+        })? && far == 5_000_000
         assert !same_bytes("$dir/a", "$dir/c", { _ => true })?
         std.sys.Fs.write("$dir/c", [1])?
         assert !same_bytes("$dir/a", "$dir/c", { _ => true })?
@@ -231,7 +240,7 @@ test "a new folder and a new file may be used by whoever may use the folder arou
         assert std.sys.Fs.stat("$dir/f")?.mode & 0o777 == 0o754
     } }
 }
-fn chmod(path: str, mode: u32) needs { std.sys.Process } fails { std.sys.IoError } {
+priv fn chmod(path: str, mode: u32) needs { std.sys.Process } fails { std.sys.IoError } {
     let c = std.sys.command("chmod")
     c.args = ["0${mode / 64 % 8}${mode / 8 % 8}${mode % 8}", path.clone()]
     let _ = std.sys.run_batch([move c], 1)?

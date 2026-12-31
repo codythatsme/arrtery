@@ -3,7 +3,7 @@
 namespace tests
 
 /// Run a module with the same inputs as the build.
-fn in_tools(lines: str, typed: str, around: [(str, str)]) -> Ran needs { Effects } {
+priv fn in_tools(lines: str, typed: str, around: [(str, str)]) -> Ran needs { Effects } {
     write_text("${folder()}/typed", typed)
     let c = program(["sh", "-c", "exec node --input-type=module -e \"$$0\" <\"$$1\"", lines.clone(), "${folder()}/typed"], around)
     c.cwd = "${root()}/tools"
@@ -14,7 +14,7 @@ test "the names of libraries follow the age of the system" { provide { TestEnv.S
     begin_alone()
     for (release, new) in [("ID=ubuntu\nVERSION_ID=\"24.04\"", true), ("ID=ubuntu\nVERSION_ID=\"22.04\"", false), ("ID=debian\nVERSION_ID=\"12\"", false), ("ID=debian\nVERSION_ID=\"13\"", true), ("ID=linuxmint\nID_LIKE=ubuntu\nVERSION_ID=\"22\"", false), ("ID=debian", true)] {
         let names = in_tools("import * as fetch from './fetch.ts'; console.log(fetch.aptNames('/dev/stdin').join(' '))", "$release\n", []).out.trim().split(" ")
-        if names.contains("libasound2t64") != new || names.contains("libasound2") == new { wrong("for $release it says $names") }
+        assert names.contains("libasound2t64") == new && names.contains("libasound2") != new
     }
 } }
 
@@ -41,7 +41,7 @@ test "browser notices include each licence once and reject unknown or missing te
 } }
 
 test "the real ones are all there" { provide { TestEnv.Set } {
-    let text = run_well(program(["node", "${root()}/tools/licences.ts"], []))
+    let text = expect_success(program(["node", "${root()}/tools/licences.ts"], []))
     let small = std.text.lower(text)
     let blood = read_text("${root()}/tools/pins.ts").split("BLOOD = \"").get_cloned(1) ?? ""
     for name in ["SQLite 3.", "libcurl", "Blood ${blood.split("\"").get_cloned(0) ?? "?"}", "Inter, the typeface", "@tanstack/react-router", "react-dom", "SIL OPEN FONT LICENSE", "UNICODE LICENSE V3", "libarchive distribution", "Marko Kreen", "Copyright (c) 2026 Anomaly"] {

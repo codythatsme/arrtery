@@ -3,16 +3,16 @@
 namespace app
 
 /// A list is somebody's site, so it is not asked all the time. Whoever puts a film on it does not sit and wait either.
-const LIST_EVERY_MS: u64 = 300_000
+priv const LIST_EVERY_MS: u64 = 300_000
 /// A password that is wrong stays wrong until somebody fills in another one.
-const LOCKED_MS: u64 = 21_600_000
+priv const LOCKED_MS: u64 = 21_600_000
 /// So many are looked up by name between two looks.
-const NAMED_AT_ONCE: u64 = 5
+priv const NAMED_AT_ONCE: u64 = 5
 
-fn leads() -> store.FactSources needs { Catalogues } { store.FactSources { films: Catalogues.lead(.Film), shows: Catalogues.lead(.Show) } }
+priv fn leads() -> store.FactSources needs { Catalogues } { store.FactSources { films: Catalogues.lead(.Film), shows: Catalogues.lead(.Show) } }
 
-fn follow_watchlist(v: ConnectionConfig) needs { arrtery.Watchlist, Deadline, ActiveStreams, Catalogues, LibrarySignals, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
-    let (at, fails) = (0u64, 0u64)
+priv fn follow_watchlist(v: ConnectionConfig) needs { arrtery.Watchlist, Deadline, ActiveStreams, Catalogues, LibrarySignals, CrashGuard, ChangeFeed, Now, native.Db, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+    let (at, fails): (u64, u64) = (0, 0)
     while v.goes_on()? {
         let ms = std.sys.Clock.now() / 1_000_000
         if (ms >= at || !CrashGuard.knows(v.id)) && v.may_ask()? {
@@ -45,7 +45,7 @@ fn follow_watchlist(v: ConnectionConfig) needs { arrtery.Watchlist, Deadline, Ac
 }
 
 /// Tells everybody who should know. Their names, episodes and pictures are fetched by the tasks of the library.
-fn pass_on(h: store.WatchlistReport) needs { LibrarySignals, ChangeFeed } {
+priv fn pass_on(h: store.WatchlistReport) needs { LibrarySignals, ChangeFeed } {
     if !h.changed { return }
     let words: Vec<str> = ["requests", "requesters", "news", "titles", "overview"]
     for t in h.titles { if words.len() < 40 { words.push("title:$t") } }
@@ -57,7 +57,7 @@ fn pass_on(h: store.WatchlistReport) needs { LibrarySignals, ChangeFeed } {
 }
 
 /// Watchlist items that say no more than a name: whoever knows what exists may know which one it is.
-fn name_some(v: ConnectionConfig) needs { Catalogues, LibrarySignals, ChangeFeed, Now, native.Db } fails { native.DbError } {
+priv fn name_some(v: ConnectionConfig) needs { Catalogues, LibrarySignals, ChangeFeed, Now, native.Db } fails { native.DbError } {
     let now = Now.seconds()
     for w in store.unresolved_items(v.id, now, NAMED_AT_ONCE)? {
         let kind = w.name.kind
@@ -68,7 +68,7 @@ fn name_some(v: ConnectionConfig) needs { Catalogues, LibrarySignals, ChangeFeed
         }
         let name: Option<arrtery.Name> = match core.pick(kind, core.Guess { title: w.name.title.clone(), year: w.name.year }, found.map({ f => core.TitleCandidate { name: f.name.clone(), country: f.country.clone(), votes: f.votes } })) {
             .Sure { at } => .Some(found[at].name.clone())
-            .Ask { .. } => .None
+            .Ask => .None
         }
         // It may only not be on the list yet: once a day is enough, and later once a week.
         pass_on(store.name_watchlist_item(w.key, name, now + 86_400 * (if w.tries < 7 { 1 } else { 7 }), leads(), now)?)

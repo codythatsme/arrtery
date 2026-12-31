@@ -4,33 +4,37 @@
 namespace app
 
 /// What it takes, besides the site itself.
-pub bundle Captioning = { native.Db, native.Disk, DryRun, DownloadFolders, Roots, core.Disk, SubtitleOffers, Deadline, ActiveStreams, CrashGuard, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
+priv bundle Captioning = { native.Db, native.Disk, DryRun, DownloadFolders, Roots, core.Disk, SubtitleOffers, Deadline, ActiveStreams, CrashGuard, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
 
-struct Round {
-    previewed: Map<(u64, str, bool), bool> = Map.new()
-    queue: Vec<core.MissingSubtitle> = []           // the last of them comes first
-    stamp: str = ""                       // what the books were like when it was made
-    asked_at: u64 = 0                     // when the books were last asked whether it still holds, by the clock that only runs, in ms
-    made_at: u64 = 0                      // the same, of when it was made
-    picks: bool = true                    // the owner may have picked something
-    next: u64 = 0                         // when something is due that is not in it. 0: nothing is
-    more: bool = false                    // there are more than fit in it
-    look_at: u64 = 0
-    count_at: u64 = 0
-    fails: u64 = 0
-    host: str = ""                        // what the site is called where it names itself
-    kept: Option<(str, Vec<u8>)> = .None  // what was fetched last and could not be put in its place: its key, and all of it
+priv struct Round {
+    priv previewed: Map<(u64, str, bool), bool> = Map.new()
+    priv queue: Vec<core.MissingSubtitle> = []           // the last of them comes first
+    priv stamp: str = ""                       // what the books were like when it was made
+    priv asked_at: u64 = 0                     // when the books were last asked whether it still holds, by the clock that only runs, in ms
+    priv made_at: u64 = 0                      // the same, of when it was made
+    priv picks: bool = true                    // the owner may have picked something
+    priv next: u64 = 0                         // when something is due that is not in it. 0: nothing is
+    priv more: bool = false                    // there are more than fit in it
+    priv look_at: u64 = 0
+    priv count_at: u64 = 0
+    priv fails: u64 = 0
+    priv host: str = ""                        // what the site is called where it names itself
+    priv kept: Option<(str, Vec<u8>)> = .None  // what was fetched last and could not be put in its place: its key, and all of it
 }
 /// Whatever was next has to be found out anew.
-fn Round.start_over(mut r: Round) { r.queue = []; r.stamp = ""; r.asked_at = 0 }
+priv fn Round.start_over(mut r: Round) {
+    r.queue = []
+    r.stamp = ""
+    r.asked_at = 0
+}
 /// How long the queue is good for, and how many are in it.
-const QUEUE: u64 = 200
+priv const QUEUE: u64 = 200
 /// So many are fetched for one file in one go. When none of them is right, there is something odd about it.
-const TRIES_AT_ONCE: u64 = 3
+priv const TRIES_AT_ONCE: u64 = 3
 /// Where nothing can be written, somebody has to change something first.
-const TRY_THERE_AGAIN: u64 = 6 * 3_600
+priv const TRY_THERE_AGAIN: u64 = 6 * 3_600
 
-fn keep_subtitles(v: ConnectionConfig) needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
+priv fn keep_subtitles(v: ConnectionConfig) needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
     let r = Round { host: if part_of(v.part) is .Some(p) && p.credit is .Some(c) { host_in(c.link) } else { "" } }
     let wait: u64 = 0
     while ActiveStreams.rest(wait) && v.goes_on()? {
@@ -52,7 +56,11 @@ fn keep_subtitles(v: ConnectionConfig) needs { arrtery.Subtitles, Captioning } f
         if hurry || r.picks {
             let one = picked_for(v.id)?
             r.picks = one.is_some()
-            if one is .Some(s) { fetch_picked(v, mut r, s, ms)?; wait = 50; continue }
+            if one is .Some(s) {
+                fetch_picked(v, mut r, s, ms)?
+                wait = 50
+                continue
+            }
         }
         // Also while there is a line: what came a moment ago goes before all that has waited for years.
         if hurry || ms >= r.asked_at + v.pace(30_000, 300) { line_up(v, mut r, ms, hurry)? }
@@ -64,7 +72,7 @@ fn keep_subtitles(v: ConnectionConfig) needs { arrtery.Subtitles, Captioning } f
     SubtitleOffers.leave(v.id)
 }
 /// "opensubtitles.com" of "https://www.opensubtitles.com/x".
-fn host_in(link: str) -> str {
+priv fn host_in(link: str) -> str {
     let at = (link.find("://") ?? return "") + 3
     let rest: str = link[at..].clone()
     let host = rest.split("/")[0].clone()
@@ -74,7 +82,7 @@ fn host_in(link: str) -> str {
 // ---- what may be fetched
 
 /// Asks what the account may still fetch today. It is the smallest question there is, so it also says how the site is.
-fn count(v: ConnectionConfig, mut r: Round, ms: u64) needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
+priv fn count(v: ConnectionConfig, mut r: Round, ms: u64) needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
     let now = Now.seconds()
     store.asking(v.id, VERSION, now)?
     Deadline.have(30)
@@ -101,12 +109,12 @@ fn count(v: ConnectionConfig, mut r: Round, ms: u64) needs { arrtery.Subtitles, 
     }
 }
 /// Nothing more today. It is no trouble that anybody could mend, and has an end.
-fn used_up(v: ConnectionConfig, now: u64) -> Option<arrtery.Problem> needs { native.Db } fails { native.DbError } {
+priv fn used_up(v: ConnectionConfig, now: u64) -> Option<arrtery.Problem> needs { native.Db } fails { native.DbError } {
     let .Some(a) = store.allowance(v.id, now)? else { return .None }
     if a.left > 0 { return .None }
     .Some(arrtery.Problem { cause: .Offline, until: if a.renews > now { a.renews } else { now + 3_600 }, said: "Daily limit reached at ${v.name}" })
 }
-fn trouble(v: ConnectionConfig, mut r: Round, s: arrtery.Problem, ms: u64) needs { Captioning } fails { native.DbError } {
+priv fn trouble(v: ConnectionConfig, mut r: Round, s: arrtery.Problem, ms: u64) needs { Captioning } fails { native.DbError } {
     if s.cause == .Stopping { return }
     r.fails += 1
     let now = Now.seconds()
@@ -119,7 +127,7 @@ fn trouble(v: ConnectionConfig, mut r: Round, s: arrtery.Problem, ms: u64) needs
 // ---- whose turn it is
 
 /// The files that lack something, are due, and nobody goes before this site for.
-fn line_up(v: ConnectionConfig, mut r: Round, ms: u64, hurry: bool) needs { Captioning } fails { native.DbError } {
+priv fn line_up(v: ConnectionConfig, mut r: Round, ms: u64, hurry: bool) needs { Captioning } fails { native.DbError } {
     let now = Now.seconds()
     let stamp = store.lack_stamp()?
     // Once an hour in any case: only the time may have changed something.
@@ -133,7 +141,10 @@ fn line_up(v: ConnectionConfig, mut r: Round, ms: u64, hurry: bool) needs { Capt
     r.queue = []
     let wants = store.reading()?
     let all = store.lacking(wants.reads, roots_there()?, now)?
-    if all.is_empty() { r.previewed = Map.new(); return }
+    if all.is_empty() {
+        r.previewed = Map.new()
+        return
+    }
     let before = goes_first(v.id)?
     let done: Map<(u64, str, bool), Vec<store.SubtitleSearch>> = Map.new()
     for q in store.subtitle_searches()? {
@@ -157,8 +168,14 @@ fn line_up(v: ConnectionConfig, mut r: Round, ms: u64, hurry: bool) needs { Capt
             if since == 0 && wants.only_from > 0 && l.added <= wants.only_from { continue }
             let tried = done.get_cloned(key) ?? []
             // Whoever stands before this one is asked first, and this one only when they had nothing.
-            if before.any({ b => !tried.any({ q => q.connection == b && q.looked >= since }) }) { r.next = sooner(r.next, now + 60); continue }
-            if tried.find({ q => q.connection == v.id }) is .Some(q) && q.next > now && !(since > 0 && q.looked < since) { r.next = sooner(r.next, q.next); continue }
+            if before.any({ b => !tried.any({ q => q.connection == b && q.looked >= since }) }) {
+                r.next = sooner(r.next, now + 60)
+                continue
+            }
+            if tried.find({ q => q.connection == v.id }) is .Some(q) && q.next > now && !(since > 0 && q.looked < since) {
+                r.next = sooner(r.next, q.next)
+                continue
+            }
             if since > 0 { turn = .Asked }
             needs.push(n.clone())
         }
@@ -176,12 +193,15 @@ fn line_up(v: ConnectionConfig, mut r: Round, ms: u64, hurry: bool) needs { Capt
     }
     r.previewed = Map.new()
     r.queue = core.in_turn(line)
-    if r.queue.len() > QUEUE { r.queue.truncate(QUEUE); r.more = true }
+    if r.queue.len() > QUEUE {
+        r.queue.truncate(QUEUE)
+        r.more = true
+    }
     r.queue.reverse()
 }
-fn sooner(a: u64, b: u64) -> u64 { if a == 0 { b } else { std.num.min(a, b) } }
+priv fn sooner(a: u64, b: u64) -> u64 { if a == 0 { b } else { std.num.min(a, b) } }
 /// The subtitle sites that the owner put before this one, as far as they can be asked at all.
-fn goes_first(id: u64) -> Vec<u64> needs { native.Db } fails { native.DbError } {
+priv fn goes_first(id: u64) -> Vec<u64> needs { native.Db } fails { native.DbError } {
     let out: Vec<u64> = []
     for c in store.connections()? {
         if c.connection.id.n == id { return out }
@@ -193,15 +213,15 @@ fn goes_first(id: u64) -> Vec<u64> needs { native.Db } fails { native.DbError } 
 // ---- one file
 
 /// Everything about a file that subtitles are looked for.
-struct SubtitleJob { subtitle_target: core.SubtitleTarget, file: core.File, about: arrtery.VideoFile, new: bool }
+priv struct SubtitleJob { priv subtitle_target: core.SubtitleTarget, priv file: core.File, priv about: arrtery.VideoFile, priv new: bool }
 /// The root of a file that is not in its place, though the disk is there.
-fn has_gone(id: core.FileId) -> Option<str> needs { Captioning } fails { native.DbError, arrtery.Problem } {
+priv fn has_gone(id: core.FileId) -> Option<str> needs { Captioning } fails { native.DbError, arrtery.Problem } {
     let title = store.title_with(id)? ?? { return .None }
     let f = store.title_record(title)? ?? { return .None }
     let file = f.around.files.find({ x => x.id == id }) ?? { return .None }
     if core.Disk.stat(file.place)? is .None { .Some(file.place.root.clone()) } else { .None }
 }
-fn subtitle_job_of(id: core.FileId, now: u64) -> Option<SubtitleJob> needs { arrtery.Subtitles, Captioning } fails { native.DbError, arrtery.Problem } {
+priv fn subtitle_job_of(id: core.FileId, now: u64) -> Option<SubtitleJob> needs { arrtery.Subtitles, Captioning } fails { native.DbError, arrtery.Problem } {
     let title = store.title_with(id)? ?? { return .None }
     let f = store.title_record(title)? ?? { return .None }
     let file = f.around.files.find({ x => x.id == id }) ?? { return .None }
@@ -217,7 +237,7 @@ fn subtitle_job_of(id: core.FileId, now: u64) -> Option<SubtitleJob> needs { arr
     .Some(SubtitleJob { subtitle_target, file, about, new })
 }
 /// By its size, its beginning and its end the sites know a file, whatever it is called.
-fn ends_of(at: arrtery.Place) -> (u64, Vec<u8>, Vec<u8>) needs { native.Db, native.Disk, DownloadFolders, Roots, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
+priv fn ends_of(at: arrtery.Place) -> (u64, Vec<u8>, Vec<u8>) needs { native.Db, native.Disk, DownloadFolders, Roots, std.sys.Fs, std.sys.Random } fails { arrtery.Problem } {
     let s = spot(at)?
     let r = native.Disk.read_begin(s.path(), true, true) catch { t => {
         if t.why == .Missing { s.stands()? }
@@ -225,12 +245,12 @@ fn ends_of(at: arrtery.Place) -> (u64, Vec<u8>, Vec<u8>) needs { native.Db, nati
     } }
     defer native.Disk.read_end(r)
     let first = native.Disk.read_some(r, 0, 65_536) catch { t => fail in_words(t, s.whose) }
-    let last = native.Disk.read_some(r, r.bytes - std.num.min(r.bytes, 65_536), 65_536) catch { t => fail in_words(t, s.whose) }
+    let last = native.Disk.read_some(r, r.bytes.saturating_sub(65_536), 65_536) catch { t => fail in_words(t, s.whose) }
     (r.bytes, first, last)
 }
 
 /// Asks the site. `.None`: it did not answer, and everybody was told.
-fn ask_site(v: ConnectionConfig, mut r: Round, about: arrtery.VideoFile, needs: Vec<core.Need>, ms: u64) -> Option<Vec<arrtery.Caption>> needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
+priv fn ask_site(v: ConnectionConfig, mut r: Round, about: arrtery.VideoFile, needs: Vec<core.Need>, ms: u64) -> Option<Vec<arrtery.Caption>> needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
     let languages: Vec<str> = []
     for n in needs { if !languages.contains(n.language) { languages.push(n.language.clone()) } }
     if !v.may_ask()? { return .None }
@@ -252,7 +272,7 @@ fn ask_site(v: ConnectionConfig, mut r: Round, about: arrtery.VideoFile, needs: 
 }
 
 /// A page wants to see all there are.
-fn show_what_there_is(v: ConnectionConfig, file: core.FileId, need: core.Need) needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
+priv fn show_what_there_is(v: ConnectionConfig, file: core.FileId, need: core.Need) needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
     let now = Now.seconds()
     let r = Round {}
     let problem: Option<arrtery.Problem> = .None
@@ -269,7 +289,7 @@ fn show_what_there_is(v: ConnectionConfig, file: core.FileId, need: core.Need) n
     ring_texts(file)?
 }
 /// Tells the page of the title and the one with all that is on offer.
-fn ring_texts(file: core.FileId) needs { native.Db, ChangeFeed } fails { native.DbError } {
+priv fn ring_texts(file: core.FileId) needs { native.Db, ChangeFeed } fails { native.DbError } {
     if store.title_with(file)? is .Some(t) {
         let words: Vec<str> = ["title:${t.n}"]
         for u in store.units_in(file)? { words.push("subtitles:${u.n}") }
@@ -277,13 +297,16 @@ fn ring_texts(file: core.FileId) needs { native.Db, ChangeFeed } fails { native.
     }
 }
 
-fn look_for(v: ConnectionConfig, mut r: Round, s: core.MissingSubtitle, ms: u64) needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
+priv fn look_for(v: ConnectionConfig, mut r: Round, s: core.MissingSubtitle, ms: u64) needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
     let now = Now.seconds()
     let j = try {
         // Those that arrtery was putting there when it ended are there, or were never written.
         let left = store.unplaced()?.filter({ p => p.file == s.file })
         for p in left { finish_text(p, now)? }
-        if !left.is_empty() { r.start_over(); return }
+        if !left.is_empty() {
+            r.start_over()
+            return
+        }
         // What was made for the copy before this one may go with it. `mind_texts` sees to that, and calls when it is done.
         if store.may_inherit(s.file)? { return }
         if has_gone(s.file)? is .Some(root) {
@@ -318,11 +341,11 @@ fn look_for(v: ConnectionConfig, mut r: Round, s: core.MissingSubtitle, ms: u64)
 }
 
 /// Fetches the best of them that turns out to be right. False: something is in the way, and it is tried again later.
-fn settle_need(v: ConnectionConfig, mut r: Round, j: SubtitleJob, n: core.Need, turn: core.SubtitlePriority, found: Vec<arrtery.Caption>, ms: u64) -> bool needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
+priv fn settle_need(v: ConnectionConfig, mut r: Round, j: SubtitleJob, n: core.Need, turn: core.SubtitlePriority, found: Vec<arrtery.Caption>, ms: u64) -> bool needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
     let (now, me) = (Now.seconds(), core.ConnectionId { n: v.id })
     let sdh = store.reading()?.reads.sdh
     let fits = core.choose_captions(j.subtitle_target, n, sdh, me, found, store.rejected_subtitle(j.file.id)?)
-    let (tries, last) = (0u64, "")
+    let (tries, last): (u64, str) = (0, "")
     for f in fits {
         if !f.good() || tries >= TRIES_AT_ONCE { break }
         if !core.may_fetch(store.allowance(v.id, now)?, turn, now) {
@@ -337,11 +360,11 @@ fn settle_need(v: ConnectionConfig, mut r: Round, j: SubtitleJob, n: core.Need, 
                 last = said
                 tries += 1
             }
-            .Nowhere { .. } | .Later => return false
+            .Nowhere | .Later => return false
         }
     }
     let was = store.subtitle_searches_of(j.file.id)?.find({ q => q.connection == v.id && q.language == n.language && q.foreign_only == n.foreign_only })
-    let count = (if was is .Some(q) { q.tries } else { 0u32 }) + 1
+    let count = (if was is .Some(q) { q.tries } else { 0 }) + 1
     let next = if tries >= TRIES_AT_ONCE { now + 86_400 } else { core.look_again_at(now, count, j.new && now < j.file.added + core.NEW_FOR, j.file.id) }
     let waits = fits.any({ f => !f.no.is_empty() && f.no.all({ x => x == .Waits }) })
     if waits { next = std.num.min(next, j.file.added + core.BETTER_COME) }
@@ -353,16 +376,16 @@ fn settle_need(v: ConnectionConfig, mut r: Round, j: SubtitleJob, n: core.Need, 
     if turn == .Asked && goes_last(v.id)? { store.unsay_of_text(j.file.id, n)? }
     true
 }
-fn goes_last(id: u64) -> bool needs { native.Db } fails { native.DbError } {
+priv fn goes_last(id: u64) -> bool needs { native.Db } fails { native.DbError } {
     let last: u64 = 0
     for c in store.connections()? { if part_of(c.connection.part) is .Some(p) && p.role is .Subtitles && c.connection.problem is .None { last = c.connection.id.n } }
     last == id || last == 0
 }
 
 /// Whether subtitles can be put beside a video. `ApiError`: not before somebody changes something, and the page says what.
-@derive(Eq, Show) enum SidecarAccess { Yes, NotNow, No { said: str } }
+@derive(Eq, Show) priv enum SidecarAccess { Yes, NotNow, No { said: str } }
 /// Every one that is fetched counts, and there may be twenty in a day. So first whether there is somewhere to put it.
-fn has_a_place(v: ConnectionConfig, mut r: Round, j: SubtitleJob, needs: Vec<core.Need>, ms: u64) -> SidecarAccess needs { Captioning } fails { native.DbError } {
+priv fn has_a_place(v: ConnectionConfig, mut r: Round, j: SubtitleJob, needs: Vec<core.Need>, ms: u64) -> SidecarAccess needs { Captioning } fails { native.DbError } {
     try { spot(j.file.place)?.stands()? } catch { arrtery.Problem { said, .. } => {
         log_info("Subtitles postponed: $said")
         r.start_over()
@@ -376,18 +399,21 @@ fn has_a_place(v: ConnectionConfig, mut r: Round, j: SubtitleJob, needs: Vec<cor
     .Yes
 }
 /// Nothing can be put beside this video for now. Its page says why, and the others go on.
-fn stays_without(v: ConnectionConfig, mut r: Round, j: SubtitleJob, needs: Vec<core.Need>, said: str) needs { Captioning } fails { native.DbError } {
+priv fn stays_without(v: ConnectionConfig, mut r: Round, j: SubtitleJob, needs: Vec<core.Need>, said: str) needs { Captioning } fails { native.DbError } {
     let now = Now.seconds()
     log_info("No subtitles for ${core.name_of(j.file.place.path)}: $said")
-    for n in needs { store.keep_subtitle_search(store.SubtitleSearch { file: j.file.id.n, language: n.language.clone(), foreign_only: n.foreign_only, connection: v.id, looked: now, tries: 1, next: now + TRY_THERE_AGAIN, said: said.clone() })?; store.unsay_of_text(j.file.id, n)? }
+    for n in needs {
+        store.keep_subtitle_search(store.SubtitleSearch { file: j.file.id.n, language: n.language.clone(), foreign_only: n.foreign_only, connection: v.id, looked: now, tries: 1, next: now + TRY_THERE_AGAIN, said: said.clone() })?
+        store.unsay_of_text(j.file.id, n)?
+    }
     r.start_over()
     ring_texts(j.file.id)?
 }
 
-@derive(Eq, Show) enum Delivery { Here, Wrong { said: str }, Later, Nowhere { said: str } }
+@derive(Eq, Show) priv enum Delivery { Here, Wrong { said: str }, Later, Nowhere { said: str } }
 /// Fetches one, looks at what came, mends what can be mended, and puts it beside the video. `chosen`: the owner wants this
 /// one, whatever arrtery thinks of it.
-fn bring_text(v: ConnectionConfig, mut r: Round, j: SubtitleJob, n: core.Need, c: arrtery.Caption, near: core.MatchLevel, chosen: bool, ms: u64) -> Delivery needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
+priv fn bring_text(v: ConnectionConfig, mut r: Round, j: SubtitleJob, n: core.Need, c: arrtery.Caption, near: core.MatchLevel, chosen: bool, ms: u64) -> Delivery needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
     match has_a_place(v, mut r, j, [n.clone()], ms)? {
         .Yes => {}
         .NotNow => return .Later
@@ -416,7 +442,7 @@ fn bring_text(v: ConnectionConfig, mut r: Round, j: SubtitleJob, n: core.Need, c
             return .Later
         }
         if fault != "" { return .Wrong { said: fault } }
-        if known is .Some(k) { store.keep_allowance(v.id, arrtery.DownloadQuota { left: k.left - std.num.min(k.left, 1), ..k }, now)? }
+        if known is .Some(k) { store.keep_allowance(v.id, arrtery.DownloadQuota { left: k.left.saturating_sub(1), ..k }, now)? }
         r.kept = .Some((c.key.clone(), bytes.clone()))
     }
 
@@ -456,14 +482,20 @@ fn bring_text(v: ConnectionConfig, mut r: Round, j: SubtitleJob, n: core.Need, c
 
 // ---- what the owner picked
 
-fn picked_for(id: u64) -> Option<store.SubtitleAnswer> needs { native.Db } fails { native.DbError } { store.subtitle_answers()?.find({ s => s.word == .Take && s.connection == id && s.caption.is_some() }) }
+priv fn picked_for(id: u64) -> Option<store.SubtitleAnswer> needs { native.Db } fails { native.DbError } { store.subtitle_answers()?.find({ s => s.word == .Take && s.connection == id && s.caption.is_some() }) }
 
-fn fetch_picked(v: ConnectionConfig, mut r: Round, s: store.SubtitleAnswer, ms: u64) needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
+priv fn fetch_picked(v: ConnectionConfig, mut r: Round, s: store.SubtitleAnswer, ms: u64) needs { arrtery.Subtitles, Captioning } fails { native.DbError } {
     let now = Now.seconds()
     let .Some(c) = s.caption else { return }
-    if !core.may_fetch(store.allowance(v.id, now)?, .Asked, now) { r.look_at = ms + v.pace(60_000, 500); return }
+    if !core.may_fetch(store.allowance(v.id, now)?, .Asked, now) {
+        r.look_at = ms + v.pace(60_000, 500)
+        return
+    }
     let j = try { subtitle_job_of(s.file, now)? } catch {
-        arrtery.Problem { .. } => { r.look_at = ms + v.pace(60_000, 500); return }
+        arrtery.Problem { .. } => {
+            r.look_at = ms + v.pace(60_000, 500)
+            return
+        }
         _ => ?
     }
     let .Some(j) = j else { return store.unsay_of_text(s.file, s.need)? }

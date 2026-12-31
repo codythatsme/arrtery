@@ -6,9 +6,8 @@ namespace app
 /// pool. When that is empty, sending fails, and everything else on the machine that uses the network suffers too.
 ///
 /// And when it is empty all the same, for a moment or because of somebody else, that is a reason to try again shortly.
-/// Blood 0.0.19 takes it for a dead connection and hangs up in the middle of an answer (pkg/http/server/reactor.blood,
-/// `socket_flow`). `native.send_some` knows how to try again without sending anything twice.
-pub layer SmallBuffers: std.sys.Net needs { std.sys.Net, native.C, std.sys.Clock, std.sys.Stdio } {
+/// `native.send_some` retries temporary memory pressure without sending any part of an answer twice.
+priv layer SmallBuffers: std.sys.Net needs { std.sys.Net, native.C, std.sys.Clock, std.sys.Stdio } {
     fn accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
         let fd = std.sys.Net.accept(listener)?
         native.send_from_less(fd.borrow().raw_fd(), ENOUGH)
@@ -46,9 +45,9 @@ pub layer SmallBuffers: std.sys.Net needs { std.sys.Net, native.C, std.sys.Clock
 }
 
 /// To somebody a tenth of a second away that is still two and a half megabytes a second.
-const ENOUGH: i32 = 262_144
+priv const ENOUGH: i32 = 262_144
 
-fn heard(e: std.sys.IoError) -> std.sys.IoError needs { std.sys.Clock, std.sys.Stdio } {
+priv fn heard(e: std.sys.IoError) -> std.sys.IoError needs { std.sys.Clock, std.sys.Stdio } {
     match e.kind {
         // Whoever asked has gone, as people do.
         .Other { code } => if code != std.os.EINTR && code != std.os.ECONNRESET && code != std.os.ENOTCONN {
