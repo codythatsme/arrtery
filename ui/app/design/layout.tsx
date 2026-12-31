@@ -1,6 +1,6 @@
-import { createContext, useContext, useState, useEffect, type ReactNode } from 'react'
+import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react'
 import tmdb from '../assets/tmdb.svg?url'
-import { Link, useLocation, type LinkProps } from '@tanstack/react-router'
+import { Link, useRouter, type LinkProps } from '@tanstack/react-router'
 import { Menu, Search, Sun, Moon, LogOut, Plus } from 'lucide-react'
 import { Brand, Button, IconButton, Modal, Row, Avatar, Stack, Muted, Text } from '.'
 import { NavIcon, type NavSymbol } from './navigation'
@@ -36,20 +36,45 @@ export function Frame({
   search: ReactNode
   children: ReactNode
 }) {
-  const [menu, setMenu] = useState(false),
-    [find, setFind] = useState(false)
-  const path = useLocation({ select: (s) => s.pathname })
-  useEffect(() => {
-    setFind(false)
-    setMenu(false)
-    window.scrollTo(0, 0)
-  }, [path])
+  const router = useRouter()
+  const [overlay, show] = useState<'menu' | 'search' | null>(null)
+  const main = useRef<HTMLElement>(null)
+  const returnTo = useRef<HTMLElement | null>(null)
+  function closeForNavigation() {
+    // Wait for the dialog to release its focus trap before entering the new page.
+    returnTo.current = main.current
+    show(null)
+  }
+  useEffect(
+    () =>
+      router.subscribe('onRendered', ({ pathChanged, hrefChanged }) => {
+        // Changing a filter in the URL shouldn't move focus or close a search.
+        if (!pathChanged && hrefChanged) return
+        if (overlay) {
+          closeForNavigation()
+        } else if (pathChanged && !main.current?.contains(document.activeElement)) {
+          main.current?.focus({ preventScroll: true })
+        }
+      }),
+    [router, overlay],
+  )
+  function restoreFocus(event: Event) {
+    const target = returnTo.current
+    returnTo.current = null
+    if (target) {
+      target.focus({ preventScroll: true })
+      if (document.activeElement === target) event.preventDefault()
+    }
+  }
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault()
-        if (!document.querySelector('[role=dialog]')) setFind(true)
-      }
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey) return
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') return
+      e.preventDefault()
+      if (document.querySelector('[role=dialog]')) return
+      const active = document.activeElement
+      returnTo.current = active instanceof HTMLElement && active !== document.body ? active : null
+      show('search')
     }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
@@ -59,7 +84,15 @@ export function Frame({
       {Object.entries(groups).map(([group, links]) => (
         <div key={group} className="group" role="group" aria-label={group}>
           {links.map(({ to, icon, label, count }) => (
-            <Link key={label} to={to} activeOptions={{ exact: to === '/' }} onClick={() => setMenu(false)}>
+            <Link
+              key={label}
+              to={to}
+              activeOptions={{ exact: to === '/' }}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+                if (overlay === 'menu' && to === location.pathname) closeForNavigation()
+              }}
+            >
               <NavIcon name={icon} />
               {label}
               {!!count && <span className="nav-count">{count}</span>}
@@ -81,6 +114,11 @@ export function Frame({
   )
   return (
     <>
+      <Button asChild>
+        <a href="#main" className="skip-link">
+          Skip to content
+        </a>
+      </Button>
       <aside>
         <Link to="/">
           <Brand />
@@ -95,8 +133,9 @@ export function Frame({
             <Modal
               drawer
               title="arrtery"
-              open={menu}
-              onOpenChange={setMenu}
+              open={overlay === 'menu'}
+              onOpenChange={(open) => show(open ? 'menu' : null)}
+              onCloseAutoFocus={restoreFocus}
               trigger={
                 <Button size="icon" variant="ghost" aria-label="Open menu">
                   <Menu />
@@ -109,13 +148,14 @@ export function Frame({
           </div>
           <Modal
             title="Search"
-            open={find}
-            onOpenChange={setFind}
+            open={overlay === 'search'}
+            onOpenChange={(open) => show(open ? 'search' : null)}
+            onCloseAutoFocus={restoreFocus}
             trigger={
-              <button className="search">
+              <button className="search" aria-keyshortcuts="Control+K Meta+K">
                 <Search />
                 <span>Search films and shows</span>
-                <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd>
+                <kbd aria-hidden>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd>
               </button>
             }
           >
@@ -131,7 +171,9 @@ export function Frame({
             </Button>
           </Row>
         </header>
-        <main>{children}</main>
+        <main id="main" ref={main} tabIndex={-1}>
+          {children}
+        </main>
       </div>
     </>
   )

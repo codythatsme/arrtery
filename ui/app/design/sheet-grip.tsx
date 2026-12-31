@@ -35,20 +35,18 @@ export function SheetGrip({
   panel: RefObject<HTMLDivElement | null>
   dismiss: () => void
 }) {
-  const start = useRef<number | null>(null)
+  const drag = useRef<{ pointerId: number; start: number; offset: number } | null>(null)
   useVisibleViewport(panel)
 
   function finish(event: PointerEvent<HTMLDivElement>) {
     const sheet = panel.current
-    if (!sheet || start.current === null) return
-    const distance = event.clientY - start.current
-    start.current = null
+    if (!sheet || drag.current?.pointerId !== event.pointerId) return
+    const distance = event.clientY - drag.current.start
+    const close = event.type === 'pointerup' && distance > Math.min(100, sheet.offsetHeight * 0.3)
+    drag.current = null
     delete sheet.dataset.dragging
-    if (event.type === 'pointerup' && distance > Math.min(100, sheet.offsetHeight * 0.3)) {
-      dismiss()
-    } else {
-      sheet.style.removeProperty('--pull')
-    }
+    sheet.style.removeProperty('--pull')
+    if (close) dismiss()
   }
 
   return (
@@ -56,17 +54,23 @@ export function SheetGrip({
       aria-hidden
       className="sheet-grip"
       onPointerDown={(event) => {
-        if (!event.isPrimary || event.button !== 0 || !panel.current) return
+        if (drag.current || !event.isPrimary || event.button !== 0) return
+        const sheet = panel.current
+        if (!sheet || sheet.dataset.state !== 'open') return
+        // Pick up a sheet still opening or settling exactly where the finger touched it.
+        const offset = Math.round(sheet.getBoundingClientRect().top - sheet.offsetTop)
         event.currentTarget.setPointerCapture(event.pointerId)
-        start.current = event.clientY
-        panel.current.dataset.dragging = ''
+        drag.current = { pointerId: event.pointerId, start: event.clientY, offset }
+        sheet.dataset.dragging = ''
+        sheet.style.setProperty('--pull', offset + 'px')
       }}
       onPointerMove={(event) => {
-        if (!event.isPrimary || start.current === null) return
-        const distance = Math.max(0, event.clientY - start.current)
+        if (drag.current?.pointerId !== event.pointerId) return
+        const distance = Math.max(0, drag.current.offset + event.clientY - drag.current.start)
         panel.current?.style.setProperty('--pull', distance + 'px')
       }}
       onPointerUp={finish}
+      onPointerCancel={finish}
       onLostPointerCapture={finish}
     />
   )

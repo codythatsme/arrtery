@@ -415,6 +415,23 @@ async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, pr
   await dialog.waitFor({ state: 'hidden' })
   await goto('design-system')
   await see(/Brand and startup/)
+  const busy = page.locator('.buttons button[aria-busy="true"]')
+  assert.ok(await busy.count())
+  assert.ok(
+    await busy.evaluateAll((buttons) =>
+      buttons.every((button) => {
+        const style = getComputedStyle(button)
+        const spinner = getComputedStyle(button.querySelector('.spin'))
+        return (
+          style.opacity === '1' &&
+          style.color === 'rgba(0, 0, 0, 0)' &&
+          spinner.color !== style.backgroundColor &&
+          spinner.color !== style.color
+        )
+      }),
+    ),
+    'Busy buttons show a spinner instead of overlapping the label',
+  )
   await shoot(prefix + '-design-system', { fullPage: true })
   await page.getByLabel('Jump to section').selectOption({ label: '10 · Setup steps' })
   const sample = page.locator('.setup-example')
@@ -563,6 +580,38 @@ async function sheets({ page, context, goto, loc, button, shoot }) {
   await page.getByRole('dialog', { name: 'Available releases' }).waitFor()
   await button('Close', dialog)
   await dialog.waitFor({ state: 'hidden' })
+}
+
+async function navigation({ page, goto, loc, see, button }) {
+  const focused = (target) => target.and(page.locator(':focus')).waitFor()
+  const main = page.getByRole('main')
+  await see('Recently added')
+  await page.keyboard.press('Tab')
+  await focused(loc('link', 'Skip to content'))
+  await page.keyboard.press('Enter')
+  await focused(main)
+  await page.keyboard.press('Tab')
+  assert.ok(await main.locator(':focus').count())
+  await goto('library')
+  const field = loc('searchbox', 'Filter by title')
+  await field.focus()
+  await page.keyboard.press('Control+k')
+  const search = loc('dialog', 'Search').getByRole('searchbox')
+  await focused(search)
+  await page.keyboard.press('Escape')
+  await focused(field)
+  await page.keyboard.press('Control+k')
+  await search.fill('Salt')
+  await loc('link', /Salt and Satellites/, loc('dialog', 'Search')).click()
+  await loc('heading', 'Salt and Satellites').waitFor()
+  await focused(main)
+  await loc('link', 'Add title').click()
+  await focused(loc('searchbox', 'Search films and shows'))
+  await page.setViewportSize(phone)
+  await button('Open menu')
+  await loc('link', 'Library').click()
+  await focused(main)
+  await field.waitFor()
 }
 
 async function examples({ page, goto, button, loc, see, fill, confirm, section, add, base, context }) {
@@ -1562,6 +1611,7 @@ async function basic({ loc }) {
 }
 const examplesOnly = {
   examples,
+  navigation,
   tags,
   introduction,
   setup,
@@ -1584,6 +1634,7 @@ try {
       ? args
       : [
           'examples',
+          'navigation',
           'tags',
           'introduction',
           'setup',
