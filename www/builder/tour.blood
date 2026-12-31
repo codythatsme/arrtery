@@ -1,0 +1,167 @@
+namespace www
+
+struct Screen {
+    id: str
+    title: str
+    description: str
+    desktop: str
+    phone: str
+}
+
+priv fn screen(mut site: web_build.Site, id: str, title: str, description: str) -> Screen needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = if id == "overview" { "../assets/screens/home.png" } else { "assets/${id}.png" }
+    let desktop = site.add_asset("${id}.png", path)?
+    let phone = site.add_asset("${id}-phone.png", "assets/${id}-phone.png")?
+    Screen { id: id.clone(), title: title.clone(), description: description.clone(), desktop, phone }
+}
+
+fn screens(mut site: web_build.Site) -> Vec<Screen> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [
+        screen(mut site, "overview", "Overview", "Recently added titles, free space and what’s playing right now.")?,
+        screen(mut site, "requests", "Requests", "Two requests from friends, ready to approve or decline.")?,
+        screen(mut site, "downloads", "Downloads", "Three downloads with their progress, queue position and next actions.")?,
+        screen(mut site, "library", "Library", "A shelf of film and TV posters with filters for type, status and tags.")?,
+    ]
+}
+
+fn wordmark(mut v: web.View<web.Empty>) {
+    v.link("/", class: "brand", label: "arrtery home") { v =>
+        v.el("img") { v =>
+            v.attr("src", "/favicon.svg")
+            v.attr("alt", "")
+            v.attr("width", "40")
+            v.attr("height", "40")
+        }
+        v.text("arrtery")
+    }
+}
+
+fn arrow(mut v: web.View<web.Empty>) {
+    v.el("svg", class: "arrow", decorative: true) { v =>
+        v.attr("viewBox", "0 0 24 24")
+        v.el("path") { v => v.attr("d", "M3 12h17m-7-7 7 7-7 7") }
+    }
+}
+
+fn masthead(mut v: web.View<web.Empty>) {
+    v.link("#main", class: "skip") { v => v.text("Skip to content") }
+    v.header(class: "wrap masthead", id: "top") { v =>
+        wordmark(mut v)
+        v.nav(label: "Main") { v =>
+            v.link("#how-it-works") { v => v.text("How it works") }
+            v.link("#benchmarks") { v => v.text("Benchmarks") }
+            v.link("#faq") { v => v.text("FAQ") }
+        }
+        v.link(REPO, class: "github", title: "GitHub · arrtery") { v =>
+            v.el("svg", decorative: true) { v =>
+                v.attr("viewBox", "0 0 24 24")
+                v.el("path") { v =>
+                    v.attr("d", "M12 .8A11.5 11.5 0 0 0 8.4 23.2c.6.1.8-.2.8-.5v-2.2C6 21.2 5.3 19 5.3 19c-.5-1.3-1.3-1.7-1.3-1.7-1-.7 0-.7 0-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.7.4-1.3.8-1.5-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1a11 11 0 0 1 5.8 0c2.2-1.3 3.2-1 3.2-1 .6 1.6.2 2.8.1 3.1 .8 .9 1.2 1.9 1.2 3.2 0 4.5-2.7 5.5-5.3 5.8.4.4.8 1.1.8 2.2v3.3c0 .3.2.6.8.5A11.5 11.5 0 0 0 12 .8Z")
+                }
+            }
+            v.text("GitHub")
+        }
+    }
+}
+
+fn radio(group: str, id: str, checked: bool, mut v: web.View<web.Empty>) {
+    v.el("input", id: id, class: "visually-hidden") { v =>
+        v.attr("type", "radio")
+        v.attr("name", group)
+        v.attr("value", id)
+        if checked { v.attr("checked", "") }
+    }
+}
+
+priv fn photo(s: Screen, priority: bool, mut v: web.View<web.Empty>) {
+    v.el("img") { v =>
+        v.attr("src", s.desktop)
+        v.attr("width", "1440")
+        v.attr("height", "990")
+        v.attr("alt", s.description)
+        if priority {
+            v.attr("fetchpriority", "high")
+        } else {
+            v.attr("loading", "lazy")
+        }
+    }
+}
+
+priv fn slide(s: Screen, index: u64, mut v: web.View<web.Empty>) {
+    radio("view", s.id, index == 0, mut v)
+    v.label(class: "selector") { v =>
+        v.attr("for", s.id)
+        v.span(decorative: true) { v => v.text("0${index + 1}") }
+        v.text(s.title)
+    }
+    let label = "Enlarge ${s.title} screenshot"
+    v.el("button", class: "still", label: label) { v =>
+        v.attr("type", "button")
+        v.attr("command", "show-modal")
+        v.attr("commandfor", "full-${s.id}")
+        photo(s, index == 0, mut v)
+        v.span(class: "enlarge", decorative: true) { v =>
+            v.el("svg") { v =>
+                v.attr("viewBox", "0 0 24 24")
+                v.el("path") { v => v.attr("d", "M14 4h6v6M4 14v6h6M20 4l-6 6M4 20l6-6") }
+            }
+        }
+    }
+}
+
+priv fn enlarged(s: Screen, mut v: web.View<web.Empty>) {
+    let id = "full-${s.id}"
+    v.el("dialog", id: id, class: "closeup", label: s.title) { v =>
+        v.attr("closedby", "any")
+        v.div(class: "dialog-bar") { v =>
+            v.span { v => v.text(s.title) }
+            v.el("form") { v =>
+                v.attr("method", "dialog")
+                v.el("button", autofocus: true) { v => v.text("Close ×") }
+            }
+        }
+        v.el("picture") { v =>
+            v.el("source") { v =>
+                v.attr("media", "(max-width: 640px)")
+                v.attr("srcset", s.phone)
+                v.attr("width", "390")
+                v.attr("height", "844")
+            }
+            photo(s, false, mut v)
+        }
+        v.p { v => v.text(s.description) }
+    }
+}
+
+fn tour(views: [Screen], mut v: web.View<web.Empty>) {
+    v.section(class: "hero wrap", label: "Discover arrtery") { v =>
+        v.div(class: "intro") { v =>
+            v.p(class: "eyebrow") { v => v.text("Beta") }
+            v.h1 { v =>
+                v.text("One home for ")
+                v.el("em") { v => v.text("your media.") }
+            }
+            v.p(class: "summary") { v =>
+                v.text("Manage your films and shows, approve requests and keep an eye on downloads. ")
+                v.span { v => v.text("One app on your own server.") }
+            }
+            v.div(class: "actions") { v =>
+                v.link("#beta", class: "primary") { v =>
+                    v.text("Try the beta")
+                    arrow(mut v)
+                }
+                v.link("#how-it-works", class: "more down") { v =>
+                    v.text("How it works")
+                    arrow(mut v)
+                }
+            }
+        }
+        v.el("fieldset", class: "tour") { v =>
+            v.el("legend", class: "visually-hidden") { v => v.text("Explore arrtery with example data") }
+            for i in 0..views.len() {
+                slide(views[i], i, mut v)
+            }
+        }
+        for s in views { enlarged(s, mut v) }
+    }
+}

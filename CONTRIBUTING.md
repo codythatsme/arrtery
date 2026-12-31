@@ -47,6 +47,10 @@ TanStack Start builds a static React app. Blood serves the files and owns the AP
 - Define request and response schemas under `ui/app/api`. Use the shared TanStack Query hooks for reads, pagination and mutations. The event stream updates the query cache.
 - Run `./dev test ui` for API examples and design rules, and `./dev ui` for browser tests and screenshots. Use `./dev check` to check types and formatting.
 
+## Working on the website
+
+The beta site lives in [www](www/README.md). Run `./dev www` to build it with Blood, `./dev www serve` for the local Cloudflare runtime or `./dev www check` to exercise it at phone and desktop sizes. The website and the app share screenshots and the icon.
+
 ## Sending it
 
 - One thing at a time, with a test that fails without it.

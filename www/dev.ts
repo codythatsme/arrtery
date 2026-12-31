@@ -1,0 +1,101 @@
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+process.chdir(import.meta.dirname)
+const tools = process.env.ARRTERY_TOOLS || join(homedir(), '.cache/arrtery/tools')
+const node = process.execPath
+const bloodArchives: Record<string, { platform: string, sha256: string }> = {
+  'linux-x64': { platform: 'linux-x86_64', sha256: '48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6' },
+  'linux-arm64': { platform: 'linux-arm64', sha256: '5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870' },
+  'darwin-arm64': { platform: 'macos-arm64', sha256: 'd057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028' },
+}
+
+function run(command: string, ...args: string[]) {
+  const child = spawnSync(command, args, { stdio: 'inherit' })
+  if (child.error) throw child.error
+  if (child.status !== 0) process.exit(child.status ?? 1)
+}
+
+// Publish a verified tool to the cache in one rename, even on concurrent builds.
+async function install(name: string, url: string, sha256: string, executable: string) {
+  const directory = join(tools, name)
+  const path = join(directory, executable)
+  if (existsSync(path)) return path
+  console.log('Fetching ' + name)
+  const response = await fetch(url, { signal: AbortSignal.timeout(120_000) })
+  if (!response.ok) throw new Error(url + ' returned ' + response.status)
+  const data = Buffer.from(await response.arrayBuffer())
+  if (createHash('sha256').update(data).digest('hex') !== sha256) throw new Error('Checksum mismatch for ' + name)
+  mkdirSync(tools, { recursive: true })
+  const stage = mkdtempSync(join(tools, '.install-'))
+  try {
+    execFileSync('tar', ['-xzf', '-', '-C', stage], { input: data })
+    if (!existsSync(join(stage, executable))) throw new Error('Missing ' + executable + ' in ' + name)
+    try {
+      renameSync(stage, directory)
+    } catch (error) {
+      if (!existsSync(path)) throw error
+    }
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
+  }
+  return path
+}
+
+async function setup() {
+  const name = 'npm-11.6.2'
+  const sha256 = '585f95094ee5cb2788ee11d90f2a518a7c9ef6e083fa141d0b63ca3383675a20'
+  const npm = await install(name, 'https://registry.npmjs.org/npm/-/' + name + '.tgz', sha256, 'package/bin/npm-cli.js')
+  run(node, npm, 'ci', '--ignore-scripts', '--no-audit', '--no-fund')
+}
+
+async function build() {
+  const domain = process.env.ARRTERY_WWW_DOMAIN || ''
+  if (domain && !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(domain)) {
+    throw new Error('ARRTERY_WWW_DOMAIN must be a hostname without a scheme, path or port.')
+  }
+  const version = readFileSync('workspace.blood', 'utf8').match(/toolchain:\s*"([\d.]+)"/)?.[1]
+  if (!version) throw new Error('Missing toolchain in www/workspace.blood')
+  const target = process.platform + '-' + process.arch
+  const archive = bloodArchives[target]
+  if (!archive) throw new Error('Unsupported Blood platform ' + target)
+  const name = 'blood-' + version + '-' + archive.platform
+  const url = 'https://github.com/anomalyco/blood/releases/download/v' + version + '/' + name + '.tar.gz'
+  const blood = await install(name, url, archive.sha256, 'blood')
+  process.env.PATH += ':' + join(tools, 'bin')
+  process.env.BLOOD_CALLS = 'off'
+  const lock = readFileSync('package.lock')
+  run(blood, 'pkg', 'fetch')
+  if (!readFileSync('package.lock').equals(lock)) throw new Error('Review the changes to www/package.lock before building.')
+  run(blood, '--frozen', 'check', '--all-errors')
+  run(blood, 'lint', 'builder')
+  mkdirSync('target', { recursive: true })
+  run(blood, '--frozen', 'build', 'www.main', '--opt', '1', '-o', 'target/render')
+
+  const { zipSync } = await import('fflate')
+  const kit = ['README.md', 'measure.ts', 'images.json', 'results.json']
+  const files = Object.fromEntries(kit.map(name => [name, readFileSync('benchmarks/' + name)]))
+  writeFileSync('target/benchmark-kit.zip', zipSync(files, { mtime: new Date(1980, 0, 1) }))
+  rmSync('target/site', { recursive: true, force: true })
+  run('target/render', 'target/site', domain ? 'https://' + domain : '')
+  rmSync('dist', { recursive: true, force: true })
+  renameSync('target/site', 'dist')
+}
+
+const command = process.argv[2] ?? 'build'
+if (!['setup', 'check', 'serve', 'build'].includes(command) || process.argv.length > 3) {
+  console.error('Usage: ./dev www [build|check|serve]')
+  process.exit(2)
+}
+if (command === 'setup' || !existsSync('node_modules/.bin/alchemy')) await setup()
+if (command === 'serve') run('node_modules/.bin/alchemy', 'dev')
+if (command === 'check') run('node_modules/.bin/tsc', '--noEmit')
+if (command === 'build' || command === 'check') await build()
+if (command === 'check') {
+  if (!process.env.ARRTERY_CHROME) run('node_modules/.bin/playwright-core', 'install', '--only-shell', '--no-remove', 'chromium')
+  run(node, 'test.ts')
+  run(node, '--import', './test-release.ts', './node_modules/.bin/alchemy', 'deploy', '--stage', 'production', '--yes', '--no-input')
+}
