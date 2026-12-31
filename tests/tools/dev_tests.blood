@@ -31,7 +31,7 @@ case \" $$* \" in
     for f in \"$$HOME\"/says-*; do
       case \" $$* \" in *\" tests/$${f##*/says-} \"*) . \"$$f\"; exit ;; esac
     done
-    echo 'ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0' ;;
+    ${blood_report(0, 7)} ;;
 esac
 ")
     for name in ["tsc", "prettier"] { write_program("${folder()}/repo/ui/node_modules/.bin/$name", "#!/bin/sh\nexit 0\n") }
@@ -43,6 +43,12 @@ fn ui_says(passed: str, skipped: str) needs { Effects } {
 }
 /// A few lines of shell that Blood runs when it is to test tests/<target>.
 fn blood_says(target: str, script: str) needs { Effects } { write_text("${folder()}/home/says-$target", script) }
+fn blood_report(code: i64, passed: i64, skipped: i64 = 0, choices: str = "[]", refusals: str = "[]") -> str needs { Effects } {
+    let picked = passed + skipped + if code == 1 { 1 } else { 0 }
+    let report = json("{exit_code: $code, picked: $picked, passed: $passed, skipped: $skipped, choices: $choices, refusals: $refusals, slowest: []}")
+    "printf '%s\\n' '${report.encode()}'\nexit $code"
+}
+fn no_matches() -> str needs { Effects } { blood_report(2, 0, 0, "[]", "[{name: kettle, why: 'no matching tests'}]") }
 fn around_dev() -> Vec<(str, str)> needs { Effects } { [("HOME", "${folder()}/home"), ("ARRTERY_STRICT", ""), ("ARRTERY_BIN", ""), ("ARRTERY_USENET", ""), ("ARRTERY_MACHINE", "")] }
 fn dev(words: [str]) -> Ran needs { Effects } {
     let all: Vec<str> = ["${folder()}/repo/dev"]
@@ -76,26 +82,24 @@ test "what is fine takes one line" { provide { TestEnv.Set } {
 
 test "a failure and its rerun command stay visible after many passing tests" { provide { TestEnv.Set } {
     small_repository()
-    blood_says("mock", "echo '  fail cases=1: blood failure: assert failed (fixture.blood:74)'
-echo '  rerun: blood test kettle --engine native'
-for i in $(seq 1 50); do echo '  pass cases=1'; done
-echo 'listed=0 picked=51 executed=51 passed=50 failed=1 skipped=0 refused=0'
-exit 1")
-    let r = dev_ends(["test", "mock"], 1)
+    let cases: Vec<str> = ["{name: 'tests.kettle reports no matching tests', observation: {stop: Failed, detail: 'assert failed (fixture.blood:74)', rerun: 'blood test kettle --engine native'}}"]
+    for i in 0..50 { cases.push("{name: 'tests.lid $i', observation: {stop: Complete}}") }
+    blood_says("mock", blood_report(1, 50, 0, "[${std.text.join(cases, ", ")}]"))
+    let r = dev_ends(["test", "kettle"], 1)
+    assert told_of(r, "FAIL", "mock-test")
     assert r.said().contains("fixture.blood:74")
     assert r.said().contains("rerun: blood test kettle --engine native")
-    assert r.said().contains("passed=50 failed=1")
+    assert r.said().contains("50 tests")
 } }
 
 test "a failure shows why, and what it left has the name of the test" { provide { TestEnv.Set } {
     small_repository()
+    let detail = quoted("kept in out/e2e/4711\nblood failure: the kettle is empty")
+    let failure = blood_report(1, 0, 0, "[{name: 'tests.a kettle, and its lid', observation: {stop: Failed, detail: $detail}}]")
     blood_says("e2e", "mkdir -p out/e2e/4711
 echo '[]' >out/e2e/4711/requests.json
 echo 'arrtery says that the kettle is empty' >out/e2e/4711/server.log
-echo \"tests.a kettle, and its lid (depth 0, Direct) native
-  fail cases=1: kept in out/e2e/4711
-blood failure: the kettle is empty\"
-exit 1")
+$failure")
     let r = dev_ends(["e2e", "-k", "kettle"], 1)
     assert told_of(r, "FAIL", "e2e")
     assert r.said().contains("blood failure: the kettle is empty")
@@ -142,7 +146,7 @@ test "pull requests cover new packages once and leave end-to-end tests to main" 
         assert groups.count({ x => x.contains(" $target ") }) == 1
     }
     assert !asked.any({ x => x.contains("tests/e2e") || x.contains("tests/machine") })
-    blood_says("mock", "echo 'ok listed=0 picked=8 executed=7 passed=7 failed=0 skipped=1 refused=0'")
+    blood_says("mock", blood_report(0, 7, 1))
     assert told_of(dev_ends(["verify", "checks"], 1), "FAIL", "mock-test")
 } }
 
@@ -214,7 +218,7 @@ test "a Blood name only runs that part and leaves the crash helpers alone" { pro
     let r = dev_ends(["test", "blood", "lid"], 0)
     assert r.said().lines().len() == 2 && told_of(r, "ok", "blood-test")
     let asked = read_text("${folder()}/home/blood.asked")
-    assert asked.contains("--db .dev/blood-unit test server tools ") && asked.contains("-k lid")
+    assert asked.contains("--json --db .dev/blood-unit test server tools ") && asked.contains("-k lid")
 } }
 
 test "what fetches is tested with both downloaders" { provide { TestEnv.Set } {
@@ -246,7 +250,7 @@ test "verify lets nothing be skipped in silence" { provide { TestEnv.Set } {
     let one = dev_ends(["test", "ui"], 0)
     assert one.said().contains("2 SKIPPED")
     ui_says("5", "0")
-    blood_says("mock", "echo 'ok listed=0 picked=8 executed=7 passed=7 failed=0 skipped=1 refused=0'")
+    blood_says("mock", blood_report(0, 7, 1))
     let two = dev_ends(["verify"], 1)
     assert told_of(two, "FAIL", "mock-test") && two.said().contains("1 were skipped")
 } }
@@ -262,13 +266,13 @@ test "rules that do not run are a failure, and so is a folder without tests" { p
     small_repository()
     write_text("${folder()}/repo/tools/rules.ts", "import 'nothing_like_it'\n")
     assert told_of(dev_ends(["check"], 1), "FAIL", "rules")
-    blood_says("tools", "echo 'refused tests/tools: no matching tests'; exit 1")
+    blood_says("tools", no_matches())
     let _ = dev_ends(["test", "tools"], 1)
 } }
 
 test "a name that nothing has, and a command that is none" { provide { TestEnv.Set } {
     small_repository()
-    for f in ["tools", "mock", "e2e"] { blood_says(f, "echo 'refused kettle: no matching tests'; exit 1") }
+    for f in ["tools", "mock", "e2e"] { blood_says(f, no_matches()) }
     let r = dev_ends(["e2e", "-k", "kettle"], 1)
     assert r.said().contains("nothing is called kettle")
     assert dev(["tset"]).code == 2

@@ -106,14 +106,10 @@ tell() {
   else
     failed=1
     line FAIL "$name" "$took" "$logs/$name.log"
-    # Blood may report many passing tests after the failure. Keep each
-    # failure through its rerun command, even when it falls outside the tail.
-    awk -v keep="${ARRTERY_TAIL:-40}" '
-      NR == FNR { lines = NR; next }
-      /^  fail cases=/ { showing = 1 }
-      showing || FNR > lines - keep { print "      | " $0 }
-      /^  rerun: / { showing = 0 }
-    ' "$logs/$name.log" "$logs/$name.log"
+    # Show all failures in a summarized report. Limit unstructured build logs.
+    local lines=40
+    [ -n "$said" ] && lines=+1
+    tail -n "${ARRTERY_TAIL:-$lines}" "$logs/$name.log" | sed 's/^/      | /'
   fi
 }
 
