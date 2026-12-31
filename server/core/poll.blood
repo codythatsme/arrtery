@@ -65,7 +65,7 @@ const TOUCH: u64 = MINUTE
 /// One look at one downloader, and one careful step for each of its downloads, the most urgent first.
 /// Run one of these at a time for each downloader. `back`: it began to answer again a moment ago, and at that
 /// moment. Nobody has seen what happened there before.
-pub fn tend(downloader_status: ConnectionId, me: str, now: u64, back: Option<u64> = .None) -> PollResult needs { arrtery.Downloader, Filer, DownloadStore } {
+pub fn tend(downloader_status: ConnectionId, me: str, seconds: () -> u64 from { seconds }, back: Option<u64> = .None) -> PollResult needs { arrtery.Downloader, Filer, DownloadStore } {
     let r = PollResult {}
     let v = try { arrtery.Downloader.look()? } catch {
         arrtery.Problem { cause, said, until } => {
@@ -73,6 +73,8 @@ pub fn tend(downloader_status: ConnectionId, me: str, now: u64, back: Option<u64
             return r
         }
     }
+    // A slow answer can take longer than APART. Count a missing job from when the answer arrived.
+    let now = seconds()
     r.problem = v.problem.clone()
     r.hints = v.hints.clone()
     r.seen = v.jobs.map({ j => j.id.clone() })
