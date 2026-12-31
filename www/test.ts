@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { chromium, type Page } from 'playwright-core'
+import { examples } from './examples.ts'
 import { samples } from './test-files.ts'
 
 declare global {
@@ -69,7 +70,7 @@ async function accessible(page: Page) {
 
 async function fits(page: Page) {
   const outside = await page.evaluate(() => {
-    const items = document.querySelectorAll('h1,h2,p,nav a,label,summary,table,pre,.actions,.panel')
+    const items = document.querySelectorAll('h1,h2,p,nav a,label,summary,table,pre,.actions')
     return [...items].filter(el => {
       const box = el.getBoundingClientRect()
       return box.width && (box.left < -1 || box.right > innerWidth + 1 || el.scrollWidth > el.clientWidth + 1)
@@ -91,21 +92,57 @@ async function compare(page: Page) {
   const core = ['sonarr', 'radarr', 'prowlarr', 'bazarr']
   const ours = expected(['arrtery'])
   for (const id of ['seerr', 'overseerr', 'core']) {
-    await page.locator('label[for="' + id + '"]').click()
+    if (id === 'core') await page.locator('[commandfor=readings]').click()
+    else await page.locator('.request-app select').selectOption(id)
     const theirs = expected(id === 'core' ? core : [...core, 'pulsarr', id])
-    const panel = page.locator('.panel:visible')
-    assert.equal(await panel.count(), 1)
-    const charts = await panel.locator('.chart').all()
-    assert.equal(charts.length, 2)
-    for (const [i, chart] of charts.entries()) {
-      const suffix = i === 0 ? ' MiB' : ' ms'
-      const values = [ours[i], theirs[i]]
-      assert.deepEqual(await chart.locator('strong').allTextContents(), values.map(value => value.toFixed(1) + suffix))
-      const fractions = await chart.locator('rect').evaluateAll(bars =>
-        bars.map(b => b.getBoundingClientRect().width / b.closest('svg')!.getBoundingClientRect().width))
-      assert.equal(fractions.length, 2)
-      fractions.forEach((fraction, j) => assert.ok(Math.abs(fraction - values[j] / Math.max(...values)) < .001))
-    }
+    const table = page.locator('.plots[data-app=' + id + ']')
+    assert.ok(await table.isVisible())
+    if (id !== 'core') assert.equal(await page.locator('.plots:visible').count(), 1)
+    assert.deepEqual(await table.locator('strong').allTextContents(), ours.map((n, i) =>
+      (100 * (theirs[i] - n) / theirs[i]).toFixed(1) + '%'))
+    const cells = table.locator('td')
+    const values = [...theirs, ...ours]
+    assert.deepEqual(await cells.allTextContents(), values.map((value, i) => value.toFixed(1) + (i % 2 ? ' ms/min' : ' MiB')))
+    const fractions = await cells.locator('i').evaluateAll(bars =>
+      bars.map(b => b.getBoundingClientRect().width / b.parentElement!.getBoundingClientRect().width))
+    assert.equal(fractions.length, 4)
+    fractions.forEach((fraction, j) => assert.ok(Math.abs(fraction - values[j] / Math.max(ours[j%2], theirs[j%2])) < .001))
+  }
+}
+
+async function request(page: Page) {
+  const selected = page.locator('.book[aria-pressed=true]')
+  const titles = await page.locator('.book strong').allTextContents()
+  assert.equal(new Set(titles).size, 50)
+  assert.equal(await selected.locator('strong').textContent(), 'Paris, Texas')
+  await selected.press('ArrowRight')
+  assert.equal(await selected.locator('strong').textContent(), 'Severance')
+  await page.locator('.add').click()
+  assert.equal(await page.locator('.station.done').count(), 5)
+  assert.equal(await page.locator('#resolution').textContent(), '1080p')
+  assert.equal(await page.locator('#folder-label').textContent(), 'TV')
+  assert.equal(await page.locator('.detail').nth(2).textContent(), 'Severance (2022) - S01E01.mkv')
+  await selected.press('ArrowLeft')
+  assert.equal(await page.locator('.station.done').count(), 0)
+  assert.equal(await page.locator('#folder-label').textContent(), 'Films')
+  await page.locator('.station').last().click()
+  assert.equal(await page.locator('.detail').nth(2).textContent(), 'Paris, Texas (1984).mkv')
+}
+
+async function tryExamples(page: Page) {
+  const tabs = page.locator('.topics button')
+  assert.deepEqual(await tabs.allTextContents(), examples.map(example => example.label))
+  for (const [i, { command, data }] of examples.entries()) {
+    await tabs.nth(i).click()
+    assert.equal(await page.locator('.command code').textContent(), command)
+    await page.locator('.copy-command').click()
+    await page.locator('.copy-command.copied').waitFor()
+    assert.equal(await page.evaluate(() => window.copied), command)
+    await page.locator('.data-swap').click()
+    const json = page.locator('.values')
+    assert.ok(await json.isVisible())
+    assert.deepEqual(JSON.parse(await json.innerText()), data)
+    await page.locator('.data-swap').click()
   }
 }
 
@@ -113,7 +150,7 @@ async function exercise(width: number, scripting: boolean) {
   const page = await visit(width, scripting)
   const tour = page.locator('input[name=view]')
   assert.equal(await tour.count(), 4)
-  const active = page.locator('.still:visible')
+  const active = page.locator('.glass:visible')
   assert.equal(await active.count(), 1)
   const overview = await active.locator('img').getAttribute('src')
   assert.ok(overview)
@@ -121,8 +158,10 @@ async function exercise(width: number, scripting: boolean) {
     'The opening screenshot must match the README overview')
   if (scripting) {
     await accessible(page)
+    await fits(page)
     await page.screenshot({ path: path.join(output, 'home-' + width + '.png'), fullPage: true })
   }
+  if (scripting) await request(page)
   await tour.first().focus()
   await page.keyboard.press('ArrowRight')
   assert.ok(await tour.nth(1).isChecked())
@@ -136,19 +175,31 @@ async function exercise(width: number, scripting: boolean) {
     const loaded = await page.waitForFunction(el => el instanceof HTMLImageElement && el.complete && el.naturalWidth, image)
     assert.equal(await loaded.jsonValue(), width <= 640 ? 390 : 1440)
     if (name === 'Overview') await page.keyboard.press('Escape')
-    else await dialog.getByRole('button').click()
+    else await dialog.getByRole('button', { name: 'Close' }).click()
     await dialog.waitFor({ state: 'hidden' })
+  }
+  if (scripting) {
+    await active.click()
+    await page.locator('dialog[open] [data-view=downloads]').click()
+    await page.locator('#full-downloads').waitFor()
+    await page.keyboard.press('Escape')
+    assert.ok(await page.locator('#downloads').isChecked())
+    await tryExamples(page)
   }
   await compare(page)
   for (const summary of await page.locator('summary').all()) await summary.click()
   assert.equal(await page.locator('details:not([open])').count(), 0)
-  const rows = await page.locator('tbody tr').all()
+  const rows = await page.locator('.table-wrap tbody tr').all()
   assert.equal(rows.length, 8)
   for (const row of rows) {
     const name = await row.locator('th').evaluate(el => el.firstChild?.nodeValue?.toLowerCase())
     assert.ok(name)
     assert.deepEqual(await row.locator('td').allTextContents(), expected([name]).map(x => x.toFixed(1)))
   }
+  await fits(page)
+  if (scripting) await accessible(page)
+  await page.locator('#readings button[aria-label=Close]').click()
+  await page.locator('.hero [commandfor=beta]').click()
   await fits(page)
   if (scripting) await accessible(page)
   const setup = page.locator('#beta')
@@ -165,6 +216,7 @@ async function exercise(width: number, scripting: boolean) {
       assert.ok(await copy.isHidden())
     }
   }
+  await setup.getByRole('button', { name: 'Close' }).click()
   const links = await page.locator('a').evaluateAll(anchors => anchors.map(a => a.getAttribute('href')))
   for (const href of links) {
     assert.ok(href)
@@ -174,7 +226,7 @@ async function exercise(width: number, scripting: boolean) {
   const result = await page.goto(origin + '/missing')
   assert.equal(result?.status(), 404)
   await page.getByRole('link', { name: 'Back to arrtery' }).click()
-  await page.locator('h1 em').waitFor()
+  await page.locator('.hero h1').waitFor()
   await page.close()
   console.log('ok', width, scripting ? 'interactive' : 'without JavaScript')
 }
@@ -194,13 +246,12 @@ async function shareCard() {
   }
   await page.setViewportSize({ width: 1200, height: 630 })
   await page.addStyleTag({ content: `
-    .masthead nav, .github, .selector, .actions { display: none }
-    .masthead { border: 0 }
-    .brand { font-size: 48px }
-    .hero { padding-top: 26px }
-    .intro h1 { font-size: 80px }
-    .intro .summary { font-size: 21px }
-    .still { aspect-ratio: 1440/990 }` })
+    header, .actions, .demo { display:none }
+    .hero { height:630px }
+    .machine { top:50%; transform:translateY(-50%) }
+    .words { margin:0 }
+    .front { height:630px }` })
+  await page.evaluate(() => document.fonts.ready)
   await page.screenshot({ path: path.join(output, 'share.png') })
   await page.close()
 }

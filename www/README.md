@@ -1,6 +1,6 @@
 # arrtery website
 
-[Blood Web](https://github.com/anomalyco/blood-web) renders the home page and 404 page to static HTML. The only client script is its copy action. The tour, screenshot dialogs, benchmark selector and FAQ use native HTML and CSS. The site serves its own screenshots, fonts and benchmark files.
+[Blood Web](https://github.com/anomalyco/blood-web) renders the home page and 404 page to static HTML. The installer, screenshots and benchmark tables work without JavaScript. Local scripts run the projector, request and import animations, the CLI examples and the copy buttons. The demos run entirely in the browser.
 
 ## Work locally
 
@@ -21,10 +21,12 @@ To exercise the running local Worker as well, run `cd www && node test.ts http:/
 
 ## Edit the site
 
-- [builder/main.blood](builder/main.blood) sets up the pages, assets and metadata. [tour.blood](builder/tour.blood) renders the opening and the four views. [content.blood](builder/content.blood) contains the job comparison, FAQ and beta instructions. Change the layout in [site.css](site.css).
+- [builder/main.blood](builder/main.blood) fills the slots in [home.html](home.html) with the [request illustrations](journey.html), [screenshot viewer](builder/tour.blood), comparisons, dialogs and [CLI examples](examples.ts). The examples use the repository’s CLI contract fixtures. [content.blood](builder/content.blood) contains the installer.
+- [site.css](site.css) and [request.js](public/scripts/request.js) use the same 1440-unit canvas for the shelf and the file animation. Edit titles in [catalogue.js](public/scripts/catalogue.js). Numbers index the [app poster sheet](../ui/app/design/intro/media/posters.webp). Individual thumbnails in [covers](public/art/covers) are from [MetaHub](https://images.metahub.space/poster/small/tt11280740/img), keyed by IMDb ID, except [True Detective](https://static.tvmaze.com/uploads/images/medium_portrait/13/34831.jpg).
+- The projector engraving was generated with ImageGen. The settings illustration uses the [Radarr](https://raw.githubusercontent.com/Radarr/Radarr/develop/Logo/256.png), [Sonarr](https://raw.githubusercontent.com/Sonarr/Sonarr/develop/Logo/256.png) and [Prowlarr](https://prowlarr.com/logo/128.png) logos. The build serves all artwork locally.
 - The build serves the repository’s [installer](../install.sh) at `/install.sh`. The website tests compare the script byte for byte and check the two setup commands against the [README](../README.md#install).
-- The opening screenshot comes directly from the [README overview](../assets/screens/home.png). The other tour images live in [assets](assets/). Capture the app in dark mode at 1440 × 990 and 390 × 844 with the same film and TV posters. Use sample accounts and activity. The standard `./dev ui` fixtures use illustrated covers.
-- After changing the opening image, run `./dev www check`, copy `out/www/share.png` to `www/assets/share.png` for the 1200 × 630 social card, then rebuild.
+- The Overview screenshot comes directly from the [README overview](../assets/screens/home.png). The other tour images live in [assets](assets/). Capture the app in dark mode at 1440 × 990 and 390 × 844 with the same film and TV posters. Use sample accounts and activity. The standard `./dev ui` fixtures use illustrated covers.
+- After changing the hero, run `./dev www check`, copy `out/www/share.png` to `www/assets/share.png` for the 1200 × 630 social card, then rebuild.
 - [Benchmark instructions](benchmarks/README.md) explain how to collect the measurements. [measurements.blood](builder/measurements.blood) computes the medians at build time. [benchmarks.blood](builder/benchmarks.blood) renders them. The public JSON and ZIP come from the same inputs.
 - The three Latin WOFF2 files are from Fontsource. Their SIL Open Font Licences are alongside them. [blood-tap.js](vendor/blood-tap.js) is the unmodified runtime from the Blood Web commit in the lockfile. Ship its [MIT licence](public/blood-web-LICENSE.txt) and update them together when changing that pin.
 
