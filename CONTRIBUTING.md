@@ -41,7 +41,13 @@ For development, run `./dev setup` and choose one of the following commands inst
 
 `./dev run` prints the sample folders and credentials. Press Ctrl+C to stop it. `./dev help` lists all commands.
 
-Pull requests run the checks, builds, unit tests and crash tests on Linux x86-64, Linux ARM64 and Apple silicon. To reproduce a job after setup, run `./dev verify` with its name (`checks`, `build`, `program`, `core`, `extensions` or `other`). On macOS the two jobs run `./dev verify extensions build` and `./dev verify core other program checks`. Use OpenSSL 3 from Homebrew for the signing tests. The website has its own `./dev www ci` check.
+Pull requests run the checks, builds, unit tests and crash tests on Linux x86-64, Linux ARM64 and Apple silicon. To reproduce one Linux job after setup, run `./dev verify` with its name (`checks`, `build`, `program`, `core`, `extensions` or `other`). The website has its own `./dev www ci` check.
+
+One Mac runs all six suites. It can reuse compiled code and test timings from `main` and runs every test again. To reproduce the job, use OpenSSL 3 from Homebrew for the signing tests and run
+
+```sh
+BLOOD_NO_VERDICT_CACHE=1 BLOOD_JOBSERVER_SLOTS=12 ./dev verify extensions core other checks program build
+```
 
 Before running the tools tests on their own, run `./dev setup ui` and `node ui/build.ts` to generate the bundle licence report.
 
