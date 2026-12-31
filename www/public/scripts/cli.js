@@ -1,22 +1,13 @@
 import { $, lessMotion } from './common.js'
+import { copyCommand } from './copy.js'
 
 const section = $('#cli')
 const sessions = JSON.parse($('#sessions').textContent)
 const cmd = $('.command code', section)
-const copy = $('.copy-command', section)
-const originalIcon = copy.innerHTML
+const clearCopy = copyCommand(section)
 const session = $('.session', section)
 const json = $('.values', section)
 const swap = $('.data-swap', section)
-const notice = $('.copy-status', section)
-let copiedTimer
-function clearCopy() {
-  clearTimeout(copiedTimer)
-  copy.innerHTML = originalIcon
-  copy.ariaLabel = copy.title = 'Copy command'
-  notice.textContent = ''
-  copy.classList.remove('copied')
-}
 const choices = sessions.map(({ label }, i) => {
   const button = document.createElement('button')
   button.textContent = label
@@ -62,32 +53,5 @@ swap.onclick = () => {
   json.hidden = !showData
   json.scrollTop = 0
   $('.data-label', swap).textContent = showData ? 'Session' : 'JSON'
-}
-copy.onclick = async () => {
-  const value = cmd.textContent
-  let copied = false
-  try {
-    await navigator.clipboard.writeText(value)
-    copied = true
-  } catch {
-    const sel = getSelection()
-    const range = new Range()
-    range.selectNodeContents(cmd)
-    sel.removeAllRanges()
-    sel.addRange(range)
-    try {
-      copied = document.execCommand('copy')
-    } catch {}
-    if (copied) sel.removeAllRanges()
-  }
-  if (cmd.textContent !== value) return
-  clearCopy()
-  const message = copied ? 'Copied' : 'Command selected'
-  copy.innerHTML = copied
-    ? '<svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><use href="#icon-check"/></svg>'
-    : '<svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><use href="#icon-copy"/></svg>'
-  copy.classList.toggle('copied', copied)
-  copy.title = copy.ariaLabel = notice.textContent = message
-  copiedTimer = setTimeout(clearCopy, 1900)
 }
 loadExample(0)

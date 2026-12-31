@@ -1,0 +1,24 @@
+namespace doorbell
+
+fn config() -> arrtery.PartConfig {
+    let settings: Map<str, str> = Map.new()
+    settings.insert("address", "http://192.0.2.44/")
+    settings.insert("key", "s3cret")
+    arrtery.PartConfig { settings, roots: [], home: "" }
+}
+/// What came of ringing it, when it answers with this.
+fn rung(status: u32) -> Option<arrtery.Problem> {
+    let expected = arrtery.Exchange { method: "POST", url: "http://192.0.2.44/say", sends: [arrtery.Pair { key: "X-Key", value: "s3cret" }], body: .Some(b"Copperwing is here"), status }
+    provide { arrtery.Web.Canned([expected]), Doorbell(config()) } {
+        (try arrtery.Notifier.tell(arrtery.Message { subject: "Copperwing is here", words: "It can be watched now." })).err()
+    }
+}
+
+test "it says the subject, once, with its key" { assert rung(204) == .None }
+
+test "what goes wrong is said in words, and never with the key" {
+    for (status, cause) in [(401u32, arrtery.Cause.Login), (404, .Setup), (503, .Offline)] {
+        let problem = rung(status) ?? { fail std.NotFound {} }
+        assert problem.cause == cause && !problem.said.contains("s3cret")
+    }
+}

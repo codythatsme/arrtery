@@ -106,7 +106,7 @@ Open that and set it up, as you would at home. Nothing in it is real. When it as
   or torrents    a Torznab site ${s.torznab.address}   key ${s.torznab.key}
                  qBittorrent ${s.qbittorrent.address}   name ${s.qbittorrent.name}   password ${s.qbittorrent.password}
   OpenSubtitles  ${s.opensubtitles.name}   password ${s.opensubtitles.password}
-More of this mock server: ./dev mock, and docs/mock-server.md. ./dev run --fresh begins again.
+Run ./dev mock --help for controls. ./dev run --fresh resets the sample library and settings.
 `)
   } else console.log('arrtery     is not built. Only the mock server is running.')
   console.log('Ctrl-C stops everything.')

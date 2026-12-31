@@ -1,0 +1,29 @@
+namespace doorbell
+
+pub fn parts() -> Vec<arrtery.Part> {
+    [arrtery.Part {
+        id: "doorbell", name: "Doorbell", role: .Notifier
+        about: "Speaks at your front door"
+        settings: [
+            arrtery.Setting { key: "address", label: "Address", needed: true, leads: true, help: "Such as http://192.0.2.44. On the back of the doorbell." }
+            arrtery.Setting { key: "key", label: "Key", input: .Secret, needed: true, help: "Doorbell app: Other programs" }
+        ]
+    }]
+}
+
+/// Lives for as long as the settings stay the same, so it may remember things between two messages.
+pub layer Doorbell(config: arrtery.PartConfig): arrtery.Notifier needs { arrtery.Web } {
+    fn tell(note: arrtery.Message) -> () fails { arrtery.Problem } {
+        let a = arrtery.Web.send(arrtery.WebRequest {
+            method: "POST", url: "${arrtery.address(config.setting("address"), "/say")}/say"
+            headers: [arrtery.Pair { key: "X-Key", value: config.setting("key") }, arrtery.Pair { key: "Content-Type", value: "text/plain" }]
+            body: std.bytes.of_str(note.subject), wait_ms: 10_000
+        })?
+        match a.status {
+            200 | 204 => {}
+            401 | 403 => fail arrtery.Problem { cause: .Login, said: "Doorbell rejects this key" }
+            404 => fail arrtery.Problem { cause: .Setup, said: "Not a doorbell. Check the address." }
+            _ => fail arrtery.Problem { cause: .Offline, said: "Doorbell error ${a.status}" }
+        }
+    }
+}

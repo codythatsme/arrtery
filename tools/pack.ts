@@ -127,7 +127,7 @@ Check access    ./arrtery status --json
 Explore         ./arrtery help --search subtitles
 Shell setup     ./arrtery completion bash  (also zsh and fish)
 Remote use      ./arrtery status --server https://media.example --json
-Guide           https://github.com/${repo}/blob/main/docs/cli.md
+Reference       https://github.com/${repo}/blob/main/docs/cli-reference.md
 
 https://github.com/${repo}
 `,

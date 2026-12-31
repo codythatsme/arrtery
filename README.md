@@ -6,7 +6,7 @@ arrtery manages a film and TV library on your own machine. It searches Usenet an
 
 ## Install
 
-> **Beta.** Most integrations have only been tested with [mock services](docs/mock-server.md). Keep a backup of your media.
+> **Beta.** Most integrations have only been tested with simulated services. Keep a backup of your media.
 
 The [installer](install.sh) downloads the [latest release](https://github.com/codythatsme/arrtery/releases/latest) for Linux (x86-64 or ARM64 with systemd) or macOS 15+ (Apple silicon).
 
@@ -22,11 +22,11 @@ arrtery start
 
 Open <http://localhost:4747> within an hour and create your account. arrtery runs in the background and starts automatically when you sign in.
 
-[Install and start in one command](docs/install.md#linux-and-macos) · [Headless Linux](docs/install.md#headless-linux) · [Docker](docs/install.md#docker)
+For a headless server, see `arrtery service install --help` or use the [Docker Compose example](docker/compose.yaml).
 
 ## Set up your library
 
-1. Choose your film and TV folders or [import from Sonarr, Radarr or Prowlarr](docs/import.md). Films require a [TMDB API key](https://www.themoviedb.org/settings/api).
+1. Choose your film and TV folders or import from Sonarr, Radarr or Prowlarr. Films require a [TMDB API key](https://www.themoviedb.org/settings/api).
 2. Connect Plex or Jellyfin if you want to track watch history.
 3. Add an indexer and a downloader, or configure them later in Settings.
 
@@ -35,12 +35,12 @@ Open <http://localhost:4747> within an hour and create your account. arrtery run
 | Usenet | Newznab | arrtery with a news server account, or SABnzbd |
 | Torrents | Torznab | qBittorrent or Transmission |
 
-To try arrtery alongside another library manager, turn on [Dry run](docs/install.md#beside-other-programs) during setup. arrtery searches your indexers and logs what it would download without changing your media.
+To try arrtery alongside another library manager, turn on **Dry run** during setup. arrtery searches your indexers and logs what it would download without changing your media.
 
-## Documentation
+## CLI
 
-- [Installation and troubleshooting](docs/install.md) · [Shared folders](docs/folders.md) · [HTTPS](docs/https.md) · [Backups](docs/backup.md)
-- [CLI guide](docs/cli.md) · [Command reference](docs/cli-reference.md) · [HTTP API](docs/api.md) · [Extensions](docs/extensions.md)
-- [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
+Run `arrtery` to browse commands or `arrtery help --search subtitles` to find one. Add `--help` for examples or `--help --json` for the command schema.
+
+[Command reference](docs/cli-reference.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
 
 Subtitles provided by [OpenSubtitles.com](https://opensubtitles.com). This product uses the TMDB API but is not endorsed or certified by TMDB.
