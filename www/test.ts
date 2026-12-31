@@ -18,6 +18,10 @@ const local = origin !== 'https://arrtery.test'
 if (local) assert.match(origin, /^http:\/\/(localhost|127\.0\.0\.1):\d+$/)
 const output = '../out/www'
 mkdirSync(output, { recursive: true })
+assert.deepEqual(readFileSync('dist/install.sh'), readFileSync('../install.sh'))
+const readme = readFileSync('../README.md', 'utf8')
+const commands = ['curl -fsSL https://arrtery.app/install.sh | sh', 'arrtery start']
+for (const command of commands) assert.ok(readme.includes('\n' + command + '\n'), 'Missing from README: ' + command)
 const browser = await chromium.launch({
   executablePath: process.env.ARRTERY_CHROME,
   args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'],
@@ -147,8 +151,10 @@ async function exercise(width: number, scripting: boolean) {
   }
   await fits(page)
   if (scripting) await accessible(page)
-  const terminals = await page.locator('.terminal').all()
-  assert.equal(terminals.length, 2)
+  const setup = page.locator('#beta')
+  assert.deepEqual(await setup.locator('.terminal pre code').allTextContents(), commands)
+  assert.equal(await setup.getByRole('link', { name: 'localhost:4747' }).getAttribute('href'), 'http://localhost:4747')
+  const terminals = await setup.locator('.terminal').all()
   for (const terminal of terminals) {
     const copy = terminal.locator('[data-bw-tap=copy]')
     if (scripting) {

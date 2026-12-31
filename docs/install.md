@@ -10,7 +10,7 @@ Run the [installer](../install.sh) on a machine that can access your media folde
 - macOS 15+ on Apple silicon, signed in to a desktop session
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh
+curl -fsSL https://arrtery.app/install.sh | sh
 arrtery start
 ```
 
@@ -21,7 +21,7 @@ The installer puts the executable in `~/.local/bin` and data lives in `~/.arrter
 You can also install and start in one command, even if the directory is missing from PATH.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh -s -- --start
+curl -fsSL https://arrtery.app/install.sh | sh -s -- --start
 ```
 
 ### Startup and shutdown
@@ -193,7 +193,7 @@ On some systems the very first line is `… no version information available (re
 
 ```sh
 arrtery service remove     # for a system service use sudo ~/.local/bin/arrtery service remove
-curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh -s -- --remove
+curl -fsSL https://arrtery.app/install.sh | sh -s -- --remove
 rm -r ~/.arrtery                        # everything it knew, and your keys. Your films stay
 ```
 
