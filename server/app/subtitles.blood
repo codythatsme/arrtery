@@ -110,7 +110,7 @@ priv fn set_title_languages(req: http.Request) -> http.Response needs { native.D
     done()
 }
 
-@derive(std.Json) priv struct OutlookSaid { priv files: u64, priv texts: u64, priv unseen: u64, priv per_day: Option<u64>, priv said: str }
+@derive(std.Json) priv struct OutlookSaid { priv linked_files: u64, priv files: u64, priv texts: u64, priv unseen: u64, priv per_day: Option<u64>, priv said: str }
 /// What it would mean to want these languages: how many files lack one, and how long that takes.
 priv fn outlook(req: http.Request) -> http.Response needs { native.Db, Roots, Now } fails { native.DbError, ApiError } {
     let q = asked_in(req)?
@@ -125,7 +125,7 @@ priv fn outlook(req: http.Request) -> http.Response needs { native.Db, Roots, No
     for c in sites { if store.allowance(c.id.n, now)? is .Some(a) { per_day = .Some((per_day ?? 0) + a.per_day) } }
     let o = store.opened_so_far()?
     let said = if files == 0 { "" } else if sites.is_empty() { "No subtitle source" } else { "Subtitle downloads · ${core.how_long(texts, per_day ?? 0)}" }
-    answer(OutlookSaid { files, texts, unseen: o.files.saturating_sub(o.opened), per_day, said })
+    answer(OutlookSaid { linked_files: o.files, files, texts, unseen: o.files.saturating_sub(o.opened), per_day, said })
 }
 
 // ---- what there is to choose from

@@ -292,6 +292,7 @@ export const Languages = z.object({
 export type Languages = z.infer<typeof Languages>
 
 export const Outlook = z.object({
+  linked_files: z.number(),
   files: z.number(),
   texts: z.number(),
   unseen: z.number(),
@@ -704,7 +705,15 @@ export const Request = z.object({
 })
 export type Request = z.infer<typeof Request>
 
-export const Requests = z.object({ requests: z.array(Request) })
+export const Requests = z.object({
+  requests: z.array(Request),
+  watchlist: z.object({
+    waiting: z.number(),
+    unclear: z.number(),
+    absent: z.number(),
+    next_lookup_at: z.number().nullable(),
+  }),
+})
 export type Requests = z.infer<typeof Requests>
 
 export const Playback = z.object({
@@ -885,6 +894,15 @@ export const Recognition = z.object({
   busy: z.boolean(),
   known: z.number(),
   of: z.number(),
+  by_root: z.array(
+    z.object({
+      root: z.string(),
+      linked: z.number(),
+      waiting: z.number(),
+      unresolved: z.number(),
+      ignored: z.number(),
+    }),
+  ),
   pending_titles: z.number(),
   left_s: z.number().nullable(),
   fresh: z.array(TitleRef),

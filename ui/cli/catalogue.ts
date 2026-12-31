@@ -358,10 +358,17 @@ command('settings quality set', 'PUT quality', 'Change only the quality fields y
 })
 command('settings languages show', 'GET languages', 'Inspect preferred audio and subtitles')
 command('settings languages outlook', 'GET languages/outlook', 'Estimate subtitle work and quota', {
-  options: [arg(languages[0]!), bool('foreign', 'Include foreign dialogue')],
+  options: [languages[0]!, bool('foreign', 'Include foreign dialogue')],
   example: '--subtitle en --subtitle nl',
+  notes:
+    'Uses saved languages unless you supply --subtitle. linked_files counts matched videos. unseen counts those still awaiting inspection. Check recognition show before interpreting a zero estimate.',
+  related: ['recognition show', 'settings languages show'],
 })
 command('settings languages set', 'PUT languages', 'Choose audio and subtitles', {
+  terms: 'Bazarr import profiles',
+  notes:
+    'For Bazarr, compare profiles and set the languages and subtitle preferences here. Configure subtitle providers separately in connections. There is no direct Bazarr import.',
+  related: ['settings languages show', 'settings languages outlook', 'connections types'],
   options: [
     ...languages,
     text('sound', 'Preferred audio code'),
@@ -731,6 +738,9 @@ command('tags remove', 'DELETE tags/:id', 'Remove a tag and its assignments', {
 command('recognition show', 'GET recognition', 'Inspect scanning progress, unresolved videos and blockers', {
   wait: 'Recognition is idle or blocked.',
   terms: 'scan match unidentified',
+  notes:
+    'Compare known with of, pending_titles, unclear and problem. by_root splits linked, waiting, unresolved and ignored videos by library. --wait also returns when work is blocked.',
+  related: ['questions list', 'health'],
 })
 command('recognition pause', 'POST recognition', 'Pause recognition', {
   action: 'stop',
@@ -842,6 +852,10 @@ command('subtitles reject', 'POST tracks/:id', 'Remove a wrong managed subtitle 
 
 command('requests list', 'GET requests', 'Browse requests and likely storage needs', {
   options: [pick('state', ['asked', 'approved', 'declined', 'all'], 'Defaults to asked')],
+  notes:
+    'The state filter applies to requests. watchlist counts unmatched items across states. waiting is awaiting a first lookup, unclear is awaiting another, absent was missing from the latest list. next_lookup_at is the earliest eligible lookup in Unix seconds.',
+  related: ['news', 'people requesters'],
+  terms: 'Plex watchlist approvals unresolved',
 })
 command('requests show', 'GET requests', 'Inspect one request in any state', { args: item })
 command('requests approve', 'POST requests/:id', 'Approve a request and any shared scope', {
@@ -856,7 +870,12 @@ command('requests decline', 'POST requests/:id', 'Decline a request', {
   action: 'decline',
   check: 'requests show',
 })
-command('people requesters', 'GET requesters', 'List requesters, origins and approval preferences')
+command('people requesters', 'GET requesters', 'List requesters, origins and approval preferences', {
+  terms: 'Pulsarr import Plex watchlist',
+  notes:
+    'For Pulsarr, connect plex.watchlist and compare each requester’s approval policy here. Existing Pulsarr decisions and policies are separate from arrtery.',
+  related: ['connections fields', 'people approval', 'requests list'],
+})
 command('people approval', 'PUT requesters/:id', 'Change a requester’s approval policy', {
   args: [...item, arg(pick('approve', ['ask', 'always'], 'Ask each time or approve automatically'))],
   read: 'requesters',
