@@ -17,6 +17,7 @@ priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -
     let choices = console.rows(console.at(input, "choices"))
     if choices.is_empty() || choices.len() > 3 { fail bad("choices","Choose one to three apps.") }
     let apps: Vec<str> = []
+    let has_sites = false
     for raw in choices {
         let links = console.rows(console.at(raw,"links"))
         let c = decode_form<ImportChoice>(console.put(raw,"links",console.array([])))?
@@ -80,6 +81,7 @@ priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -
         for link in links {
             let i = console.at(link,"index").as_u64() ?? { fail bad("links","Choose a connection index.") }
             let part = preview.links.get_view(i) ?? { fail bad("links","Choose a connection from this preview.") }
+            if part_of(part.part) is .Some(p) && p.role is .Source { has_sites = true }
             if selected.contains(i) { fail bad("links","Choose each connection once.") }
             selected.push(i)
             let addr = console.text(link,"address")
@@ -105,6 +107,9 @@ priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -
             ("paused_destinations",console.json(c.notifications)),
             ("relaxed",console.json(c.relaxed)), ("stop_future",console.json(c.stop_future))
         ]))
+    }
+    if has_sites {
+        explanation(mut out, "search_quota", "Arrtery can start contacting selected search sites directly as soon as you apply. Feeds and searches use the same account quota as Prowlarr. Defaults per host are ${arrtery.QUERIES_PER_HOUR} requests per hour and ${arrtery.QUERIES_PER_DAY} per day. Leave sites out if you need smaller limits and add them separately in Connections.")
     }
     out.deferred.push("Check credentials, folder conflicts and local edits when applying. Dry run stays on.")
     true

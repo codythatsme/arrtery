@@ -1120,6 +1120,23 @@ export const ImportPreview = z.object({
   ),
   block_notice: z.string(),
   conflicts: z.number(),
+  conflict_details: z.array(
+    z.object({
+      app: z.enum(['sonarr', 'radarr', 'prowlarr']),
+      kind: z.enum(['title', 'connection', 'notification', 'naming', 'retention']),
+      reason: z.enum([
+        'missing_identifiers',
+        'identifier_mismatch',
+        'local_changes',
+        'local_settings',
+        'already_configured',
+      ]),
+      source_id: z.number().nullable(),
+      index: z.number().nullable(),
+      local_id: z.number().nullable(),
+      fields: z.array(z.string()),
+    }),
+  ),
 })
 export type ImportPreview = z.infer<typeof ImportPreview>
 

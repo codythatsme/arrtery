@@ -21,23 +21,27 @@ pub struct ImportedNames {
 }
 
 /// Never overwrite a local choice, even if it arrived after the preview. Applying the same choice is harmless.
-priv fn import_names(mut tx: native.Tx, names: ImportedNames) -> u64 needs { native.Db } fails { native.DbError } {
-    let skipped: u64 = 0
+priv fn import_names(mut tx: native.Tx, names: ImportedNames) -> Vec<ImportConflict> needs { native.Db } fails { native.DbError } {
+    let skipped: Vec<ImportConflict> = []
     if names.films is .Some(f) {
         if (core.FileNaming { films: f.clone() }).invalid() != "" { fail garbled("film names") }
-        skipped += accept_names(mut tx, "film names", std.json.encode(f))?
+        if !accept_names(mut tx, "film names", std.json.encode(f))? {
+            skipped.push(ImportConflict { app: "radarr", kind: "naming", reason: "local_settings" })
+        }
     }
     if names.series is .Some(s) {
         if (core.FileNaming { series: s.clone() }).invalid() != "" { fail garbled("series names") }
-        skipped += accept_names(mut tx, "series names", std.json.encode(s))?
+        if !accept_names(mut tx, "series names", std.json.encode(s))? {
+            skipped.push(ImportConflict { app: "sonarr", kind: "naming", reason: "local_settings" })
+        }
     }
     skipped
 }
-priv fn accept_names(mut tx: native.Tx, key: str, value: str) -> u64 needs { native.Db } fails { native.DbError } {
+priv fn accept_names(mut tx: native.Tx, key: str, value: str) -> bool needs { native.Db } fails { native.DbError } {
     let rows = tx.column<str>(sql"SELECT value FROM setting WHERE name = $key")?
     if rows.is_empty() {
         set_within(mut tx, key, value)?
-        return 0
+        return true
     }
-    if rows[0] == value { 0 } else { 1 }
+    rows[0] == value
 }
