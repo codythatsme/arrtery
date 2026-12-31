@@ -56,3 +56,13 @@ test "days are read whatever the zone, and nonsense is no day" {
     // A zone nobody can read is Greenwich. A letter of two bytes across the cut once ended arrtery.
     for odd in ["+1é2", "-é00", "+aé0", "é", "+00000"] { assert moment("Thu, 24 Dec 2026 18:00:00 $odd") == 1_798_135_200 }
 }
+
+test "site pacing understands retry dates, seconds and API error responses" {
+    let now = moment("Thu, 24 Dec 2026 18:00:00 GMT")
+    let busy = arrtery.WebResponse { status: 429, headers: [arrtery.Pair { key: "retry-after", value: "Thu, 24 Dec 2026 20:00:00 GMT" }], body: [] }
+    assert rate_wait(busy, now) == 7_200
+    assert rate_wait(arrtery.WebResponse { headers: [], ..busy.clone() }, now) == 3_600
+    assert rate_wait(arrtery.WebResponse { status: 200, headers: [], body: b"<error code='500' description='Limit reached'/>" }, now) == 3_600
+    assert rate_wait(arrtery.WebResponse { status: 200, headers: [], body: b"<error code='101' description='Account suspended'/>" }, now) == 0
+    assert rate_wait(arrtery.WebResponse { status: 200, headers: [], body: b"<rss><channel/></rss>" }, now) == 0
+}

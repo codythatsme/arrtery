@@ -1250,7 +1250,8 @@ arrtery connections test [FIELD=VALUE…] [options]
 
 Check a form before saving it
 Access    Owner session or full key
-Effect    Contacts the provider. A notifier sends a test message. Saves nothing.
+Effect    Contacts the provider unless pausing a search site or changing only
+          its search controls. A notifier sends a test message. Saves nothing.
 
   FIELD=VALUE…              Public setting as FIELD=VALUE. Use .2 to .9 for
                             repeated groups.
@@ -1264,7 +1265,10 @@ Effect    Contacts the provider. A notifier sends a test message. Saves nothing.
   --if-revision REVISION    Require the revision returned by the previous read
 Choose exactly one of --part, --id
 Use connections fields PART --json for live choices. Keep a stored secret by
-  omitting it.
+  omitting it. For a shared indexer, check available quota first. Use
+  search_mode=paused to stop requests, feed for new releases only or all for
+  title searches too. Set hourly_limit and daily_limit to leave room for other
+  apps.
 
 Example   arrtery connections test --id 3 category=evenings
 Related   connections fields, connections show, connections add, connections set
@@ -2940,8 +2944,12 @@ Inspect connection, storage and backup problems
 Access    Owner session or API key, including read-only
 
   --check                   Exit 1 on any problem
+For each search site, traffic shows the mode, requests reserved by this server
+  in the last hour and 24 hours, effective limits and any retry time. Other apps
+  can use more of the account. Reading health never spends quota.
 
 Example   arrtery health
+Related   connections list, connections test
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -3092,8 +3100,11 @@ Access    Local operating-system user
   --port N                  Listen port. Defaults to ARRTERY_PORT or 4747. ·
                             1–65535
   --alive                   Only check that the server responds
+A passing check does not establish library coverage. Inspect recognition show
+  and questions list before declaring setup complete.
 
 Example   arrtery check
+Related   health, recognition show, questions list
 
 Common options
   --json                    Emit one JSON result and never prompt

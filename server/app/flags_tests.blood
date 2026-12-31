@@ -38,6 +38,9 @@ test "a development build keeps to this machine unless it is let out" {
     let s = given(["--home", "/data"], [("ARRTERY_MOCK", "http://127.0.0.1:4748"), ("ARRTERY_CLOCK_FILE", "/w/clock")], true)?
     assert s.address == http.LOOPBACK
     assert s.reach == .OnlyThisMachine
+    assert site_interval(s) < SITE_INTERVAL_NS
+    assert site_interval(Settings { reach: .Anywhere, ..s.clone() }) == SITE_INTERVAL_NS
+    assert site_interval(Settings { mock: "", ..s.clone() }) == SITE_INTERVAL_NS
     assert s.mock == "http://127.0.0.1:4748" && s.clock_file == "/w/clock" && s.room == 2_000
     assert given(["--home", "/data"], [("ARRTERY_MOCK", "http://127.0.0.1:4748"), ("ARRTERY_ROOM", "60")], true)?.room == 60 && given(["--home", "/data"], [("ARRTERY_ROOM", "60")], true)?.room == 0
     assert given(["--home", "/data"], [("ARRTERY_ALLOW_REAL", "1")], true)?.reach == .Anywhere
@@ -46,7 +49,7 @@ test "a development build keeps to this machine unless it is let out" {
 test "nothing in the environment turns the real one into a development build" {
     let s = given(["--home", "/data"], [("ARRTERY_MOCK", "http://127.0.0.1:4748"), ("ARRTERY_CLOCK_FILE", "/w/clock"), ("ARRTERY_ALLOW_REAL", "0"), ("ARRTERY_KEYLESS", "1"), ("ARRTERY_ROOM", "60"), ("ARRTERY_FAULTS", "/w/strings"), ("ARRTERY_TEST_CERTIFICATE", "/w/paper")], false)?
     assert s.mock.is_empty() && s.clock_file.is_empty() && s.room == 0 && s.faults.is_empty() && s.test_certificate.is_empty()
-    assert s.reach == .Anywhere && !s.development && !s.keyless
+    assert s.reach == .Anywhere && !s.development && !s.keyless && site_interval(s) == SITE_INTERVAL_NS
 }
 
 test "arrtery has a key of its own at OpenSubtitles, and people bring theirs for TMDB" {

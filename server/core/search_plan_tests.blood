@@ -13,16 +13,16 @@ test "something just asked for, or just aired, is looked for at once" {
     let e = a_unit(s, 1, .At { secs: JAN })
     let w: Vec<Request> = [a_request(s, .All, JAN - 90 * DAY)]
     let since = hunted_since(s, e, w) ?? 0
-    assert since == JAN && SearchRecord { unit: e.id }.due(since, 0) == JAN
+    assert since == JAN && SearchRecord { unit: e.id }.due(since, 0, .None) == JAN
     // Looks from before it came out do not make it wait now.
-    assert SearchRecord { unit: e.id, looked: JAN - DAY, tries: 40 }.due(since, 0) == JAN
+    assert SearchRecord { unit: e.id, looked: JAN - DAY, tries: 40 }.due(since, 0, .None) == JAN
     assert SearchRecord { unit: e.id, looked: JAN - DAY, tries: 40 }.after(since, 0, 0, JAN).tries == 1
 }
 test "what was worked out on paper is not looked for again, until something changes" {
     let h = SearchRecord { unit: u(7), looked: JAN, tries: 1, would: 5 * GIG, said: "arrtery would have asked." }
-    assert h.found_in_dry_run() && h.due(JAN - 1, 0) == NEVER
+    assert h.found_in_dry_run() && h.due(JAN - 1, 0, .None) == NEVER
     // Somebody asked anew, or likes something else.
-    assert h.due(JAN + 60, 0) == JAN + 60 && SearchRecord { looked: 0, ..h.clone() }.due(JAN - 1, 0) == JAN - 1 && !(SearchRecord { looked: 0, ..h.clone() }).found_in_dry_run()
+    assert h.due(JAN + 60, 0, .None) == JAN + 60 && SearchRecord { looked: 0, ..h.clone() }.due(JAN - 1, 0, .None) == JAN - 1 && !(SearchRecord { looked: 0, ..h.clone() }).found_in_dry_run()
     assert !h.after(JAN - 1, 3, 0, JAN + 60).found_in_dry_run()
     let s = a_show(1)
     let e = an_episode(s, 1, 1)
@@ -31,7 +31,7 @@ test "what was worked out on paper is not looked for again, until something chan
 }
 test "a look that somebody did not answer is no whole one" {
     let h = SearchRecord { unit: u(7) }.after(JAN, 0, 0, JAN)
-    assert h.due(JAN, 0) >= JAN + 600 && h.half_done().due(JAN, 0) <= JAN + 60
+    assert h.due(JAN, 0, .None) >= JAN + 600 && h.half_done().due(JAN, 0, .None) <= JAN + 60
     // Something was found, and why it will not do is known.
     let found = SearchRecord { found: 2, ..h }
     assert found.half_done() == found
@@ -42,7 +42,7 @@ test "the gaps grow from minutes to a week, and it never stops" {
     let gaps: Vec<u64> = []
     for _ in 0..200 {
         h = h.after(JAN, 0, 0, now)
-        let next = h.due(JAN, 0)
+        let next = h.due(JAN, 0, .None)
         assert next > now
         gaps.push(next - now)
         now = next
@@ -54,25 +54,25 @@ test "the gaps grow from minutes to a week, and it never stops" {
 test "a hundred units asked for together do not keep coming back together" {
     let at: Vec<u64> = []
     for n in 0..100 {
-        let next = SearchRecord { unit: u(n), looked: JAN, tries: 9 }.due(JAN - 1, 0)
+        let next = SearchRecord { unit: u(n), looked: JAN, tries: 9 }.due(JAN - 1, 0, .None)
         if !at.contains(next) { at.push(next) }
     }
     assert at.len() > 90
 }
 test "a download that came to nothing is a reason to look at once, and not again and again" {
     let h = SearchRecord { unit: u(1), looked: JAN, tries: 8 }
-    assert h.due(JAN - 1, JAN + 50) == JAN + 50
+    assert h.due(JAN - 1, JAN + 50, .None) == JAN + 50
     let again = h.after(JAN - 1, 2, 0, JAN + 60)
-    assert again.tries == 9 && again.due(JAN - 1, JAN + 50) > JAN + DAY
+    assert again.tries == 9 && again.due(JAN - 1, JAN + 50, .None) > JAN + DAY
 }
 test "a download that ends in the second it began in is noticed, once" {
     let ended: Vec<Tried> = [Tried { title: TitleId { n: 1 }, units: [u(1)], prints: ["a"], end: .Unplaced, at: JAN }]
     // The look at JAN led to it, and it ended before the second was over.
     let led = SearchRecord { unit: u(1) }.after(JAN - 1, 6, 0, look_done([], u(1), JAN))
-    assert led.looked == JAN && led.due(JAN - 1, failed_at(ended, u(1))) == JAN
+    assert led.looked == JAN && led.due(JAN - 1, failed_at(ended, u(1)), .None) == JAN
     // The next look knew that, so there is no reason for a third.
     let knew = led.after(JAN - 1, 6, 0, look_done(ended, u(1), JAN))
-    assert !failed_since(knew, failed_at(ended, u(1))) && knew.due(JAN - 1, failed_at(ended, u(1))) > JAN + 60
+    assert !failed_since(knew, failed_at(ended, u(1))) && knew.due(JAN - 1, failed_at(ended, u(1)), .None) > JAN + 60
 }
 
 test "what matters most goes first, and what does not fit is said to be due" {
@@ -99,7 +99,7 @@ test "a back catalogue leaves something of the day for tonight" {
     assert q.searches.len() == 1 && q.searches[0].units == [u(3001)]
     // "No limit", as some sites put it.
     let endless = SearchBudget { source: src(1), per_day: std.u64.MAX, used: 6, renews: JAN + 100 }
-    assert plan_seek(many, [endless], 99, JAN).searches.len() == 21
+    assert plan_seek(many, [endless.clone()], 99, JAN).searches.len() == 21
     assert plan_seek(many, [SearchBudget { used: std.u64.MAX - 1, ..endless }], 99, JAN).searches.len() == 1
     // A new day starts from nothing.
     let r = plan_seek(many, [SearchBudget { source: src(1), per_day: 8, used: 8, renews: JAN - 1 }], 99, JAN)
@@ -109,12 +109,12 @@ test "a source that is unwell or used up is left alone, and the others are asked
     let one: Vec<SearchTarget> = [a_search_target(1, 1, .Now)]
     let b: Vec<SearchBudget> = [SearchBudget { source: src(1), well: false }, SearchBudget { source: src(2), per_day: 5, used: 5, renews: JAN + 9 }, SearchBudget { source: src(3) }]
     assert plan_seek(one, b, 9, JAN).searches[0].sources == [src(3)]
-    assert plan_seek(one, [b[0]], 9, JAN).searches.is_empty()
+    assert plan_seek(one, [b[0].clone()], 9, JAN).searches.is_empty()
 }
 test "nothing due means nothing to do, and says when there will be" {
     let q = a_search_target(1, 1, .Soon)
     q.search_record = SearchRecord { unit: q.unit.id, looked: JAN, tries: 1 }
-    let due = q.search_record.due(q.since, 0)
+    let due = q.search_record.due(q.since, 0, q.unit.retry_group())
     let p = plan_seek([q.clone()], [SearchBudget { source: src(1) }], 9, JAN + 5)
     assert p.searches.is_empty() && p.next == .Some(due)
 }
@@ -134,7 +134,7 @@ test "whatever happens, no source is asked more than it allows in a day, and nob
                 today = 0
                 if now >= b.renews { break }
             }
-            let p = plan_seek(all, [b], t.uint_span(1, 5), now)
+            let p = plan_seek(all, [b.clone()], t.uint_span(1, 5), now)
             for s in p.searches {
                 today += s.queries.len()
                 b.used += s.queries.len()
@@ -173,4 +173,51 @@ test "a show that counts by the year is asked for by its day" {
     // Without a day its number is all there is.
     e.day = ""
     assert queries_for(s, e, false)[0].want == .Episode { season: 2026, episode: 243 }
+}
+
+test "site pacing keeps a season together when the first search finds no match" {
+    let all: Vec<SearchTarget> = []
+    for e in 1..=12 { all.push(a_search_target(9, e.to_u32(), .Whenever)) }
+    let sites: Vec<SearchBudget> = [SearchBudget { source: src(1) }, SearchBudget { source: src(2) }]
+    let first = plan_seek(all, sites, 2, JAN)
+    assert first.searches.len() == 1 && first.searches[0].units.len() == 12
+    for q in mut all { q.search_record = q.search_record.after(q.since, 0, 0, JAN) }
+    let s = all[0]
+    let when = s.search_record.due(s.since, 0, s.unit.retry_group())
+    assert when >= JAN + 600 && when <= JAN + 720
+    assert plan_seek(all, sites, 2, when - 1).searches.is_empty()
+    let next = plan_seek(all, sites, 2, when)
+    assert next.searches.len() == 1 && next.searches[0].units.len() == 12
+    assert next.searches[0].queries.len() == 1 && next.searches[0].queries[0].want == .Season { season: 9 }
+    assert an_episode(a_show(1), 9, 1).retry_group() != an_episode(a_show(1), 8, 1).retry_group()
+    assert an_episode(a_show(1), 9, 1).retry_group() != an_episode(a_show(2), 9, 1).retry_group()
+    assert a_unit(a_film(1), 1, .Unknown).retry_group() is .None
+}
+
+test "site pacing treats imported gaps as backfill and still prioritizes a personal request or a new release" {
+    let t = a_show(1)
+    let e = an_episode(t, 1, 1)
+    let gap = Request { key: "import/1/101", back: false, ..a_request(t, .One { unit: e.id }, JAN) }
+    let budget = SearchBudget { source: src(1), per_day: 100, used: 75, renews: JAN + DAY }
+    let priority = urgency(t, e, [gap.clone()], true, JAN)
+    assert priority == .Whenever && budget.left(priority, JAN) == 0
+    let mine = a_request(t, .One { unit: e.id }, JAN)
+    assert urgency(t, e, [gap.clone(), mine], false, JAN) == .Now
+    assert urgency(t, a_unit(t, 101, .At { secs: JAN - 600 }), [gap.clone()], false, JAN) == .Now
+    assert urgency(t, a_unit(t, 101, .Unknown), [gap.clone()], true, JAN) == .Whenever
+    let film = a_film(1)
+    assert urgency(film, a_unit(film, 101, .At { secs: JAN - 31 * DAY }), [gap], false, JAN) == .Whenever
+}
+
+test "site pacing keeps the last quarter of both rolling windows free even without an account quota" {
+    let many: Vec<SearchTarget> = []
+    for s in 1..=20 { many.push(a_search_target(s.to_u32(), 1, .Whenever)) }
+    let hour = SearchWindow { limit: 8, used: 4 }
+    let day = SearchWindow { limit: 20, used: 14 }
+    let b = SearchBudget { source: src(1), hour, day, opens: JAN + 80 }
+    let p = plan_seek(many, [b.clone()], 99, JAN)
+    assert p.searches.len() == 1 && p.next == .Some(JAN + 80)
+    assert plan_seek(many, [SearchBudget { day: SearchWindow {}, ..b.clone() }], 99, JAN).searches.len() == 2
+    for q in mut many { q.urgency = .Now }
+    assert plan_seek(many, [b], 99, JAN).searches.len() == 4
 }
