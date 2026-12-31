@@ -8,11 +8,14 @@ The [installer](install.md#commands) puts one `arrtery` executable on your machi
 
 ```sh
 arrtery                               # offline help
+arrtery start                         # start now and at login
 arrtery status --json                 # inspect the local server
 arrtery status --server https://media.example --json
 ```
 
-Start a server explicitly with `arrtery serve`. To lock it into [dry run](install.md#beside-other-programs), use `arrtery serve --only-look`. In Docker the default command starts the server. Use `docker exec arrtery arrtery status --json` for a second command.
+`arrtery start` registers a login service for your account and prints the local URL when the server responds. Run `arrtery service status` to inspect it or `arrtery service remove` to stop it and disable login startup.
+
+Use `arrtery serve` to run in the foreground. Both commands accept `--only-look` to lock [dry run](install.md#beside-other-programs) on. In Docker the default command starts the server. Use `docker exec arrtery arrtery status --json` for a second command.
 
 On an unclaimed installation run `arrtery setup owner Robin` within the first hour. On an existing one use `arrtery login Robin`. Both prompt privately in a terminal. They save a session for the selected server. `arrtery logout` ends that session.
 
@@ -47,8 +50,9 @@ arrtery   Find, organise and manage films and shows
 
 Usage     arrtery <command> [options]
 
-Start     status                 Check sign-in, setup and dry run
-          serve                  Start the server
+Start     start                  Run in the background and at login
+          serve                  Run in the foreground
+          status                 Check sign-in, setup and dry run
           login, logout, setup   Connect or finish setup
 
 Browse    overview, search, titles, tags, watching

@@ -19,16 +19,27 @@ When proposing a feature, describe how an agent would discover it, use it and ch
 
 ## One command
 
-You need macOS 15 or newer on Apple silicon, or Linux, with Node 22.18 or newer, curl, OpenSSL, unzip, xz and clang 16 or newer.
+To build from source on Linux or macOS 15+ (Apple silicon), install Node.js 22.18+, curl, OpenSSL, unzip, xz and Clang 16+. Linux also needs the libcurl development headers.
 
 ```sh
-./dev setup      # fetches the compilers, by version and checksum, and says what else is missing
-./dev run        # everything on http://localhost:4747, with a mock server around it. Nothing real is ever contacted
-./dev verify     # run the checks and end-to-end tests together
-./dev build      # what people download, in out/
+git clone https://github.com/codythatsme/arrtery.git
+cd arrtery
+./dev setup
+./dev build
+./install.sh --from out --start
 ```
 
-`./dev help` lists all commands.
+This installs the local build and starts it at <http://localhost:4747>. Omit `--start` to install just the CLI and server.
+
+For development, run `./dev setup` and choose one of the following commands instead of installing.
+
+```sh
+./dev run        # server with mock services and a sample library at http://localhost:4747
+./dev look       # UI with example data at http://localhost:4749
+./dev verify     # run the checks and end-to-end tests together
+```
+
+`./dev run` prints the sample folders and credentials. Press Ctrl+C to stop it. `./dev help` lists all commands.
 
 Pull requests run the checks, builds, unit tests and crash tests on Linux x86-64, Linux ARM64 and Apple silicon. To reproduce a job after setup, run `./dev verify` with its name (`checks`, `build`, `program`, `core`, `extensions` or `other`). On macOS the two jobs run `./dev verify extensions build` and `./dev verify core other program checks`. Use OpenSSL 3 from Homebrew for the signing tests. The website has its own `./dev www ci` check.
 
