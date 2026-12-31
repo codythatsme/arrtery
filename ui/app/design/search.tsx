@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from 'react'
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { Plus, ArrowRight } from 'lucide-react'
 import { Stack } from '.'
 import './search.css'
@@ -51,9 +51,22 @@ export function SearchPanel({
   )
 }
 
-export function ResultGroup({ title, children }: { title: string; children: ReactNode }) {
+export function ResultGroup({
+  title,
+  children,
+  focusIndex,
+}: {
+  title: string
+  children: ReactNode
+  focusIndex?: number
+}) {
+  const group = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (focusIndex !== undefined)
+      group.current?.querySelectorAll<HTMLElement>(':scope > :is(a, button)')[focusIndex]?.focus()
+  }, [focusIndex])
   return (
-    <section className="result-group">
+    <section className="result-group" ref={group}>
       <h3>{title}</h3>
       {children}
     </section>

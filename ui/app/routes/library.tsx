@@ -1,6 +1,5 @@
-import { createFileRoute, useLocation } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { createFileRoute } from '@tanstack/react-router'
+import { useRef } from 'react'
 import { usePages, useDebounced, useRead } from '../api/client'
 import {
   Link,
@@ -22,6 +21,7 @@ import { LibraryTools } from '../design/library'
 import { count } from '../format'
 import { Cover, StatusTag, statuses } from '../features/media'
 import { SearchTitles } from '../features/search'
+import { useVisitState } from '../features/visit'
 
 export const Route = createFileRoute('/library')({ component: Library })
 
@@ -39,17 +39,11 @@ const sorts = [
 ] as const
 
 function Library() {
-  // Restore this visit on Back without putting search text in the URL or browser storage.
-  const entry = useLocation({ select: (location) => location.state.__TSR_key })
-  const client = useQueryClient()
-  const key = ['library-view', entry]
-  const [view, setView] = useState(() => client.getQueryData<typeof defaults>(key) ?? defaults)
+  const [view, setView] = useVisitState(defaults)
   const { filter, kind, sort, status, selection, expanded } = view
   const input = useRef<HTMLInputElement>(null)
   function change(patch: Partial<typeof defaults>) {
-    const next = { ...view, ...patch }
-    setView(next)
-    client.setQueryData(key, next)
+    setView({ ...view, ...patch })
   }
 
   const tags = useRead('tags')

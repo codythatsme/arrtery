@@ -583,6 +583,7 @@ async function sheets({ page, context, goto, loc, button, shoot }) {
 }
 
 async function library({ page, loc, goto, button, see, shoot }) {
+  await page.clock.install()
   await page.setViewportSize({ width: 320, height: 640 })
   await goto('library')
   const title = loc('searchbox', 'Filter by title')
@@ -641,6 +642,8 @@ async function library({ page, loc, goto, button, see, shoot }) {
   assert.equal(await dialog.getByRole('searchbox').inputValue(), 'Moth Department')
   await loc('link', /The Moth Department/, dialog).click()
   await see('Add to library')
+  // The results cache can expire while someone reads about a show.
+  await page.clock.fastForward(6 * 60 * 1000)
   await page.goBack()
   await see('No matching titles')
   assert.equal(await title.inputValue(), 'Moth Department')
@@ -657,7 +660,7 @@ async function library({ page, loc, goto, button, see, shoot }) {
   assert.equal(await sort.inputValue(), '')
 }
 
-async function titleSearch({ page, goto, loc, see, button, section, shoot }) {
+async function titleSearch({ page, goto, loc, see, button, section, shoot, api }) {
   await goto('library')
   await page.keyboard.press('Control+k')
   const dialog = loc('dialog', 'Search')
@@ -679,6 +682,30 @@ async function titleSearch({ page, goto, loc, see, button, section, shoot }) {
   await local.and(page.locator(':focus')).waitFor()
   await page.keyboard.press('ArrowUp')
   await input.and(page.locator(':focus')).waitFor()
+
+  const sample = await api('titles')
+  let attempts = 0
+  await page.route('**/api/titles?words=pages*', (route) => {
+    const more = new URL(route.request().url()).searchParams.get('after') === 'more'
+    if (more && ++attempts === 1) return route.abort()
+    return route.fulfill({
+      json: {
+        ...sample,
+        total: 8,
+        next: more ? null : 'more',
+        titles: more ? sample.titles.slice(7, 8) : sample.titles.slice(0, 7),
+      },
+    })
+  })
+  await input.fill('pages')
+  await dialog.getByText('7 results loaded').waitFor()
+  await loc('button', 'Show more library matches', dialog).press('Enter')
+  await dialog.getByRole('link').nth(6).and(page.locator(':focus')).waitFor()
+  await button('Load more', dialog)
+  await dialog.getByText(/Library search failed/).waitFor()
+  await button('Try again', dialog)
+  await dialog.getByText('8 results loaded').waitFor()
+  assert.equal(attempts, 2)
 
   await page.setViewportSize({ width: 320, height: 568 })
   await input.fill('letters')
@@ -733,7 +760,22 @@ async function titleSearch({ page, goto, loc, see, button, section, shoot }) {
   await see(/Catalogue search failed/)
   assert.equal(await page.getByText('Searching catalogues…').count(), 0)
   await button('Try again')
-  await loc('link', /Salt and Satellites/).waitFor()
+  await loc('link', /Salt and Satellites/).click()
+  await loc('heading', 'Salt and Satellites').waitFor()
+  await page.goBack()
+  assert.equal(await add.inputValue(), 'Salt')
+  await page.route(
+    '**/api/find?words=Moth',
+    (route) =>
+      route.fulfill({
+        json: { looking: false, found: [], problem: { cause: 'offline', said: 'Try later.', until: null } },
+      }),
+    { times: 1 },
+  )
+  await add.fill('Moth')
+  await button('Try again')
+  await loc('button', 'Retrying…').waitFor()
+  await loc('link', /The Moth Department/).waitFor()
   await add.fill('鯨'.repeat(67))
   await see('Shorten the title to search catalogues.')
   assert.equal(await add.getAttribute('aria-invalid'), 'true')
@@ -744,11 +786,17 @@ async function titleSearch({ page, goto, loc, see, button, section, shoot }) {
   await button('Match manually', section(/Low.Tide.Radio/))
   const match = loc('dialog', 'Match download')
   await match.getByText(/Catalogue search failed/).waitFor()
+  await match.getByRole('searchbox').fill('Tide')
   await button(/Low Tide Radio.*Select/, match)
   await loc('button', 'Import episodes', match).waitFor()
   await button('Change title', match)
   await match.getByRole('searchbox').and(page.locator(':focus')).waitFor()
+  assert.equal(await match.getByRole('searchbox').inputValue(), 'Tide')
   assert.equal(await loc('button', 'Import episodes', match).count(), 0)
+  await page.keyboard.press('Escape')
+  await match.waitFor({ state: 'hidden' })
+  await button('Match manually', section(/Low.Tide.Radio/))
+  assert.equal(await match.getByRole('searchbox').inputValue(), 'Low Tide Radio')
 }
 
 async function titleActions({ page, goto, loc, see, button }) {

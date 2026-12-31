@@ -33,12 +33,15 @@ function revision(value: unknown) {
 }
 
 export function makeClient() {
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: { staleTime: 15000, retry: false, structuralSharing: false },
       mutations: { retry: false, gcTime: 0 },
     },
   })
+  // Only small form values live for the signed-in session. Results still expire normally.
+  client.setQueryDefaults(['visit'], { gcTime: Infinity })
+  return client
 }
 type Values = NonNullable<Parameters<typeof url>[1]>
 export class ApiFailure extends Error {
