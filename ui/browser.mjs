@@ -582,6 +582,81 @@ async function sheets({ page, context, goto, loc, button, shoot }) {
   await dialog.waitFor({ state: 'hidden' })
 }
 
+async function library({ page, loc, goto, button, see, shoot }) {
+  await page.setViewportSize({ width: 320, height: 640 })
+  await goto('library')
+  const title = loc('searchbox', 'Filter by title')
+  const type = loc('combobox', 'Type')
+  const status = loc('combobox', 'Status')
+  const sort = loc('combobox', 'Sort by')
+  const toggle = loc('button', 'Filter & sort')
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  assert.equal(await status.count(), 0)
+  await toggle.click()
+  await sort.selectOption('added')
+  await status.selectOption('suspect')
+  await see('1 title · 1 with files')
+  for (const width of [320, 390, 680, 801, 1041, 1152, 1280]) {
+    await page.setViewportSize({ width, height: 680 })
+    for (const control of [status, sort]) {
+      const room = await control.evaluate((select) => {
+        const style = getComputedStyle(select)
+        const context = document.createElement('canvas').getContext('2d')
+        context.font = style.font
+        const text = context.measureText(select.selectedOptions[0].text).width
+        return select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - text
+      })
+      assert.ok(room >= -1, 'Selected option clipped at ' + width + 'px')
+    }
+  }
+  await page.setViewportSize(phone)
+  await toggle.click()
+  await see('File unavailable · Recently added first')
+  await button('Clear filters')
+  await title.and(page.locator(':focus')).waitFor()
+  await toggle.click()
+  assert.equal(await sort.inputValue(), 'added')
+  assert.equal(await status.inputValue(), '')
+  await type.selectOption('show')
+  await loc('link', /The Night Gardeners/).waitFor()
+  await toggle.click()
+  await see('TV shows · Recently added first')
+  await shoot('phone-library-filtered')
+
+  // Back should return to this visit, including a deep scroll position.
+  const card = loc('link', /Paper Harbour/)
+  await card.scrollIntoViewIfNeeded()
+  const before = await page.evaluate(() => scrollY)
+  assert.ok(before > 0)
+  await card.click()
+  await loc('heading', 'Paper Harbour').waitFor()
+  await page.goBack()
+  await see('TV shows · Recently added first')
+  await page.waitForFunction((y) => Math.abs(scrollY - y) < 2, before)
+  await button('Clear filters')
+  await title.fill('Moth Department')
+  await see('No matching titles')
+  await button('Search catalogues')
+  const dialog = loc('dialog', 'Search catalogues')
+  assert.equal(await dialog.getByRole('searchbox').inputValue(), 'Moth Department')
+  await loc('link', /The Moth Department/, dialog).click()
+  await see('Add to library')
+  await page.goBack()
+  await see('No matching titles')
+  assert.equal(await title.inputValue(), 'Moth Department')
+  assert.equal(new URL(page.url()).search, '')
+
+  await page.route('**/api/titles?words=zzz*', (route) => route.abort(), { times: 1 })
+  await title.fill('zzz')
+  await loc('button', 'Try again').waitFor()
+  await button('Clear filters')
+  await loc('link', /The Lantern Keepers/).waitFor()
+  assert.equal(await title.inputValue(), '')
+  await goto('library')
+  await toggle.click()
+  assert.equal(await sort.inputValue(), '')
+}
+
 async function titleSearch({ page, goto, loc, see, button, section, shoot }) {
   await goto('library')
   await page.keyboard.press('Control+k')
@@ -1684,6 +1759,7 @@ const examplesOnly = {
   examples,
   navigation,
   titleSearch,
+  library,
   tags,
   introduction,
   setup,
@@ -1708,6 +1784,7 @@ try {
           'examples',
           'navigation',
           'titleSearch',
+          'library',
           'tags',
           'introduction',
           'setup',

@@ -154,7 +154,9 @@ export function Frame({
             trigger={
               <button className="search" aria-keyshortcuts="Control+K Meta+K">
                 <Search />
-                <span>Search films and shows</span>
+                <span>
+                  Search<span className="search-scope"> films and shows</span>
+                </span>
                 <kbd aria-hidden>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd>
               </button>
             }

@@ -314,6 +314,10 @@ export function useDraft<K extends keyof typeof forms>(
 export function useDebounced(value: string) {
   const [current, set] = useState(value)
   useEffect(() => {
+    if (!value.trim()) {
+      set('')
+      return
+    }
     const timer = setTimeout(() => set(value), 230)
     return () => clearTimeout(timer)
   }, [value])

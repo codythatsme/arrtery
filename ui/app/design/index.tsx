@@ -127,7 +127,7 @@ export function Grid({
   children,
   kind = 'pair',
 }: Content & {
-  kind?: 'pair' | 'posters' | 'tiles' | 'summary' | 'detail' | 'settings' | 'split' | 'filters'
+  kind?: 'pair' | 'posters' | 'tiles' | 'summary' | 'detail' | 'settings' | 'split'
 }) {
   return <div className={'grid ' + kind}>{children}</div>
 }
@@ -740,11 +740,20 @@ export function Disclosure({
 export function More({
   query,
 }: {
-  query: { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage: () => unknown }
+  query: {
+    hasNextPage: boolean
+    isFetching: boolean
+    isFetchingNextPage: boolean
+    fetchNextPage: () => unknown
+  }
 }) {
   return query.hasNextPage ? (
     <Row>
-      <Button onClick={() => query.fetchNextPage()} busy={query.isFetchingNextPage}>
+      <Button
+        onClick={() => query.fetchNextPage()}
+        disabled={query.isFetching}
+        busy={query.isFetchingNextPage}
+      >
         Load more
       </Button>
     </Row>

@@ -533,7 +533,12 @@ function Media() {
             ))}
           </List>
           <More
-            query={{ hasNextPage: !more, isFetchingNextPage: false, fetchNextPage: () => expand(true) }}
+            query={{
+              hasNextPage: !more,
+              isFetching: false,
+              isFetchingNextPage: false,
+              fetchNextPage: () => expand(true),
+            }}
           />
         </Stack>
       </Grid>
