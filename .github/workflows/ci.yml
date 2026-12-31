@@ -2,6 +2,7 @@ name: ci
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
   workflow_call:
     inputs:
@@ -18,40 +19,67 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # An unrelated label must not cancel verification on this revision.
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'ci:macos') && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   BLOOD_NO_VERDICT_CACHE: '1'
 
 jobs:
-  verify:
-    name: verify (${{ matrix.os }}, ${{ matrix.os == 'macos-15' && 'all' || matrix.suite }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(inputs.system == 'macos' && '["macos-15"]' || inputs.system == 'linux' && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15"]') }}
-        suite: [checks, build, program, core, extensions, other]
-        # Request one Apple silicon runner. Its build job runs all six suites.
-        exclude:
-          - {os: macos-15, suite: checks}
-          - {os: macos-15, suite: program}
-          - {os: macos-15, suite: core}
-          - {os: macos-15, suite: extensions}
-          - {os: macos-15, suite: other}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    env:
-      SUITE: ${{ matrix.suite }}
+  changes:
+    name: Check whether the PR needs macOS
+    if: >-
+      github.event_name == 'pull_request' && github.event.action != 'labeled' &&
+      !contains(github.event.pull_request.labels.*.name, 'ci:macos')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.paths.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-tags: ${{ matrix.suite == 'checks' || matrix.suite == 'build' }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          fetch-depth: 2
+          sparse-checkout: /tools/macos.ts
+          sparse-checkout-cone-mode: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.13.1'
           package-manager-cache: false
+      - name: Check the merged changes with the base branch's policy
+        id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$(git rev-parse HEAD^1)" != "$BASE" ]] || ! git diff --quiet "$BASE" HEAD -- tools/macos.ts; then
+            echo "The base or macOS policy changed. Requiring macOS."
+            macos=true
+          else
+            git show "$BASE:tools/macos.ts" > "$RUNNER_TEMP/macos.ts"
+            macos=$(node "$RUNNER_TEMP/macos.ts" "$BASE")
+          fi
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: verify (${{ matrix.os }}, ${{ matrix.suite }})
+    if: inputs.system != 'macos' && (github.event.action != 'labeled' || github.event.label.name == 'ci:macos')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        suite: [checks, build, program, core, extensions, other]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      SUITE: ${{ matrix.suite }}
+    steps: &verify
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-tags: ${{ matrix.suite == 'checks' || matrix.suite == 'build' }}
+      - *node
       - name: Toolchains and tools, by pinned version
         id: tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -192,10 +220,30 @@ jobs:
             out/e2e/
           retention-days: 7
 
-  # Branch protection requires both names. Either check must also block a merge on a macOS failure.
+  # Linux starts immediately. Only the Mac waits for the path decision.
+  macos:
+    name: verify (macos-15, all)
+    needs: changes
+    if: >-
+      !cancelled() && inputs.system != 'linux' &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci:macos') &&
+      needs.changes.outputs.macos != 'false'
+    strategy:
+      matrix:
+        os: [macos-15]
+        suite: [build]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      SUITE: ${{ matrix.suite }}
+    steps: *verify
+
+  # Branch protection requires both names. A missing Mac result needs an explicit reason.
   linux:
-    if: always() && inputs.system != 'macos'
-    needs: verify
+    if: >-
+      always() && inputs.system != 'macos' &&
+      (github.event.action != 'labeled' || github.event.label.name == 'ci:macos')
+    needs: [verify, changes, macos]
     strategy:
       fail-fast: false
       matrix:
@@ -203,11 +251,23 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
-      - name: Require every verify job across all platforms
+      - name: Require every selected platform
         env:
-          RESULT: ${{ needs.verify.result }}
+          LINUX: ${{ needs.verify.result }}
+          CHANGES: ${{ needs.changes.result }}
+          MACOS: ${{ needs.macos.result }}
+          LINUX_ONLY: >-
+            ${{ inputs.system == 'linux' ||
+            (github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.macos == 'false') }}
         run: |
-          if [ "$RESULT" != success ]; then
-            echo "::error::Both Linux checks report the combined result ($RESULT). See the verify jobs for the platform and suite that blocked this run."
+          echo "Linux: $LINUX. Change analysis: $CHANGES. macOS: $MACOS."
+          if [[ "$LINUX" != success || ( "$CHANGES" != success && "$CHANGES" != skipped ) ]]; then
+            echo "::error::Linux verification or change analysis did not succeed."
+            exit 1
+          fi
+          if [[ "$MACOS" == skipped && "$LINUX_ONLY" == true ]]; then
+            echo "macOS was outside the scope of this run."
+          elif [[ "$MACOS" != success ]]; then
+            echo "::error::Required macOS verification ended with $MACOS."
             exit 1
           fi
