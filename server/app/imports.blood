@@ -216,7 +216,7 @@ priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response 
         if choice.notifications.len() > MAX_NOTIFICATIONS { fail bad("notifications", "Choose destinations from this preview.") }
         for index in choice.notifications {
             let draft = slot.data.notifications.get_cloned(index) ?? { fail bad("notifications", "Choose a destination from this preview.") }
-            links.push(draft)
+            links.push(store.ImportConnection { app: slot.app.clone(), index, ..draft })
         }
         for selected in choice.links {
             let link = slot.data.links.get_cloned(selected.index) ?? { fail bad("links", "Choose a connection from this preview.") }
@@ -239,7 +239,7 @@ priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response 
             if links.any({ x => x.part == link.part && x.settings.lookup("address") == link.settings.lookup("address") && x.settings != link.settings }) {
                 fail bad("links", "Two different accounts use this address. Choose one.")
             }
-            links.push(link)
+            links.push(store.ImportConnection { app: slot.app.clone(), index: selected.index, ..link })
         }
     }
     let skipped = store.import_setup(titles, links, roots, Now.seconds(), activity, names, retention)? ?? { fail bad("root", "Setup or the folders changed. Check the folders again.") }
@@ -247,5 +247,5 @@ priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response 
     LibrarySignals.wake(.Reader)
     LibrarySignals.wake(.Painter)
     ChangeFeed.changed(["state", "connections", "titles", "tags", "blocklist", "requests", "overview", "quality", "naming", "cleanup"])
-    answer(ImportPreview { state: "applied", conflicts: skipped })
+    answer(ImportPreview { state: "applied", conflicts: skipped.len(), conflict_details: skipped })
 }

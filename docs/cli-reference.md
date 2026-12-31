@@ -2,6 +2,67 @@
 
 Generated from [the command catalogue](../ui/cli/catalogue.ts). Run `arrtery help --search WORDS` to find a task or add `--help --json` for its machine schema.
 
+## setup
+
+```text
+arrtery setup <command>
+
+Choose a command
+  import            Inspect and transfer another library during setup
+  owner             Claim an unowned server within an hour of startup
+  step              Choose the next setup page
+  finish            Finish setup and permanently close imports
+
+1. Run arrtery status --json. Use setup owner on an unclaimed server or login
+   for an existing owner. Pipe the password to --password-fd 0.
+
+2. Set library paths with settings folders set. On macOS, ask the user at the
+   server Mac to watch for a network volume permission prompt before opening a
+   share.
+
+3. Review setup import and connections before changing quality or languages.
+
+4. Check recognition show, questions list and health. Review pending imports
+   before setup finish permanently closes imports.
+
+Try  arrtery setup import --help
+```
+
+## setup import
+
+```text
+arrtery setup import <command>
+
+Choose a command
+  find              Find another app during setup
+  read              Read a private import preview
+  show              Check progress and inspect a preview
+  list              List import references for this session
+  draft             Write an editable document for selected imports
+  discard           Forget one preview or explicitly discard them all
+  apply             Apply reviewed imports while dry run is on
+
+1. Direct imports support Sonarr, Radarr and Prowlarr. For other apps, try
+   arrtery help --search APP to find the corresponding settings.
+
+2. Use read APP --address URL --secret-fd key=0 with the app’s API key on stdin.
+   For Sonarr or Radarr, include --history and --blocklist on that read if
+   needed.
+
+3. Use show REF --section summary --wait to check counts and block_notice. Use
+   list --verify to find ready read references, then draft them together.
+
+4. Arrtery contacts selected search sites directly and shares account quota with
+   Prowlarr. Leave sites out if you need to set lower limits before enabling
+   them.
+
+5. Edit the choices file, run apply --input FILE --preview, then supply the
+   listed --secret-fd bindings with --confirm. Applying consumes all pending
+   previews.
+
+Try  arrtery setup import find --help
+```
+
 ## status
 
 ```text
@@ -249,6 +310,7 @@ Review    Setup imports will close permanently.
 
 Example   arrtery setup finish --preview
 Check     arrtery status
+Related   setup import list, recognition show, questions list, health
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -273,9 +335,12 @@ Wait      Discovery or reading finishes.
                             from · Required
   --address ADDRESS         Host to check
   --wait                    Wait for completion until the deadline
+Discovery finds addresses only. Use setup import read with the app API key
+  before drafting.
 
 Example   arrtery setup import find sonarr
 Check     arrtery setup import list
+Related   setup import read
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -303,10 +368,15 @@ Wait      Discovery or reading finishes.
   --secret-fd FIELD=N…      Read the app key from key=N. Use key=0 for stdin. ·
                             Required
   --wait                    Wait for completion until the deadline
+Use the API key from the app’s general settings. Ask for history and blocks on
+  this read. For a large library, omit --wait and run setup import show REF
+  --section summary --wait. Each read or discovery replaces this app’s previous
+  preview.
 
 Example   arrtery setup import read sonarr --address http://localhost:8989 \
-            --secret-fd key=0 --wait
+            --secret-fd key=0
 Check     arrtery setup import list
+Related   setup import show, setup import draft
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -327,15 +397,18 @@ Effect    Read pending import
 Wait      The preview is ready or failed.
 
   REF                       Local reference from the previous step · Required
-  --section SECTION         titles, quality, links, omissions · Inspect one
-                            section
+  --section SECTION         summary, titles, blocks, quality, links, omissions ·
+                            Inspect one section
   --words WORDS             Match words in the name
   --missing-only            Only titles with missing releases
-  --page PAGE               Title page, starting at 1, 25 per page
-  --root DIR                Only titles under this original folder
+  --page PAGE               Titles or blocks, starting at 1, 25 per page
+  --root DIR                Filter titles, quality or blocks by original folder
   --wait                    Wait for completion until the deadline
+Summary shows counts, roots, history and block_notice. Check the notice even
+  when the block count is zero. For blocks, copy each one-based position into
+  choices[].blocks. Filtering and paging keep the original positions.
 
-Example   arrtery setup import show im4 --section titles --page 1
+Example   arrtery setup import show im4 --section summary --wait
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -350,11 +423,19 @@ Common options
 ```text
 arrtery setup import list [options]
 
-List local import references for this session
+List import references for this session
 Access    Owner session
+Effect    Inspect local references. Verification reads cached previews from
+          arrtery and forgets expired references.
 
+  --verify                  Check each reference against this server without
+                            contacting the source apps
+Use --verify before drafting. Only ready references with action read can be
+  drafted. A find result contains addresses only. Gone means read the app again.
+  Closed means setup finished. Local expiry times are Unix seconds.
 
-Example   arrtery setup import list
+Example   arrtery setup import list --verify
+Related   setup import show, setup import read
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -375,8 +456,12 @@ Effect    Write public choices to a new file
   REF…                      Local reference from the previous step · Required
   --out FILE                Write a new file without overwriting an existing one
                             · Required
+Edit the file to select links, notifications, missing titles, naming, history or
+  blocks. Link and notification indices start at 0. Block positions start at 1.
+  A source with no root needs an explicit selection.
 
 Example   arrtery setup import draft im4 --out choices.json
+Related   setup import show, setup import apply
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -416,19 +501,23 @@ arrtery setup import apply --input FILE [options]
 
 Apply reviewed imports while dry run is on
 Access    Owner session
-Review    Consumes previews and saves selected titles, monitoring, quality and
-          connections.
+Review    Consumes all pending previews for this session, including unselected
+          apps. Saves the selected settings and titles.
 
   --secret-fd FIELD=N…      Supply a private field on FIELD=N
   --preview                 Show effects without applying them
   --confirm REVIEW          Accept this exact preview using its review ID
-Run setup import draft first. For a private link use --secret-fd
-  links.CHOICE.INDEX.key=N with zero-based indices.
+Preview without credentials. For each non-null
+  data.effects[].links[].secret_field, pass --secret-fd links.CHOICE.INDEX.key=N
+  on confirmation. Both indices start at 0. Selected search sites can
+  immediately use shared quota. Leave them out to set smaller limits in
+  connections test first. Inspect data.conflict_details after applying.
 See --help --json for the full JSON input schema.
 
 Example   arrtery setup import apply --input choices.json --preview
 Check     arrtery status
-Related   setup import draft, settings dry-run on
+Related   setup import draft, connections test, activity list, blocklist list,
+          recognition show
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -481,6 +570,10 @@ Review    Changing an existing root, accepting a disk or overriding detection
 Do not combine --swap and --films
 Do not combine --swap and --tv
 Do not combine --swap and --clear
+When arrtery first opens a network share, macOS may ask for access to network
+  volumes even if Terminal can read the folder. Ask the user at the Mac running
+  arrtery to watch for the prompt and allow access to the intended share. After
+  a timeout, run arrtery settings folders show --json before retrying.
 
 Example   arrtery settings folders set --films /media/films --tv /media/tv \
             --preview
@@ -505,6 +598,9 @@ Browse folders on the server
 Access    Owner session or full key
 
   PATH                      Directory, default the configured media location
+When arrtery first opens a network share, macOS may ask for access to network
+  volumes even if Terminal can read the folder. Ask the user at the Mac running
+  arrtery to watch for the prompt and allow access to the intended share.
 
 Example   arrtery settings folders browse
 
@@ -528,6 +624,9 @@ Access    Owner session or full key
 
   PATH                      Parent folder · Required
   NAMES…                    Subfolder names · Required
+When arrtery first opens a network share, macOS may ask for access to network
+  volumes even if Terminal can read the folder. Ask the user at the Mac running
+  arrtery to watch for the prompt and allow access to the intended share.
 
 Example   arrtery settings folders create /media films tv
 Check     arrtery settings folders show
@@ -730,16 +829,19 @@ Common options
 ## settings languages outlook
 
 ```text
-arrtery settings languages outlook --subtitle SUBTITLE… [options]
+arrtery settings languages outlook [options]
 
 Estimate subtitle work and quota
 Access    Owner session or full key
 
   --subtitle SUBTITLE…      Subtitle language code in order, such as en or pt-br
-                            · Required
   --foreign BOOL            true or false · Include foreign dialogue
+Uses saved languages unless you supply --subtitle. linked_files counts matched
+  videos. unseen counts those still awaiting inspection. Check recognition show
+  before interpreting a zero estimate.
 
 Example   arrtery settings languages outlook --subtitle en --subtitle nl
+Related   recognition show, settings languages show
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -771,10 +873,14 @@ Access    Owner session or full key
   --if-revision REVISION    Require the revision returned by the previous read
 Do not combine --subtitle and --no-subtitles
 Do not combine --sound and --clear-sound
+For Bazarr, compare profiles and set the languages and subtitle preferences
+  here. Configure subtitle providers separately in connections. There is no
+  direct Bazarr import.
 
 Example   arrtery settings languages set --subtitle en --subtitle nl \
             --only-new true
 Check     arrtery settings languages show
+Related   settings languages show, settings languages outlook, connections types
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -1185,8 +1291,12 @@ Show this part’s current fields, choices and requirements
 Access    Owner session or full key
 
   PART                      Part identifier from connections types · Required
+Use sabnzbd for the downloader or plex.watchlist for Plex requests. A Sonarr or
+  Radarr import can also offer a downloader. Check the selected link and any
+  required credential before applying.
 
 Example   arrtery connections fields sabnzbd
+Related   connections types, connections test, setup import show
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -1250,7 +1360,8 @@ arrtery connections test [FIELD=VALUE…] [options]
 
 Check a form before saving it
 Access    Owner session or full key
-Effect    Contacts the provider. A notifier sends a test message. Saves nothing.
+Effect    Contacts the provider unless pausing a search site or changing only
+          its search controls. A notifier sends a test message. Saves nothing.
 
   FIELD=VALUE…              Public setting as FIELD=VALUE. Use .2 to .9 for
                             repeated groups.
@@ -1264,7 +1375,10 @@ Effect    Contacts the provider. A notifier sends a test message. Saves nothing.
   --if-revision REVISION    Require the revision returned by the previous read
 Choose exactly one of --part, --id
 Use connections fields PART --json for live choices. Keep a stored secret by
-  omitting it.
+  omitting it. For a shared indexer, check available quota first. Use
+  search_mode=paused to stop requests, feed for new releases only or all for
+  title searches too. Set hourly_limit and daily_limit to leave room for other
+  apps.
 
 Example   arrtery connections test --id 3 category=evenings
 Related   connections fields, connections show, connections add, connections set
@@ -1540,8 +1654,8 @@ Access    Owner session or API key, including read-only
                             fetching, filing, here, suspect · Filter by unit
                             state
   --sort SORT               name, added, year · Sort order, default name
-  --after CURSOR            Next cursor from the previous page with the same
-                            filters
+  --after CURSOR            Use data.next from the last page with the same
+                            filters. Stop at null.
 
 Example   arrtery titles list --status missing
 
@@ -1878,10 +1992,12 @@ Access    Owner session
   --q Q                     Search text
   --since N                 Unix time · Minimum 0
   --until N                 Unix time · Minimum 0
-  --before BEFORE           Next page cursor
+  --before BEFORE           Use data.next from the last page with the same
+                            filters. Stop at null.
   --limit N                 Page size · 1–200
 
-Example   arrtery activity list
+Example   arrtery activity list --source sonarr --limit 100
+Related   activity trace, blocklist list
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -1920,8 +2036,8 @@ Search blocked releases by name or reason
 Access    Owner session or full key
 
   --words WORDS             Match words in the name
-  --after CURSOR            Next cursor from the previous page with the same
-                            filters
+  --after CURSOR            Use data.next from the last page with the same
+                            filters. Stop at null.
 
 Example   arrtery blocklist list
 
@@ -2088,8 +2204,12 @@ Access    Owner session or full key
 Wait      Recognition is idle or blocked.
 
   --wait                    Wait for completion until the deadline
+Compare known with of, pending_titles, unclear and problem. by_root splits
+  linked, waiting, unresolved and ignored videos by library. --wait also returns
+  when work is blocked.
 
 Example   arrtery recognition show
+Related   questions list, health
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -2577,8 +2697,13 @@ Browse requests and likely storage needs
 Access    Owner session or full key
 
   --state STATE             asked, approved, declined, all · Defaults to asked
+The state filter applies to requests. watchlist counts unmatched items across
+  states. waiting is awaiting a first lookup, unclear is awaiting another,
+  absent was missing from the latest list. next_lookup_at is the earliest
+  eligible lookup in Unix seconds.
 
 Example   arrtery requests list
+Related   news, people requesters
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -2669,8 +2794,11 @@ arrtery people requesters [options]
 List requesters, origins and approval preferences
 Access    Owner session or full key
 
+For Pulsarr, connect plex.watchlist and compare each requester’s approval policy
+  here. Existing Pulsarr decisions and policies are separate from arrtery.
 
 Example   arrtery people requesters
+Related   connections fields, people approval, requests list
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -2850,8 +2978,8 @@ Access    Owner session or API key, including read-only
   --media-server MEDIA_SERVER  Media server ID
   --from N                  Unix time in seconds · Minimum 0
   --until N                 Unix time in seconds · Minimum 0
-  --after CURSOR            Next cursor from the previous page with the same
-                            filters
+  --after CURSOR            Use data.next from the last page with the same
+                            filters. Stop at null.
 
 Example   arrtery watching list
 
@@ -2916,8 +3044,8 @@ arrtery news [options]
 Read recent activity, newest first
 Access    Owner session or API key, including read-only
 
-  --after CURSOR            Next cursor from the previous page with the same
-                            filters
+  --after CURSOR            Use data.next from the last page with the same
+                            filters. Stop at null.
 
 Example   arrtery news
 
@@ -2940,8 +3068,12 @@ Inspect connection, storage and backup problems
 Access    Owner session or API key, including read-only
 
   --check                   Exit 1 on any problem
+For each search site, traffic shows the mode, requests reserved by this server
+  in the last hour and 24 hours, effective limits and any retry time. Other apps
+  can use more of the account. Reading health never spends quota.
 
 Example   arrtery health
+Related   connections list, connections test
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -3001,17 +3133,20 @@ arrtery start [options]
 Start arrtery in the background and at login
 Access    Local operating-system user
 Effect    Registers a systemd user service or macOS LaunchAgent that listens on
-          localhost.
+          localhost. Run without sudo.
 
   --home DIR                Data directory. Defaults to ARRTERY_HOME or
                             ~/.arrtery.
   --port N                  Listen port. Defaults to ARRTERY_PORT or 4747. ·
                             1–65535
   --only-look               Lock dry run on from startup
-Run without sudo. Use service status to inspect it and service remove to stop it
-  and disable login startup.
+When arrtery first opens a network share, macOS may ask for access to network
+  volumes even if Terminal can read the folder. Ask the user at the Mac running
+  arrtery to watch for the prompt and allow access to the intended share.
 
 Example   arrtery start
+Check     arrtery service status
+Related   service remove
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -3092,8 +3227,11 @@ Access    Local operating-system user
   --port N                  Listen port. Defaults to ARRTERY_PORT or 4747. ·
                             1–65535
   --alive                   Only check that the server responds
+A passing check does not establish library coverage. Inspect recognition show
+  and questions list before declaring setup complete.
 
 Example   arrtery check
+Related   health, recognition show, questions list
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -3194,6 +3332,9 @@ Review    Writes service files and enables automatic startup.
                             starting anything
   --preview                 Show effects without applying them
   --confirm REVIEW          Accept this exact preview using its review ID
+When arrtery first opens a network share, macOS may ask for access to network
+  volumes even if Terminal can read the folder. Ask the user at the Mac running
+  arrtery to watch for the prompt and allow access to the intended share.
 
 Example   arrtery service install --preview
 
@@ -3251,8 +3392,11 @@ Access    Local operating-system user
   --user USER               Linux service account
   --root DIR                Stage service files under this directory without
                             starting anything
+Exit 1 with check_failed includes the service state in error.details. A server
+  started with serve runs separately from the login service.
 
 Example   arrtery service status
+Related   status, check
 
 Common options
   --json                    Emit one JSON result and never prompt

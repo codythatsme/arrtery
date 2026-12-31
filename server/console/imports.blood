@@ -7,14 +7,26 @@ priv fn import_request(client: Client, body: std.json.Value) -> std.json.Value n
     reply.data
 }
 
-priv fn local_imports(client: Client) -> Vec<std.json.Value> needs { std.sys.Host, native.C } fails { Failure } {
+priv fn local_imports(client: Client, verify: bool = false, closed: bool = false) -> Vec<std.json.Value> needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let items: Vec<std.json.Value> = []
     for id in client.store.ids("im")? {
-        let item = client.store.pending("im",id) catch { e => {
+        let item = pending_reference(client.store,"im",id) catch { e => {
             if e.code == "gone" { continue }
             fail e
         } }
-        items.push(object([("app",at(item,"app")),("ref",string(id))]))
+        let state = "unchecked"
+        if verify && closed {
+            state = "closed"
+        } else if verify {
+            state = match (try consult(client,id,item.value)) {
+                .Ok(preview) => text(preview,"state")
+                .Err(e) => if e.code == "gone" { "gone" } else { fail e }
+            }
+        }
+        items.push(object([
+            ("app",at(item.value,"app")),("action",at(item.value,"action")),("ref",string(id)),("state",string(state)),
+            ("local_expires_at",number(item.expires))
+        ]))
     }
     items.sort_by({ (a:std.json.Value,b:std.json.Value) -> Ordering => text(a,"app").cmp(text(b,"app")) })
     items
@@ -56,7 +68,7 @@ priv fn read_import(c: Call, client: Client, mut ctx: Context) -> std.json.Value
         let _ = client.store.ready(true)?
         let first = import_request(client,body)?
         if text(first,"ticket").is_empty() || text(first,"state") != "reading" { fail malformed() }
-        id = client.store.keep("im",object([("app",c.get("app")),("ticket",at(first,"ticket"))]),3600)?
+        id = client.store.keep("im",object([("app",c.get("app")),("action",string(c.leaf.action)),("ticket",at(first,"ticket"))]),3600)?
         for old in previous { if text(old,"app") == c.word("app") { let _ = client.store.consume(text(old,"ref")) } }
         last = public_preview(first,id)
     }
@@ -84,23 +96,64 @@ priv fn read_import(c: Call, client: Client, mut ctx: Context) -> std.json.Value
 priv fn checked_preview(client: Client, id: str, mut apps: Vec<str>) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let item = client.store.pending("im",id)?
     let app = text(item,"app")
+    if text(item,"action") == "find" {
+        fail invalid("ref","$id is a discovery result. Run arrtery setup import read $app --help and use the reference from read.")
+    }
     if apps.contains(app) { fail invalid("ref","Choose just one preview per app.") }
     apps.push(app)
     let preview = consult(client,id,item)?
     available_import(preview)?
-    if text(preview,"state") != "ready" { fail problem("busy","This preview is still being read. Check it with setup import show --wait.") }
+    if text(preview,"state") != "ready" { fail problem("busy","This preview is still being read. Run arrtery setup import show $id --section summary --wait.") }
     put(preview,"ticket",at(item,"ticket"))
 }
 
 priv fn draft_imports(c: Call, client: Client) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let choices: Vec<std.json.Value> = []
+    let sources: Vec<std.json.Value> = []
     let apps: Vec<str> = []
     for arg in rows(c.get("ref")) {
         let id = value_text(arg)
-        choices.push(draft_for(id,checked_preview(client,id,mut apps)?))
+        let preview = checked_preview(client,id,mut apps)?
+        let choice = draft_for(id,preview)
+        let position = choices.len()
+        let links: Vec<std.json.Value> = []
+        for link in rows(at(preview,"links")) {
+            let index = links.len()
+            let info = put(select(link,["name","part","needs_key"]),"index",number(index))
+            links.push(put(info,"secret_field",string(link_field(position,index))))
+        }
+        sources.push(object([
+            ("choice",number(position)),("app",string(apps[position])),("ref",string(id)),
+            ("selection_required",boolean(text(choice,"root") == "")),("links",array(links))
+        ]))
+        choices.push(choice)
     }
     let doc = object([("choices",array(choices))])
-    save_file(c.word("out"),std.bytes.of_str("${doc.encode()}\n"))?
+    let saved = save_file(c.word("out"),std.bytes.of_str("${doc.encode()}\n"))?
+    put(saved,"sources",array(sources))
+}
+
+priv fn link_field(choice: u64, index: u64) -> str { "links.${choice}.${index}.key" }
+
+/// The link index is the position in the source preview, even when the
+/// owner selected only the last link. Only the field name is public.
+priv fn import_review(report: std.json.Value) -> std.json.Value {
+    let effects: Vec<std.json.Value> = []
+    let choice: u64 = 0
+    for effect in rows(at(report,"effects")) {
+        if text(effect,"kind") != "import" {
+            effects.push(effect.clone())
+            continue
+        }
+        let links: Vec<std.json.Value> = []
+        for link in rows(at(effect,"links")) {
+            let field = if yes(link,"replace_credential") { string(link_field(choice,count(link,"index"))) } else { std.json.Value.Null }
+            links.push(put(link,"secret_field",field))
+        }
+        effects.push(put(effect,"links",array(links)))
+        choice += 1
+    }
+    put(report,"effects",array(effects))
 }
 
 /// Keep descriptors unread through review. The fingerprint binds the choice
@@ -109,12 +162,19 @@ priv fn import_body(c: Call, client: Client) -> std.json.Value needs { digest.C,
     let apps: Vec<str> = []
     let choices: Vec<std.json.Value> = []
     let names: Vec<str> = []
+    let missing: Vec<str> = []
     for item in rows(c.get("secret-fd")) {
         let (name,_) = binding_for(item)?
         names.push(name)
     }
     for choice in rows(c.get("choices")) {
         let preview = checked_preview(client,text(choice,"ref"),mut apps)?
+        if text(choice,"root") == "" && at(choice,"links").len() == 0 && at(choice,"notifications").len() == 0 && !yes(choice,"naming") && !yes(choice,"history") {
+            let app = apps[choices.len()]
+            let error = invalid("choices","Nothing selected for $app at choices[${choices.len()}]. Choose a library, link, notification, naming or history, or remove this choice.")
+            error.details = object([("app",string(app)),("choice",number(choices.len()))])
+            fail error
+        }
         let offered = rows(at(preview,"links"))
         let links: Vec<std.json.Value> = []
         let selected: Vec<u64> = []
@@ -122,15 +182,21 @@ priv fn import_body(c: Call, client: Client) -> std.json.Value needs { digest.C,
             let i = count(link,"index")
             if i >= offered.len() || selected.contains(i) { fail invalid("links","Choose each connection index once from this preview.") }
             selected.push(i)
-            let name = "links.${choices.len()}.${i}.key"
+            let name = link_field(choices.len(),i)
             let needs_key = yes(offered[i],"needs_key") || text(link,"address") != ""
             let supplied = names.contains(name)
-            if needs_key && !supplied && !c.on("preview") { fail invalid("secret-fd","Provide --secret-fd $name=N for this connection.") }
+            if needs_key && !supplied && !c.on("preview") { missing.push(name.clone()) }
             names.retain({ k => k != name })
             links.push(object([("index",number(i)),("address",string(text(link,"address"))),("folder",string(text(link,"folder"))),("key",boolean(needs_key || supplied))]))
         }
         let source = put(omit(choice,["ref"]),"ticket",at(preview,"ticket"))
         choices.push(put(source,"links",array(links)))
+    }
+    if !missing.is_empty() {
+        let bindings = missing.map({ name => "--secret-fd $name=N" })
+        let error = invalid("secret-fd","Provide each missing credential on its own descriptor. Use ${std.text.join(bindings," ")}.")
+        error.details = object([("missing_fields",json(missing))])
+        fail error
     }
     if !names.is_empty() { fail invalid("secret-fd","Use links.CHOICE.INDEX.key=N for a selected connection.") }
     object([("action",string("apply")),("choices",array(choices))])
@@ -146,7 +212,7 @@ priv fn with_credentials(c: Call, body: std.json.Value) -> std.json.Value needs 
     for choice in rows(at(body,"choices")) {
         let links: Vec<std.json.Value> = []
         for link in rows(at(choice,"links")) {
-            let name = "links.${choices.len()}.${count(link,"index")}.key"
+            let name = link_field(choices.len(),count(link,"index"))
             let key = secrets.lookup(name) ?? ""
             links.push(put(link,"key",string(key)))
         }
@@ -159,7 +225,7 @@ priv fn imports(c: Call, client: Client, mut ctx: Context) -> std.json.Value nee
     if c.leaf.path == "setup import list" {
         let state = exchange(client,Wire { path:"state?observe=true" })?.data
         if text(state,"access") != "owner" { fail problem("signed_out","Sign in to list setup imports.") }
-        return object([("imports",array(local_imports(client)?))])
+        return object([("imports",array(local_imports(client,c.on("verify"),text(state,"setup") == "done")?))])
     }
     if c.leaf.path == "setup import draft" { return draft_imports(c,client)? }
     if c.leaf.action is "read" | "find" | "poll" { return read_import(c,client,mut ctx)? }
@@ -172,7 +238,7 @@ priv fn imports(c: Call, client: Client, mut ctx: Context) -> std.json.Value nee
         return public_preview(reply,id)
     }
     let req = request_for(c,import_body(c,client)?,"")?
-    if decision(c,client,mut req)? is .Some(report) { return report.clone() }
+    if decision(c,client,mut req)? is .Some(report) { return import_review(report) }
     req.body = with_credentials(c,req.body)?
     let result = exchange(client,req)?
     if c.has("confirm") { let _ = client.store.consume(c.word("confirm")) }

@@ -292,6 +292,7 @@ export const Languages = z.object({
 export type Languages = z.infer<typeof Languages>
 
 export const Outlook = z.object({
+  linked_files: z.number(),
   files: z.number(),
   texts: z.number(),
   unseen: z.number(),
@@ -349,12 +350,23 @@ export const Address = z.object({
 })
 export type Address = z.infer<typeof Address>
 
+export const SiteTraffic = z.object({
+  search_mode: z.enum(['all', 'feed', 'paused']),
+  hourly_used: z.number(),
+  hourly_limit: z.number(),
+  daily_used: z.number(),
+  daily_limit: z.number(),
+  retry_at: z.number().nullable(),
+  provider_limited: z.boolean(),
+})
+
 export const HealthOf = z.object({
   id: z.number(),
   part: z.string(),
   name: z.string(),
   role: Role,
   problem: Problem.nullable(),
+  traffic: SiteTraffic.nullable(),
 })
 export type HealthOf = z.infer<typeof HealthOf>
 
@@ -693,7 +705,15 @@ export const Request = z.object({
 })
 export type Request = z.infer<typeof Request>
 
-export const Requests = z.object({ requests: z.array(Request) })
+export const Requests = z.object({
+  requests: z.array(Request),
+  watchlist: z.object({
+    waiting: z.number(),
+    unclear: z.number(),
+    absent: z.number(),
+    next_lookup_at: z.number().nullable(),
+  }),
+})
 export type Requests = z.infer<typeof Requests>
 
 export const Playback = z.object({
@@ -874,6 +894,15 @@ export const Recognition = z.object({
   busy: z.boolean(),
   known: z.number(),
   of: z.number(),
+  by_root: z.array(
+    z.object({
+      root: z.string(),
+      linked: z.number(),
+      waiting: z.number(),
+      unresolved: z.number(),
+      ignored: z.number(),
+    }),
+  ),
   pending_titles: z.number(),
   left_s: z.number().nullable(),
   fresh: z.array(TitleRef),
@@ -1091,6 +1120,23 @@ export const ImportPreview = z.object({
   ),
   block_notice: z.string(),
   conflicts: z.number(),
+  conflict_details: z.array(
+    z.object({
+      app: z.enum(['sonarr', 'radarr', 'prowlarr']),
+      kind: z.enum(['title', 'connection', 'notification', 'naming', 'retention']),
+      reason: z.enum([
+        'missing_identifiers',
+        'identifier_mismatch',
+        'local_changes',
+        'local_settings',
+        'already_configured',
+      ]),
+      source_id: z.number().nullable(),
+      index: z.number().nullable(),
+      local_id: z.number().nullable(),
+      fields: z.array(z.string()),
+    }),
+  ),
 })
 export type ImportPreview = z.infer<typeof ImportPreview>
 

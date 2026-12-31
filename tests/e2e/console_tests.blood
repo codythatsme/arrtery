@@ -24,6 +24,9 @@ priv fn sign_in_terminal() needs { Effects } {
 
 priv fn terminal_owner() needs { Effects } {
     arrtery()
+    let unclaimed = result_of(["status"],"",0)
+    assert unclaimed.text("next/0/1") == "setup" && unclaimed.text("next/0/2") == "owner"
+    assert unclaimed.text("next/0").contains("\"--help\"")
     let made = result_of(["setup", "owner", "Robin", "--password-fd", "0"], "Hollow green house\n", 0)
     assert made.text("data/name") == "Robin"
     assert cli_data(["status"]).text("access") == "owner"
@@ -47,7 +50,9 @@ test "terminal signs in independently and reads through the protected API" { pro
     assert cli_data(["settings", "theme", "show"]).text("theme") == "system"
     assert cli_data(["connections", "fields", "sabnzbd"]).text("id") == "sabnzbd"
     let _ = cli_data(["logout"])
-    assert cli_data(["status"]).text("access") == "anonymous"
+    let signed_out = result_of(["status"],"",0)
+    assert signed_out.text("data/access") == "anonymous" && signed_out.text("next/0/1") == "login"
+    assert signed_out.text("next/0").contains("\"--help\"")
     assert result_of(["settings", "quality", "show"], "", 3).text("error/code") == "signed_out"
     let _ = result_of(["login", "Robin", "--password-fd", "0"], "Hollow green house\r\n", 0)
     assert cli_data(["status"]).text("access") == "owner"
@@ -159,9 +164,35 @@ test "terminal connections test once and save privately with a short-lived local
     let again = cli_data(["connections","test","--id",id.clone()])
     let kept = cli_data(["connections","set",id.clone(),"--tested",again.text("test/id")])
     assert kept.text("name") == "Park" && kept.is("settings/key/set")
+    let limit = cli_data(["connections","test","--id",id.clone(),"hourly_limit=10"])
+    let limited = cli_data(["connections","set",id.clone(),"--tested",limit.text("test/id")])
+    assert limited.text("settings/hourly_limit") == "10"
+    let clear = cli_data(["connections","test","--id",id.clone(),"--clear","hourly_limit"])
+    let dropping: Vec<str> = ["connections","set",id.clone(),"--tested",clear.text("test/id")]
+    assert result_of(dropping,"",6).text("error/code") == "review_required"
+    let cleared = cli_data(reviewed(dropping))
+    assert !cleared.has("settings/hourly_limit") && cleared.is("settings/key/set")
     let _ = cli_data(["connections","order",id.clone()])
     let _ = cli_data(reviewed(["connections","remove",id.clone()]))
     assert connected().is_empty()
+    assert_no_strangers()
+} }
+
+test "terminal can add a paused search site and inspect it without spending a request" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    let _ = choose_folders()
+    let args: Vec<str> = ["connections","test","--part","newznab","address=${address_of("newznab")}","search_mode=paused","hourly_limit=6","daily_limit=96","--secret-fd","key=0"]
+    let result = result_of(args,"${key_of("newznab").text("key")}\n",0).at("data")
+    assert result.text("said").contains("locally")
+    let add: Vec<str> = ["connections","add","newznab","--tested",result.text("test/id")]
+    let saved = cli_data(add)
+    assert saved.is("settings/key/set") && saved.text("settings/search_mode") == "paused"
+    let usage = cli_data(["health"]).at("connections/[id=${saved.text("id")}]/traffic")
+    assert usage.show("search_mode | hourly_used | hourly_limit | daily_used | daily_limit") == "paused | 0 | 6 | 0 | 96"
+    let health = command(["health"],"")
+    assert health.code == 0 && health.out.contains("paused  0/6 last hour  0/96 last 24h")
+    assert cli_data(["check"]).at("findings").encode().contains("paused")
+    assert asked("newznab","").is_empty()
     assert_no_strangers()
 } }
 

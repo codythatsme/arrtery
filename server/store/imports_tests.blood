@@ -10,9 +10,9 @@ test "import tracking keeps earlier seasons and exceptions off after catalogue c
             ImportedEpisode { episode: 3, day: "2024-01-03", ..ep.clone() }, ImportedEpisode { episode: 4, present: true, day: "2024-01-04", ..ep.clone() },
             ImportedEpisode { episode: 5, day: "2024-01-05", ..ep.clone() }
         ] }
-        let row = ImportTitle { name: new_show(), selection: .Some(s), choice: .Some(core.Choice { resolution: .P720, size: .Small }), allowed: ["720p"], hold: "" }
-        assert import_setup([row.clone()], [], [], NOW, [])? == .Some(0)
-        assert import_setup([row.clone()], [], [], NOW, [])? == .Some(1)
+        let row = ImportTitle { source_id: 83, name: new_show(), selection: .Some(s), choice: .Some(core.Choice { resolution: .P720, size: .Small }), allowed: ["720p"], hold: "" }
+        assert import_setup([row.clone()], [], [], NOW, [])? == .Some([])
+        assert import_setup([row.clone()], [], [], NOW, [])? == .Some([ImportConflict { app: "sonarr", kind: "title", reason: "local_changes", source_id: .Some(83), local_id: .Some(t.n) }])
         let episodes = a_list(["1x1 Old 2001-01-01", "1x2 Updated 2024-01-01", "22x1 Gap 2022-01-01", "22x2 Skip 2024-01-02", "22x3 Match 2024-01-03", "22x4 Have 2024-01-04", "22x5 Mismatch 2024-01-06"])?
         let _ = keep_facts(t, "tvmaze", a_show([], episodes), false, NOW)?
         episodes.append_move(a_list(["0x1 Extra 2024-02-01", "22x6 Late 2021-01-01", "23x1 New 2024-02-02"])?)
@@ -24,14 +24,31 @@ test "import tracking keeps earlier seasons and exceptions off after catalogue c
     } }
 }
 
+test "import identifies a skipped source title and its conflicting catalogue key without changing it" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let t = add_title(NewTitle { ids: pairs(["tvmaze 77","imdb tt1234567"]), ..new_show() }, NOW)?
+        let source = NewTitle { ids: pairs(["tvmaze 77","imdb tt7654321"]), ..new_show() }
+        let row = ImportTitle { source_id: 83, name: source, tags: ["Weekend"], selection: .None, choice: .None, allowed: [], hold: "" }
+        let missing = ImportTitle { source_id: 84, name: NewTitle { ids: [], ..new_show() }, ..row.clone() }
+        assert import_setup([row, missing], [], [], NOW)? == .Some([
+            ImportConflict { app: "sonarr", kind: "title", reason: "identifier_mismatch", source_id: .Some(83), local_id: .Some(t.n), fields: ["imdb"] },
+            ImportConflict { app: "sonarr", kind: "title", reason: "missing_identifiers", source_id: .Some(84) }
+        ])
+        assert tags()?.is_empty()
+        assert title_by_ids(.Show,pairs(["imdb tt7654321"]))?.is_none()
+        assert title_by_ids(.Show,pairs(["imdb tt1234567"]))? == .Some(t)
+    } }
+}
+
 test "import cannot replace a local request or use a changed folder" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
         let t = add_title(new_show(), NOW)?
-        let row = ImportTitle { name: new_show(), tags: ["Weekend"], selection: .None, choice: .None, allowed: [], hold: "Restricted source" }
+        let row = ImportTitle { source_id: 83, name: new_show(), tags: ["Weekend"], selection: .None, choice: .None, allowed: [], hold: "Restricted source" }
         assert import_setup([row.clone()], [], [arrtery.Pair { key: "tv", value: "elsewhere" }], NOW, [])? == .None
         assert monitor_title(t, .Season { season: 3 }, NOW)?
-        assert import_setup([row.clone()], [], [], NOW, [])? == .Some(1)
+        assert import_setup([row.clone()], [], [], NOW, [])? == .Some([ImportConflict { app: "sonarr", kind: "title", reason: "local_changes", source_id: .Some(83), local_id: .Some(t.n) }])
         assert tags()?.is_empty()
         let .Some(f) = title_record(t)? else { return assert false }
         assert f.title.hold.is_empty() && f.around.requests.len() == 1
@@ -49,7 +66,7 @@ test "activity history links existing titles by catalogue identity without repla
         let other = ImportedEvent { item: 8, ids: [], external_id: "instance:4", ..row.clone() }
         let conflict = ImportedEvent { item: 9, ids: pairs(["tvmaze 77", "tvmaze 79"]), external_id: "instance:5", ..row.clone() }
         let before = native.value<u64>(sql"SELECT count(*) FROM news")?
-        for _ in 0..2 { assert import_setup([], [], [], NOW, [row.clone(), other.clone(), conflict.clone()])? == .Some(0) }
+        for _ in 0..2 { assert import_setup([], [], [], NOW, [row.clone(), other.clone(), conflict.clone()])? == .Some([]) }
         let events = history(HistoryFilter { source: "sonarr" }, 50)?
         assert events.len() == 3 && events[0].title.is_none() && events[1].title.is_none() && events[2].title == .Some(t.n)
         assert events[2].said.contains(new_show().name) && with_name("Failed", "private?x=y") == "Failed"
@@ -64,13 +81,13 @@ test "file naming import is independent by kind and never overwrites later local
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
         let tv = ImportedNames { series: .Some(core.SeriesNames { season: "short" }) }
-        assert import_setup([], [], [], NOW, [], tv)? == .Some(0)
-        assert import_setup([], [], [], NOW, [], tv)? == .Some(0)
+        assert import_setup([], [], [], NOW, [], tv)? == .Some([])
+        assert import_setup([], [], [], NOW, [], tv)? == .Some([])
         let both = ImportedNames { series: .Some(core.SeriesNames {}), films: .Some(core.FilmNames { year: false }) }
-        assert import_setup([], [], [], NOW, [], both)? == .Some(1)
+        assert import_setup([], [], [], NOW, [], both)? == .Some([ImportConflict { app: "sonarr", kind: "naming", reason: "local_settings" }])
         assert naming()?.series.season == "short" && !naming()?.films.year
         set_naming(core.FileNaming {})?
-        assert import_setup([], [], [], NOW, [], tv)? == .Some(1)
+        assert import_setup([], [], [], NOW, [], tv)? == .Some([ImportConflict { app: "sonarr", kind: "naming", reason: "local_settings" }])
         assert naming()? == core.FileNaming {}
     } }
 }

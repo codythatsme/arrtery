@@ -642,6 +642,25 @@ async function recovery() {
     )
   }
 
+  intervene = (route, _req, res) => {
+    if (route === 'POST reviews') {
+      res.end(JSON.stringify({ ...generic(route), review: null }))
+      return true
+    }
+    if (route !== 'PUT folders') return false
+    res.destroy()
+    return true
+  }
+  const folder = await refuse('settings folders set', ['--tv', '/tv'], 9)
+  same(folder.error?.code, 'outcome_unknown', 'lost the uncertain folder write')
+  check(folder.error?.said.includes('network volumes'), 'missing macOS folder guidance')
+  same(
+    folder.next,
+    [['arrtery', 'settings', 'folders', 'show', '--server', target, '--json']],
+    'folder check',
+  )
+  same(occurred, ['GET folders', 'POST reviews', 'PUT folders'], 'repeated an uncertain folder change')
+
   let created = false
   intervene = (route, _req, res) => {
     if (route === 'POST reviews') {
@@ -717,11 +736,14 @@ try {
     'key=3',
     '--history',
     '--blocklist',
-    '--wait',
   ])
   await run('setup import list')
   if (read?.ref) {
+    await run('setup import show', [read.ref, '--section', 'summary', '--wait'])
+    await run('setup import list', ['--verify'])
     await run('setup import show', [read.ref, '--section', 'titles', '--page', '1'])
+    for (const section of ['quality', 'blocks', 'links', 'omissions'])
+      await run('setup import show', [read.ref, '--section', section])
     await run('setup import draft', [read.ref, '--out', 'choices.json'])
     const path = join(work, 'choices.json')
     const draft = JSON.parse(readFileSync(path, 'utf8'))

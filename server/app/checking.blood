@@ -168,7 +168,7 @@ priv fn check_backups(home: str, mut report: CheckReport) needs { native.Db, Now
 
 priv const CHECK_S: u64 = 20
 
-/// Asks each of them the question that Settings asks when somebody connects it.
+/// Check connections without sending a notification or spending any search allowance.
 priv fn check_connections(s: Settings, mut report: CheckReport) needs { digest.C, native.Db, native.Disk, arrtery.Web, arrtery.Tcp, DryRun, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { native.DbError } {
     let keys = keys_for(s.mock, s.keyless)
     provide { BundledKeys.These(keys), tvmaze.Pace.Shared, opensubtitles.Desk.Shared(keys.opensubtitles) } {
@@ -176,6 +176,15 @@ priv fn check_connections(s: Settings, mut report: CheckReport) needs { digest.C
             let name = c.connection.name.clone()
             let part = part_of(c.connection.part) ?? {
                 report.record(.Wrong, "$name: ${unknown(c.connection.part).said}")
+                continue
+            }
+            // This process opens a read-only snapshot. An independent probe would bypass the
+            // server's shared allowance. Report its last result without spending another request.
+            if part.role is .Source {
+                if arrtery.site_limits(c.settings).mode == .Paused { report.record(.Note, "$name: paused") }
+                else if c.connection.problem is .Some(x) { report.record(if x.cause is .Login | .Setup { .Wrong } else { .Note }, "$name: ${x.said}") }
+                else if c.connection.seen > 0 { report.record(.Fine, "$name: last saved check OK. No search sent.") }
+                else { report.record(.Note, "$name: no saved check yet. No search sent.") }
                 continue
             }
             if part.role is .Notifier {

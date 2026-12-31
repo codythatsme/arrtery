@@ -88,6 +88,20 @@ priv fn new_every(per_day: u64, awaited: bool) -> u64 {
     let least = if awaited { NEW_EVERY } else { NEW_AT_LEISURE }
     if per_day == 0 { least } else { std.num.max(least, 86_400 * 3 / per_day) }
 }
+/// Leave room for extra pages and connection tests, even if the provider says nothing about limits.
+priv fn feed_interval(limits: arrtery.SiteLimits, reported: u64, awaited: bool) -> u64 {
+    let daily = if reported == 0 { limits.daily } else { std.num.min(limits.daily, reported) }
+    std.num.max(new_every(daily, awaited), 3 * 3_600 / limits.hourly)
+}
+/// A poll can need capabilities and more than one page. If the host has only the end
+/// of its allowance left, wait for room before spending any of it on a partial result.
+priv fn room_for_feed(used: SiteUsage, limits: arrtery.SiteLimits) -> u64 {
+    site_ready_at(used, arrtery.SiteLimits {
+        hourly: std.num.max(1, limits.hourly.saturating_sub(2))
+        daily: std.num.max(1, limits.daily.saturating_sub(2))
+        ..limits
+    })
+}
 /// A question may take this long, and reading what is new, which can be ten pages, so long.
 priv const QUESTION_S: u64 = 60
 priv const NEW_S: u64 = 150
@@ -110,25 +124,31 @@ priv fn serve_source(c: store.SavedConnection, hidden: Vec<str>, development: bo
 priv fn serve_once(c: store.SavedConnection, hidden: Vec<str>) -> Option<u64> needs { Holding, arrtery.Source } fails { native.DbError } {
     let id = c.connection.id.n
     let .Some(now_is) = still_there(c)? else { return .None }
+    let now = Now.seconds()
+    let problem = now_is.connection.problem
+    // A restart can leave a site paused before its next feed is due. Publish
+    // that pause to health and the scheduler before accepting queued work.
+    if !(problem is .Some(p) && p.until > now) && too_dangerous(id)? is .Some(s) {
+        problem = .Some(s)
+        hear(c, problem, [])?
+    }
     if SourceQueues.next(id) is .Some(q) {
         // It has said until when it is no use to ask. Whoever asks all the same is counted for it, and some sites close
         // an account that does.
-        let known = now_is.connection.problem
-        SourceQueues.answer(q.0, if known is .Some(s) && s.until > Now.seconds() { .Problem { problem: s.clone() } } else { put_to(c, hidden, q.1)? })
+        SourceQueues.answer(q.0, if problem is .Some(s) && s.until > now { .Problem { problem: s.clone() } } else { put_to(c, hidden, q.1)? })
         return .Some(0)
     }
-    // Why it cannot be asked is known, and whoever minds connections finds out when it can again.
-    if now_is.connection.problem is .Some(_) { return .Some(60) }
-    let now = Now.seconds()
+    let limits = arrtery.site_limits(c.settings)
+    if limits.mode == .Paused { return .Some(60) }
+    if problem.is_some() && !CrashGuard.due(id, .Source, problem, Now.running(), now) { return .Some(60) }
     let s = store.source_state(id)?
-    let every = if s is .Some(x) { new_every(x.per_day, !store.sought()?.is_empty()) } else { 0 }
+    let every = if s is .Some(x) { feed_interval(limits, x.per_day, !store.sought()?.is_empty()) } else { 0 }
     let due = if s is .Some(x) && x.looked > 0 { x.looked + every } else { 0 }
     // Somebody may have set the clock back.
-    if now < due && due <= now + every { return .Some(std.num.min(due - now, 60)) }
-    if too_dangerous(id)? is .Some(x) {
-        hear(c, .Some(x), [])?
-        return .Some(60)
-    }
+    if problem.is_none() && now < due && due <= now + every { return .Some(std.num.min(due - now, 60)) }
+    let host = saved_host(c)
+    let next = room_for_feed(site_usage(host, now)?, shared_limits(host, limits, store.connections()?))
+    if next > now { return .Some(std.num.min(next - now, 60)) }
     let first = !(s is .Some(x) && x.looked > 0)
     Stopwatch.start(NEW_S)
     store.asking(id, VERSION, now)?
@@ -145,11 +165,9 @@ priv fn serve_once(c: store.SavedConnection, hidden: Vec<str>) -> Option<u64> ne
             store.keep_mark(id, p.more, now)?
             store.spent(id, 1, p.spent, now)?
             hear(c, .None, now_is.connection.hints)?
-            // It may have what nobody else had.
-            if first { store.look_again_since(0)? }
             OfferCache.came(p.offers.map({ o => Offered { source: c.connection.id, offer: o.clone(), at: now } }))
             TaskSignals.wake(SEEK_NOW)
-            if first { TaskSignals.wake(SEEK_LATER) }
+            if first || problem.is_some() { TaskSignals.wake(SEEK_LATER) }
         }
         .Err(x) => hear(c, .Some(hushed(x, hidden)), [])?
     }
@@ -158,7 +176,6 @@ priv fn serve_once(c: store.SavedConnection, hidden: Vec<str>) -> Option<u64> ne
 /// Puts one question to it, for whoever stands in the line.
 priv fn put_to(c: store.SavedConnection, hidden: Vec<str>, q: ToSource) -> FromSource needs { Holding, arrtery.Source } fails { native.DbError } {
     let id = c.connection.id.n
-    if too_dangerous(id)? is .Some(s) { return .Problem { problem: s } }
     Stopwatch.start(QUESTION_S)
     store.asking(id, VERSION, Now.seconds())?
     let spent: Option<arrtery.QueryQuota> = .None

@@ -184,11 +184,15 @@ test "numbers that come later and numbers that never come" { provide { TestEnv.S
     let _ = lists()
     lists_looked_at()
     assert requested_by("asked").is_empty()
+    let waiting_for_ids = get("/api/requests?state=asked")
+    assert waiting_for_ids.len("requests") == 0 && waiting_for_ids.num("watchlist/waiting") == 2
+    assert waiting_for_ids.num("watchlist/next_lookup_at") > 0
     let _ = mock_set("watchlist", "{who: imke, title: moth-department, nameless: false}")
     let _ = waiting(["imke.osei: The Moth Department"])
     // Whoever knows what exists knows the other one by its name.
     advance_clock("11m")
     let _ = waiting(["imke.osei: The Moth Department", "imke.osei: Grandmother Versus the Moon"])
+    assert get("/api/requests").is_null("watchlist/next_lookup_at")
 } }
 
 test "a list that cannot be read takes nothing back" { provide { TestEnv.Set } {

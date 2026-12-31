@@ -39,13 +39,18 @@ pub fn hunted_since(t: Title, u: Unit, requests: Vec<Request>) -> Option<u64> {
 pub fn failed_since(h: SearchRecord, failed_at: u64) -> bool { h.looked > 0 && failed_at >= h.looked }
 /// When a look counts as done that began at `now` and knew these. It is later than whatever it knew.
 pub fn look_done(tried: Vec<Tried>, unit: UnitId, now: u64) -> u64 { if failed_at(tried, unit) == now { now + 1 } else { now } }
+/// Episodes searched as a season should still be due together on the next pass.
+pub fn Unit.retry_group(u: Unit) -> Option<u64> {
+    let season = u.season()?
+    .Some(u.title.n ^ (season.to_u64() << 32))
+}
 /// When to look next. `failed_at`: when a download for it last came to nothing, for then there is a reason to look at once.
-pub fn SearchRecord.due(h: SearchRecord, since: u64, failed_at: u64) -> u64 {
+pub fn SearchRecord.due(h: SearchRecord, since: u64, failed_at: u64, group: Option<u64>) -> u64 {
     if h.looked == 0 || h.looked < since { return since }
     if failed_since(h, failed_at) { return failed_at }
     if h.found_in_dry_run() { return NEVER }
     let g = gap(std.num.max(h.tries, 1))
-    let next = h.looked + g + jitter(h.unit, h.tries, g / 5)
+    let next = h.looked + g + jitter(group ?? h.unit.n, h.tries, g / 5)
     if h.until > h.looked { std.num.min(next, h.until) } else { next }
 }
 /// When a download for the unit last came to nothing. 0: never.
@@ -66,32 +71,39 @@ pub fn SearchRecord.after(h: SearchRecord, since: u64, found: u32, asks: u32, no
 /// longer they are known for it by then, and asked again when it is over; when it was a moment, that is over soon.
 pub fn SearchRecord.half_done(h: SearchRecord) -> SearchRecord { if h.found == 0 && h.until == 0 { SearchRecord { until: h.looked + MOMENT, ..h.clone() } } else { h.clone() } }
 priv const MOMENT: u64 = 20
-/// A little later for each unit in its own way, always the same way, so that a hundred units asked for together do
-/// not come back together for ever.
+/// Spread separate seasons and films out the same way for every reader of the schedule.
 @overflow(wrap)
-priv fn jitter(u: UnitId, tries: u32, most: u64) -> u64 {
+priv fn jitter(key: u64, tries: u32, most: u64) -> u64 {
     if most == 0 { return 0 }
-    let x = u.n * 0x9E3779B97F4A7C15 + tries.to_u64() * 0xBF58476D1CE4E5B9
+    let x = key * 0x9E3779B97F4A7C15 + tries.to_u64() * 0xBF58476D1CE4E5B9
     let y = (x ^ (x >> 31)) * 0x94D049BB133111EB
     (y ^ (y >> 29)) % most
 }
 
-/// How much one source may still be asked today.
-@derive(Copy, Eq, Show) pub struct SearchBudget {
+/// A source can have an account quota and two rolling limits of our own.
+@derive(Copy, Eq, Show) pub struct SearchWindow { pub limit: u64 = 0, pub used: u64 = 0 }
+
+/// Keep a quarter of each allowance for releases and personal requests.
+pub fn SearchWindow.left(w: SearchWindow, u: arrtery.Urgency) -> u64 {
+    if w.limit == 0 { return std.u64.MAX }
+    let top = if u == .Whenever { std.num.min(w.limit, 1_000_000_000) * 3 / 4 } else { w.limit }
+    top.saturating_sub(w.used)
+}
+
+@derive(Eq, Show) pub struct SearchBudget {
     pub source: ConnectionId
-    pub per_day: u64 = 0                      // 0: as much as we like
+    pub per_day: u64 = 0                      // 0: the site has not said
     pub used: u64 = 0                         // since the day began
     pub renews: u64 = 0                       // when the next day begins
     pub well: bool = true                     // it can be asked at all
+    pub hour: SearchWindow = SearchWindow {}
+    pub day: SearchWindow = SearchWindow {}
+    pub opens: u64 = 0                        // when the next request drops out of a rolling window
 }
-/// A back catalogue may use most of a day and never all of it: something is kept for what is asked tonight.
 pub fn SearchBudget.left(b: SearchBudget, u: arrtery.Urgency, now: u64) -> u64 {
     if !b.well { return 0 }
-    if b.per_day == 0 { return std.u64.MAX }
-    let used = if b.renews <= now { 0 } else { b.used }
-    // Some sites say "no limit" with the largest number there is.
-    let top = if u == .Whenever { std.num.min(b.per_day, 1_000_000_000) * 3 / 4 } else { b.per_day }
-    top.saturating_sub(used)
+    let account = SearchWindow { limit: b.per_day, used: if b.renews <= now { 0 } else { b.used } }
+    std.num.min(account.left(u), std.num.min(b.hour.left(u), b.day.left(u)))
 }
 
 /// One unit that is wanted and not on its way.
@@ -112,7 +124,7 @@ pub fn plan_seek(all: Vec<SearchTarget>, budgets: Vec<SearchBudget>, most: u64, 
     let p = Plan {}
     let due: Vec<(u64, u64)> = []                  // which one, and when it was due
     for i in 0..all.len() {
-        let at = all[i].search_record.due(all[i].since, all[i].failed_at)
+        let at = all[i].search_record.due(all[i].since, all[i].failed_at, all[i].unit.retry_group())
         if at <= now { due.push((i, at)) } else { p.next = sooner(p.next, at) }
     }
     due.sort_by({ (a: (u64, u64), b: (u64, u64)) -> Ordering => {
@@ -142,11 +154,17 @@ pub fn plan_seek(all: Vec<SearchTarget>, budgets: Vec<SearchBudget>, most: u64, 
             if b.left(q.urgency, now) < queries.len() { continue }
             sources.push(b.source)
             b.used = if b.renews <= now { queries.len() } else { std.u64.saturating_add(b.used, queries.len()) }
+            b.hour.used = b.hour.used.saturating_add(queries.len())
+            b.day.used = b.day.used.saturating_add(queries.len())
             if b.renews <= now { b.renews = now + DAY }
         }
         if sources.is_empty() {
             // Nobody can be asked now. It stays due, and somebody will say so.
-            for b in budgets { if b.well && b.renews > now { p.next = sooner(p.next, b.renews) } }
+            for b in budgets {
+                if !b.well { continue }
+                if b.renews > now { p.next = sooner(p.next, b.renews) }
+                if b.opens > now { p.next = sooner(p.next, b.opens) }
+            }
             continue
         }
         p.searches.push(Search { title: q.title.id, units: mates.map({ i => all[i].unit.id }), urgency: q.urgency, queries, sources })

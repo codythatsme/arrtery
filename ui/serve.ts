@@ -91,7 +91,7 @@ export class MockServer {
   declare connected
   declare folders: Record<string, any>
   declare made: Record<string, any>
-  declare requests
+  declare requestPage
   declare naming
   declare quality
   declare languages
@@ -131,7 +131,7 @@ export class MockServer {
     this.connected = present(fresh) ? [] : example('connections.json').connections
     this.folders = example(present(fresh) ? 'folders.empty.json' : 'folders.json')
     this.made = {}
-    this.requests = example('requests.json').requests
+    this.requestPage = example('requests.json')
     this.naming = example('naming.json')
     this.quality = example('quality.json')
     this.languages = present(fresh)
@@ -289,7 +289,21 @@ export class MockServer {
       .filter(([k, f]) => present(f))
       .map(([k, f]) => ({ id: k, path: f.path, there: true, free_bytes: f.free_bytes, problem: null }))
     return {
-      connections: this.connected.map((c) => Object.fromEntries(kept.map((k) => [k, c[k]]))),
+      connections: this.connected.map((c) => ({
+        ...Object.fromEntries(kept.map((k) => [k, c[k]])),
+        traffic:
+          c.role === 'source'
+            ? {
+                search_mode: c.settings.search_mode || 'all',
+                hourly_limit: Number(c.settings.hourly_limit || 60),
+                daily_limit: Number(c.settings.daily_limit || 500),
+                hourly_used: 0,
+                daily_used: 0,
+                retry_at: null,
+                provider_limited: false,
+              }
+            : null,
+      })),
       roots,
       backups: Object.fromEntries(['last', 'problem'].map((k) => [k, this.backups[k]])),
     }
@@ -543,8 +557,10 @@ export class Handler {
         effects.push({ kind: 'close_imports', said: 'Finishing setup permanently closes imports.' })
       }
       if (op === 'POST setup/import') {
+        let hasSites = false
         for (const choice of data.choices) {
           const app = choice.ticket
+          if (app === 'prowlarr' && choice.links.length) hasSites = true
           const titles = w.imports[app].titles.filter((t) => t.root === choice.root)
           effects.push({
             kind: 'import',
@@ -565,6 +581,12 @@ export class Handler {
             held: titles
               .filter((t) => choice.quality && t.warnings && !contains(choice.relaxed, t.id))
               .map((t) => t.id),
+          })
+        }
+        if (hasSites) {
+          effects.push({
+            kind: 'search_quota',
+            said: 'Arrtery contacts the selected search sites directly and shares account quota with Prowlarr.',
           })
         }
         deferred.push('Check credentials, folder conflicts and local edits when applying. Dry run stays on.')
@@ -1077,11 +1099,11 @@ export class Handler {
       return this.json({ ...page, unit: integer(bits[1]), language: query.language ?? page.language })
     }
     if (compare(bits, ['languages', 'outlook']) === 0) {
-      const known = (query.subtitles ?? '').split(',')
+      const known = query.subtitles == null ? w.languages.subtitles : query.subtitles.split(',')
       return this.json(
         present(new Set(known).difference(new Set(['en', ''])))
           ? example('outlook.json')
-          : { files: 0, texts: 0, unseen: 0, per_day: 20, said: '' },
+          : { linked_files: w.recognition().known, files: 0, texts: 0, unseen: 0, per_day: 20, said: '' },
       )
     }
     if (bits[0] === 'tracks') {
@@ -1143,11 +1165,14 @@ export class Handler {
     }
     if (compare(bits, ['requests']) === 0) {
       return this.json({
-        requests: w.requests.filter((x) => !present(query.state ?? null) || x.state === query.state),
+        ...w.requestPage,
+        requests: w.requestPage.requests.filter(
+          (x) => !present(query.state ?? null) || x.state === query.state,
+        ),
       })
     }
     if (bits[0] === 'requests') {
-      for (const x of w.requests) {
+      for (const x of w.requestPage.requests) {
         if (String(x.id) === bits[1]) {
           x.state = ask.do === 'approve' ? 'approved' : 'declined'
         }

@@ -5,9 +5,14 @@ test "terminal local reports give machine results for checks backups restore and
     let version = cli_data(["version"])
     assert version.text("version") == get("/api/state").text("version")
     assert version.text("runtime/system") != "" && version.text("runtime/parts") != ""
-    let live = cli_data(["check","--alive"])
+    let answer = result_of(["check","--alive"],"",0)
+    assert answer.len("next") == 0
+    let live = answer.at("data")
     assert live.is("alive_only") && live.is("responding") && live.num("problems") == 0
-    let report = cli_data(["check"])
+    let checked = result_of(["check"],"",0)
+    let report = checked.at("data")
+    assert checked.text("next/0/1") == "recognition" && checked.text("next/0/2") == "show"
+    assert checked.text("next/0/3") == "--server" && checked.text("next/0/4") == report.text("server")
     assert report.text("home") == home() && !report.is("alive_only") && report.len("findings") > 1
 
     let copy = cli_data(["backup","${folder()}/quiet copy.db"])
@@ -31,7 +36,9 @@ test "terminal service reports describe staged files without starting the servic
     make_folder("arrtery-e2e-")
     let root = "${folder()}/units"
     let status = ["service","status","--root",root.clone()]
-    let first = result_of(status,"",1).at("error/details")
+    let absent = result_of(status,"",1).at("error")
+    assert absent.text("code") == "check_failed" && absent.text("said").contains("not installed")
+    let first = absent.at("details")
     assert !first.is("installed") && first.is_null("running")
     let made = cli_data(reviewed(["service","install","--root",root.clone()]))
     assert made.is("installed") && made.is("staged") && exists(made.text("file"))
@@ -39,4 +46,5 @@ test "terminal service reports describe staged files without starting the servic
     assert ready.is("installed") && ready.is_null("running") && ready.text("file") == made.text("file")
     let gone = cli_data(reviewed(["service","remove","--root",root]))
     assert gone.is("staged") && !gone.is("installed") && !exists(gone.text("file"))
+    assert result_of(status,"",1).at("error") == absent
 } }

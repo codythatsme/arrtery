@@ -19,6 +19,7 @@ namespace store
 }
 
 pub struct ImportTitle {
+    pub source_id: u64
     pub name: NewTitle
     pub tags: Vec<str> = []
     pub blocks: Vec<ReleaseBlock> = []
@@ -28,8 +29,23 @@ pub struct ImportTitle {
     pub hold: str
 }
 pub struct ImportRetention { pub root: str, pub days: u64 }
-pub struct ImportConnection { pub part: str, pub name: str, pub settings: Map<str, str>, pub draft: bool = false }
-@derive(sql.Row) priv struct SavedLink { priv name: str, priv settings: str }
+pub struct ImportConnection {
+    pub part: str, pub name: str, pub settings: Map<str, str>, pub draft: bool = false
+    pub app: str = "", pub index: u64 = 0
+}
+@derive(sql.Row) priv struct SavedLink { priv id: u64, priv name: str, priv settings: str }
+
+/// Enough to locate the source and the protected local choice. Never include a
+/// connection's settings, destination address, ticket or credential in this list.
+@derive(std.Json, Eq, Show) pub struct ImportConflict {
+    pub app: str
+    pub kind: str
+    pub reason: str
+    pub source_id: Option<u64> = .None
+    pub index: Option<u64> = .None
+    pub local_id: Option<u64> = .None
+    pub fields: Vec<str> = []
+}
 
 /// Only an actual release date can make an imported request. Estimates, unknown dates and renumbered episodes wait.
 priv fn episode_key(season: u32, episode: u32) -> u64 { season.to_u64() * 4_294_967_296 + episode.to_u64() }
@@ -77,7 +93,7 @@ pub fn follows_import(t: core.TitleId) -> bool needs { native.Db } fails { nativ
 }
 
 /// Recheck local edits while holding the writer. A later import never replaces a local request or custom choice.
-pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64, activity: Vec<ImportedEvent> = [], names: ImportedNames = ImportedNames {}, retention: Vec<ImportRetention> = []) -> Option<u64> needs { native.Db } fails { native.DbError } {
+pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64, activity: Vec<ImportedEvent> = [], names: ImportedNames = ImportedNames {}, retention: Vec<ImportRetention> = []) -> Option<Vec<ImportConflict>> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         if tx.value<u64>(sql"SELECT count(*) FROM setting WHERE name = 'setup' AND value = 'done'")? > 0 { return .None }
         for r in roots {
@@ -90,23 +106,27 @@ pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, root
             for root in roots { if root.key == item.root { included = true } }
             if !included || item.days == 0 || item.days > 3650 { continue }
             // This saves a number only. A local choice, including an explicit off, always wins.
-            if tx.run(sql"UPDATE root SET days = ${item.days}, cleanup_rev = 1 WHERE id = ${item.root} AND cleanup_rev = 0 AND recycle = 0 AND purge = 0")?.changed == 0 { skipped += 1 }
+            if tx.run(sql"UPDATE root SET days = ${item.days}, cleanup_rev = 1 WHERE id = ${item.root} AND cleanup_rev = 0 AND recycle = 0 AND purge = 0")?.changed == 0 {
+                skipped.push(ImportConflict { app: if item.root == "tv" { "sonarr" } else { "radarr" }, kind: "retention", reason: "local_settings" })
+            }
         }
         let ids: Vec<u64> = []
         for row in titles {
             let n = row.name
+            let app = if n.kind == .Show { "sonarr" } else { "radarr" }
             if n.ids.is_empty() {
-                skipped += 1
+                skipped.push(ImportConflict { app, kind: "title", source_id: .Some(row.source_id), reason: "missing_identifiers" })
                 continue
             }
             let found = titled_by(mut tx, n.kind, n.ids)?
             if found is .Some(t) {
-                let conflict = false
+                let fields: Vec<str> = []
                 for p in n.ids {
-                    if tx.value<u64>(sql"SELECT count(*) FROM ident i JOIN title t ON t.id = i.title WHERE t.kind = ${kind_word(n.kind)} AND i.key = ${p.key} AND ((i.title = ${t.n} AND i.value <> ${p.value}) OR (i.title <> ${t.n} AND i.value = ${p.value}))")? > 0 { conflict = true }
+                    if tx.value<u64>(sql"SELECT count(*) FROM ident i JOIN title t ON t.id = i.title WHERE t.kind = ${kind_word(n.kind)} AND i.key = ${p.key} AND ((i.title = ${t.n} AND i.value <> ${p.value}) OR (i.title <> ${t.n} AND i.value = ${p.value}))")? > 0 && !fields.contains(p.key) { fields.push(p.key.clone()) }
                 }
-                if conflict || tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = ${t.n} AND (removed IS NOT NULL OR selection IS NOT NULL OR resolution IS NOT NULL OR EXISTS (SELECT 1 FROM request WHERE title = ${t.n}) OR EXISTS (SELECT 1 FROM pick WHERE title = ${t.n}))")? > 0 {
-                    skipped += 1
+                if !fields.is_empty() || tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = ${t.n} AND (removed IS NOT NULL OR selection IS NOT NULL OR resolution IS NOT NULL OR EXISTS (SELECT 1 FROM request WHERE title = ${t.n}) OR EXISTS (SELECT 1 FROM pick WHERE title = ${t.n}))")? > 0 {
+                    let reason = if fields.is_empty() { "local_changes" } else { "identifier_mismatch" }
+                    skipped.push(ImportConflict { app, kind: "title", source_id: .Some(row.source_id), local_id: .Some(t.n), reason, fields })
                     continue
                 }
             }
@@ -126,11 +146,14 @@ pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, root
             for f in title_records_in(mut tx, .These { ids })? { refresh_selection(mut tx, f)? }
         }
         for link in links {
-            let exists = for row in tx.rows<SavedLink>(sql"SELECT name, settings FROM connection WHERE part = ${link.part}")? {
+            let exists = for row in tx.rows<SavedLink>(sql"SELECT id, name, settings FROM connection WHERE part = ${link.part}")? {
                 let kept = doc_of<Map<str, str>>(row.settings, "connection")?
                 let same = kept.contains("address") && kept.lookup("address") == link.settings.lookup("address")
                 if same || (link.draft && std.text.lower(row.name) == std.text.lower(link.name)) {
-                    if kept != link.settings || link.draft { skipped += 1 }
+                    if kept != link.settings || link.draft {
+                        let kind = if link.draft { "notification" } else { "connection" }
+                        skipped.push(ImportConflict { app: link.app.clone(), kind, reason: "already_configured", index: .Some(link.index), local_id: .Some(row.id) })
+                    }
                     break true
                 }
             } else { false }

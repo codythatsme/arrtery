@@ -112,6 +112,20 @@ priv fn format_value(value: std.json.Value, indent: str) -> str {
                         let part = at(item, key)
                         if !part.is_null() { detail.push("  ${safe(value_text(part))}${if key == "bytes" { " bytes" } else { "" }}") }
                     }
+                    if item.get_view("traffic").is_some() {
+                        let traffic = at(item,"traffic")
+                        if !traffic.is_null() {
+                            detail.push("  ${safe(text(traffic,"search_mode"))}  ${count(traffic,"hourly_used")}/${count(traffic,"hourly_limit")} last hour  ${count(traffic,"daily_used")}/${count(traffic,"daily_limit")} last 24h")
+                            if !at(traffic,"retry_at").is_null() {
+                                let why = if yes(traffic,"provider_limited") { "provider limit" } else { "local limit" }
+                                let at = count(traffic,"retry_at")
+                                let when = if at <= 9_223_372_036 { std.time.format_rfc3339(std.time.Timestamp { ns: at.to_i64() * 1_000_000_000 }) } else { "$at" }
+                                detail.push("  $why until $when")
+                            }
+                        }
+                        let problem = text(at(item,"problem"),"said")
+                        if problem != "" { detail.push("  ${safe(problem)}") }
+                    }
                     out.push("${safe(value_text(at(item, "id")))}  ${safe(text(item, "name"))}$detail")
                 } else { out.push("• ${format_value(item, "$indent  ")}") }
             }

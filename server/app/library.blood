@@ -629,8 +629,10 @@ priv fn recognition(home: str) -> http.Response needs { native.Db, store.TitleSu
     let new = looks.any({ l => l.swept == 0 && l.away == "" })
     // What could be looked up now, and when the first of the others can.
     let (ready, later): (bool, u64) = (false, 0)
+    let by_root: Vec<RootProgress> = []
     for r in roots {
         let p = store.progress(r.id)?
+        by_root.push(RootProgress { root: r.id.clone(), linked: p.files, waiting: p.waiting, unresolved: p.asked, ignored: p.left })
         known += p.files
         waiting += p.waiting
         asked += p.asked
@@ -684,7 +686,7 @@ priv fn recognition(home: str) -> http.Response needs { native.Db, store.TitleSu
     let of = known + waiting + asked
     let pending_titles = if first && busy && problem is .None { store.pending_titles(Now.seconds())? } else { 0 }
     answer(RecognitionSaid {
-        first: first && !roots.is_empty(), busy, known, of: std.num.max(of, d.met), pending_titles
+        first: first && !roots.is_empty(), busy, known, of: std.num.max(of, d.met), by_root, pending_titles
         left_s: if busy && pending_titles == 0 && !new && d.walking == 0 && d.each_ms > 0 { .Some(folders * d.each_ms / 1_000 + 1) } else { .None }
         fresh, more: store.count_asked()?.saturating_sub(unclear.len()), unclear, episodes, titles: store.asked_titles()?, odd, problem: problem_out(problem)
     })

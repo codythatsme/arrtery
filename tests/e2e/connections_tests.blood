@@ -398,10 +398,15 @@ test "somebody whose answers end arrtery is left alone, and not for good" { prov
     // Sites are asked one after the other, and a media server meanwhile.
     let (site, plex) = (connect("newznab", "{}"), connect("plex", "{}"))
     let good = connect("sabnzbd", "{}")
-    // Whoever is connected is asked for what is new at once. Killed in the middle of that, arrtery counts one more.
+    // A restart between feeds should not spend another request.
     let _ = expect_eventually("the site to be asked", 20) { => asked("newznab", "") }
     let _ = settles("the questions to the site", 1) { => "${times_asked("newznab")}" }
+    let initial = times_asked("newznab")
+    Server.restart_gently()
+    assert_never("another feed before it is due", 2) { => times_asked("newznab") > initial }
     Server.kill()
+    // The next feed is due. Interrupt it three times before it can save its mark.
+    advance_clock("4h")
     for s in ["newznab", "plex"] { trouble(s, "how: slow, seconds: 15") }
     for _ in 0..3 {
         let (a, b) = (times_asked("newznab"), times_asked("plex"))
@@ -524,6 +529,36 @@ test "a connection that breaks and mends, and open pages hear of it" { provide {
 } }
 /// How often a page was told, in one breath, to look at the connections and at how they are.
 priv fn tells_of_health(page: Page) -> u64 needs { Effects } { page.heard("changed").filter({ e => e.all("what").contains(json("connections")) && e.all("what").contains(json("health")) }).len() }
+
+test "a site can be paused without a call and health reports its allowance across a restart" { provide { TestEnv.Set } {
+    nothing_connected()
+    let id = connect("newznab", "{search_mode: paused, hourly_limit: 2, daily_limit: 4}")
+    let path = "connections/[id=$id]/traffic"
+    let address = quoted(address_of("newznab"))
+    let feed = json("{part: newznab, settings: {address: $address, search_mode: feed, hourly_limit: 2, daily_limit: 4}}")
+    let probe = try_out(feed.with("{id: $id}"))
+    assert probe.is("ok") && probe.text("said").contains("locally")
+    assert get("/api/health").at(path).show("search_mode | hourly_used | daily_used") == "paused | 0 | 0"
+    assert plain_page().text().contains("<small>Paused</small>")
+    assert times_asked("newznab") == 0
+    let edited = put("/api/connections/$id", feed.encode())
+    assert edited.is("settings/key/set")
+    let _ = expect_eventually("the capability check and new releases to count", 20) { => get("/api/health").num("$path/hourly_used") == 2 }
+    let usage = get("/api/health").at(path)
+    assert usage.show("search_mode | hourly_limit | daily_used | daily_limit | provider_limited") == "feed | 2 | 2 | 4 | false"
+    assert !usage.is_null("retry_at")
+    assert plain_page().text().contains("<small>New releases only</small>")
+    let _ = settles("all responses", 1) { => "${times_asked("newznab")}" }
+    let n = times_asked("newznab")
+    Server.restart_gently()
+    assert get("/api/health").at(path) == usage
+    assert !try_out(feed.with("{id: $id}")).is("ok")
+    let pause = json("{part: newznab, settings: {address: $address, search_mode: paused, hourly_limit: 2, daily_limit: 4}}")
+    assert try_out(pause.with("{id: $id}")).is("ok")
+    assert put("/api/connections/$id", pause.encode()).is("settings/key/set")
+    assert get("/api/health").at(path).text("search_mode") == "paused"
+    assert times_asked("newznab") == n
+} }
 
 /// Many allow a hundred questions a day.
 test "a site is not asked again and again" { provide { TestEnv.Set } {

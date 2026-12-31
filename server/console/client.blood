@@ -2,12 +2,59 @@
 /// the context even when a later stage fails.
 namespace console
 
+/// Preserve just the public filters for a read. Never carry over --input,
+/// login details or a descriptor.
+priv fn read_filters(c: Call, skip: str) -> Vec<str> {
+    let words: Vec<str> = []
+    for f in c.leaf.options {
+        if f.control || f.sensitive || f.name == skip || !c.has(f.name) { continue }
+        if f.kind == "switch" {
+            if c.on(f.name) { words.push("--${f.name}") }
+        } else {
+            words.push("--${f.name}=${c.word(f.name)}")
+        }
+    }
+    words
+}
+
+/// Downloads use "next" for upcoming jobs.
+priv fn next_page(c: Call, data: std.json.Value) -> Vec<str> {
+    let cursor = match c.leaf.path {
+        "activity list" => "before"
+        "titles list" | "watching list" | "news" | "blocklist list" => "after"
+        "setup import show" => if text(data,"section") is "titles" | "blocks" { "page" } else { return [] }
+        _ => return []
+    }
+    let next = at(data,"next")
+    if next.is_null() || value_text(next) == "" || value_text(next) == c.word(cursor) { return [] }
+    let words: Vec<str> = ["arrtery"]
+    words.append_move(c.leaf.path.split(" "))
+    if cursor == "page" { words.push(c.word("ref")) }
+    words.append_move(read_filters(c,cursor))
+    words.push("--$cursor=${value_text(next)}")
+    words
+}
+
 priv fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>> {
+    let page = next_page(c,data)
+    if !page.is_empty() {
+        if client.explicit { page.append_move(["--server",client.base.clone()]) }
+        page.push("--json")
+        return [page]
+    }
     let path = c.leaf.check.clone()
     let arg = ""
     match c.leaf.path {
         "status" => {
-            if !yes(data, "signed_in") { return [] }
+            if !yes(data, "signed_in") {
+                if data.is_null() { return [] }
+                let help = if text(data,"setup") == "owner" { "setup owner" } else { "login" }
+                let args: Vec<str> = ["arrtery"]
+                args.append_move(help.split(" "))
+                if client.explicit { args.append_move(["--server",client.base.clone()]) }
+                args.append_move(["--help","--json"])
+                return [args]
+            }
             path = match text(data, "setup") {
                 "folders" => "settings folders show"
                 "quality" => "settings quality show"
@@ -25,10 +72,21 @@ priv fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>
             arg = text(data,"ref")
         }
         "connections poll" => if !yes(data,"passed") { path = "connections poll" }
+        "settings languages outlook" => path = "recognition show"
+        "requests list" => if count(at(data,"watchlist"),"unclear") > 0 { path = "news" }
+        "setup import apply" => {
+            for row in rows(at(data,"conflict_details")) {
+                if text(row,"kind") == "title" && count(row,"local_id") > 0 {
+                    path = "titles show"
+                    arg = value_text(at(row,"local_id"))
+                    break
+                }
+            }
+        }
         "search" | "downloads offers" | "subtitles list" | "recognition show" | "settings updates show" => {
             if (c.on("wait") && data.is_null()) || yes(data,"looking") { path = c.leaf.path.clone() }
         }
-        "setup import find" | "setup import read" | "setup import show" => if text(data, "ref") != "" {
+        "setup import find" | "setup import read" | "setup import show" => if text(data, "ref") != "" && (c.leaf.action != "poll" || text(data,"state") == "reading") {
             path = "setup import show"
             arg = text(data, "ref")
         }
@@ -45,7 +103,10 @@ priv fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>
         if value.is_empty() || value.starts_with("-") { return [] }
         words.push(value)
     }
-    if path == c.leaf.path {
+    if path == "setup import show" {
+        if c.leaf.path == path { words.append_move(read_filters(c,"")) }
+        else if c.leaf.action == "read" { words.push("--section=summary") }
+    } else if path == c.leaf.path {
         for key in ["kind","language"] {
             if c.has(key) { words.append_move(["--$key",c.word(key)]) }
         }
@@ -56,11 +117,21 @@ priv fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>
     [words]
 }
 
+priv fn explain_wait(leaf: Leaf, e: Failure, expired: bool) -> Failure {
+    let detail = e.clone()
+    if leaf.path is "settings folders set" | "settings folders create" | "settings folders browse" {
+        if e.status == 0 && (e.code is "outcome_unknown" | "wait_timeout" || (expired && e.code == "unavailable")) {
+            detail.said.push(" ${leaf.notes}")
+        }
+    }
+    detail
+}
+
 pub fn remote(c: Call, env: std.sys.EnvMap, development: bool, mut ctx: Context) -> u8 needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let client = open_client(c, env, development, mut ctx)?
     if c.leaf.path == "events" { return events(c,client)? }
     ctx.next = following(c, client, .Null)
-    let data = perform(c, client, mut ctx)?
+    let data = perform(c, client, mut ctx) catch { e => fail explain_wait(c.leaf, e, client.remaining() == 0) }
     let model = if c.on("preview") { literal(report_text()) } else { literal(result_schema(c.leaf.path)) }
     if !model.is_object() || !shape(data,model) {
         if c.on("preview") || c.leaf.route.starts_with("GET ") || c.leaf.route == "client" { fail malformed() }

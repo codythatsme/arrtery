@@ -94,14 +94,19 @@ priv fn health_page(h: Health, build: BuildSaid, only: bool) -> http.Response {
     line_of(mut b, "Backups", if h.backups.last is .Some(at) { day_text(at / 86_400) } else { "No backups yet" }, h.backups.problem)
     b.raw_trusted("</ul><h2>Connections</h2><ul>")
     if h.connections.is_empty() { b.raw_trusted("<li>No connections</li>") }
-    for c in h.connections { line_of(mut b, c.name, "", c.problem) }
+    for c in h.connections {
+        let status = if c.traffic is .Some(t) {
+            match t.search_mode { "paused" => "Paused", "feed" => "New releases only", _ => "" }
+        } else { "" }
+        line_of(mut b, c.name, status, c.problem)
+    }
     b.raw_trusted("</ul><h2>About</h2>")
     b.element("p", [("class", "soft")], "arrtery $VERSION${if build.commit is .Some(c) { ", made from ${arrtery.cut(c, 0, 12)}" } else { "" }}. ${build.system}. ${build.parts}.")
     b.raw_trusted("<form method=\"post\" action=\"plain\"><input type=\"hidden\" name=\"leave\" value=\"yes\"><button class=\"quiet\">Sign out</button></form>")
     page(200, (move b).finish())
 }
 
-priv fn plain_page(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, DryRun, Roots } fails { native.DbError } {
+priv fn plain_page(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, DryRun, Roots, Now } fails { native.DbError } {
     if caller is .Some(_) { health_page(health_now()?, build, DryRun.only()) } else { door_page(200, store.setup()?, "", "") }
 }
 

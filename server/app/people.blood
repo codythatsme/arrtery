@@ -78,7 +78,7 @@ priv fn people_answers(route: u32, req: http.Request) -> Option<http.Response> n
 }
 @derive(std.Json, Eq, Show) priv struct PeopleSaid { priv people: Vec<ViewerSaid> }
 @derive(std.Json, Eq, Show) priv struct ViewerSaid { priv id: u64, priv name: str, priv plays: u64, priv minutes: u64, priv last: u64 }
-@derive(std.Json, Eq, Show) priv struct RequestsSaid { priv requests: Vec<RequestSaid> }
+@derive(std.Json, Eq, Show) priv struct RequestsSaid { priv requests: Vec<RequestSaid>, priv watchlist: store.WatchlistPending }
 @derive(std.Json, Eq, Show) priv struct RequestSaid { priv id: u64, priv who: PersonSaid, priv title: TitleRef, priv part: str, priv label: Option<str>, priv about: str, priv much: Option<str>, priv about_bytes: Option<u64>, priv at: u64, priv state: str }
 @derive(std.Json, Eq, Show) priv struct RequestersSaid { priv requesters: Vec<RequesterSaid> }
 @derive(std.Json, Eq, Show) priv struct RequesterSaid { priv id: u64, priv name: str, priv through: str, priv approve: str, priv asked: u64 }
@@ -201,7 +201,7 @@ priv fn requests(req: http.Request) -> http.Response needs { native.Db, Now } fa
         let bytes = core.likely_bytes(f.title, f.units.filter({ u => own.covers(f.title, u) }), f.around.files, quality.of(f.title.name.kind, f.title.choice), now)
         out.push(RequestSaid { id: w.id, who: PersonSaid { id: w.who, name: w.name.clone() }, title: ref_of(c), part: piece_said(w.part), label: piece_label(f, own), about: f.title.about.clone(), much: how_long(f, own, now), about_bytes: if bytes > 0 { .Some(bytes) } else { .None }, at: w.at, state: w.answer.clone() })
     }
-    answer(RequestsSaid { requests: out })
+    answer(RequestsSaid { requests: out, watchlist: store.watchlist_pending()? })
 }
 
 /// What a yes comes to: "19 seasons, 456 episodes", or when a film can be watched at home, if it cannot yet.

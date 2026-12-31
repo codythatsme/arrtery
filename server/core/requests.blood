@@ -71,9 +71,17 @@ priv fn is_asked(t: Title, u: Unit, requests: Vec<Request>) -> bool {
 pub fn urgency(t: Title, u: Unit, requests: Vec<Request>, among_first: bool, now: u64) -> arrtery.Urgency {
     let .Some(since) = wanted_since(t, u, requests) else { return .Whenever }
     let asked_ago = now.saturating_sub(since)
-    let out_ago = if out_at(t, u) is .Some(at) { now.saturating_sub(at) } else { 0 }
-    let by_name = requests.any({ w => w.answer == .Approved && w.at == since && w.of is .One { unit } && w.covers(t, u) })
+    let out_ago = if out_at(t, u) is .Some(at) { now.saturating_sub(at) } else { std.u64.MAX }
     if out_ago < 2 * DAY { return .Now }
+    // Imported tracking records the time the library was copied. A missing episode from that
+    // list can wait, even in the first season. A fresh personal request still comes first.
+    let (personal, by_name) = (false, false)
+    for w in requests {
+        if w.at != since || w.answer != .Approved || w.key.starts_with("import/") || !w.covers(t, u) { continue }
+        personal = true
+        if w.of is .One { unit } { by_name = true }
+    }
+    if !personal { return .Whenever }
     if asked_ago < DAY && (t.name.kind == .Film || by_name || among_first) { return .Now }
     if asked_ago < 7 * DAY || out_ago < 14 * DAY { return .Soon }
     .Whenever

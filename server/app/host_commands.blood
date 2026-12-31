@@ -65,6 +65,10 @@ pub fn start(development: bool) -> u8 needs { digest.C, crypto.Crypto, std.sys.H
 
 priv struct LocalResult { priv data: std.json.Value, priv status: u8 = 0 }
 
+priv fn startup_notice(leaf: console.Leaf, manager: ServiceManager, staged: bool) -> str {
+    if manager == .Launchd && !staged && leaf.path is "start" | "service install" { leaf.notes.clone() } else { "" }
+}
+
 priv fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, mut ctx: console.Context) -> u8 needs { digest.C, crypto.Crypto, std.sys.Host, std.tasks.Tasks, native.C } fails { console.Failure, StartupError } {
     let path = c.leaf.path
     if path == "completion" {
@@ -151,7 +155,19 @@ priv fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, m
             std.sys.Stdio.eprintln(page)
             return result.status
         }
-        fail console.Failure { code: "check_failed", said: "The local check failed. See the report.", details: result.data }
+        let said = if path != "service status" { "The local check failed. See the report." }
+            else if !console.yes(result.data,"installed") { "The background service is not installed." }
+            else { "The background service is installed but stopped." }
+        fail console.Failure { code: "check_failed", said, details: result.data }
+    }
+    if path == "start" {
+        ctx.next = [["arrtery","status","--server",console.text(result.data,"url"),"--json"]]
+    } else if path == "check" && !c.on("alive") && console.yes(result.data,"responding") {
+        ctx.next = [["arrtery","recognition","show","--server",console.text(result.data,"server"),"--json"]]
+    }
+    let notice = startup_notice(c.leaf, service_manager(), service.root.is_some())
+    if notice != "" {
+        return console.success(ctx, console.put(result.data, "notice", console.string(notice)), "$page\n$notice")
     }
     console.success(ctx,result.data,page)
 }

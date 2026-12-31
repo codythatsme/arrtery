@@ -326,6 +326,24 @@ pub fn unresolved_items(connection: u64, now: u64, most: u64) -> Vec<UnresolvedI
     out
 }
 priv const THEIRS: u64 = 600
+
+/// Items still upstream of any request or approval. The earliest time a
+/// lookup is eligible uses the same two deadlines as unresolved_items.
+@derive(Copy, std.Json, Eq, Show, sql.Row) pub struct WatchlistPending {
+    pub waiting: u64
+    pub unclear: u64
+    pub absent: u64
+    pub next_lookup_at: Option<u64>
+}
+pub fn watchlist_pending() -> WatchlistPending needs { native.Db } fails { native.DbError } {
+    native.one<WatchlistPending>(sql"SELECT
+        count(CASE WHEN missed = 0 AND tries = 0 THEN 1 END) AS waiting,
+        count(CASE WHEN missed = 0 AND tries > 0 THEN 1 END) AS unclear,
+        count(CASE WHEN missed > 0 THEN 1 END) AS absent,
+        min(CASE WHEN missed = 0 THEN max(next, heard + $THEIRS) END) AS next_lookup_at
+        FROM watchlist_item WHERE standing = 'nameless' AND passed = 0 AND connection IN (SELECT id FROM connection)")?
+}
+
 /// It was found out which title that is. `.None`: it was not, and it is tried again at `next`.
 pub fn name_watchlist_item(key: str, name: Option<arrtery.Name>, next: u64, leads: FactSources, now: u64) -> WatchlistReport needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>

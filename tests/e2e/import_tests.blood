@@ -165,7 +165,11 @@ test "notification import saves only reviewed paused destinations, never sends a
     let _ = put("/api/dry-run", "{only: true}")
     let _ = expect_refusal(400, "POST", IMPORT_PATH, body.replace("[0, 1]", "[0, 9]"))
     if !connected().is_empty() { wrong("Invalid selection was partly applied") }
-    if post(IMPORT_PATH, body).num("conflicts") != 1 { wrong("Duplicate was not reported") }
+    let applied = post(IMPORT_PATH, body)
+    if applied.num("conflicts") != 1 { wrong("Duplicate was not reported") }
+    assert applied.text("conflict_details/0/app") == "radarr" && applied.text("conflict_details/0/kind") == "notification"
+    assert applied.num("conflict_details/0/index") == 0 && applied.num("conflict_details/0/local_id") > 0
+    assert !applied.encode().contains("mock-private") && !applied.encode().contains(mock_address())
     Server.restart()
     let links = connected()
     if links.len() != 2 || !links.all({ l => l.text("settings/paused") == "true" }) { wrong("Destinations must be paused") }
@@ -231,7 +235,9 @@ test "removed videos import only the chosen periods with cleanup off" { provide 
     let _ = expect_refusal(400, "POST", IMPORT_PATH, both.replace("retention_days: 45", "retention_days: 3"))
     let _ = expect_refusal(400, "POST", IMPORT_PATH, "{action: apply, choices: [$a, $a]}")
     let _ = put("/api/cleanup", "{root: films, path: '${films()}', revision: 0, recycle: false, purge: false, days: 90, reviewed: false}")
-    if post(IMPORT_PATH, both).num("conflicts") != 1 { wrong("A local choice was overwritten") }
+    let applied = post(IMPORT_PATH, both)
+    if applied.num("conflicts") != 1 { wrong("A local choice was overwritten") }
+    assert applied.text("conflict_details/0/app") == "radarr" && applied.text("conflict_details/0/kind") == "retention"
     let p = get("/api/cleanup")
     if p.num("libraries/0/days") != 14 || p.num("libraries/1/days") != 90 { wrong("Updated the wrong periods") }
     for item in p.all("libraries") { if item.is("recycle") || item.is("purge") { wrong("Cleanup enabled by import") } }
