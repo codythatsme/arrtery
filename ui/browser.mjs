@@ -610,6 +610,13 @@ async function library({ page, loc, goto, button, see, shoot }) {
       assert.ok(room >= -1, 'Selected option clipped at ' + width + 'px')
     }
   }
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  for (const width of [320, 801]) {
+    await page.setViewportSize({ width, height: 844 })
+    await see('File unavailable · Recently added first')
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
   await page.setViewportSize(phone)
   await toggle.click()
   await see('File unavailable · Recently added first')

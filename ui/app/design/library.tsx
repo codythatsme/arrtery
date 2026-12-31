@@ -38,7 +38,7 @@ export function LibraryTools({
           {children}
         </div>
       </div>
-      {!expanded && summary && <Muted>{summary}</Muted>}
+      {summary && <Muted>{summary}</Muted>}
       <Row spread>
         <span role="status" className="muted">
           {result}
