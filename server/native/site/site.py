@@ -260,8 +260,8 @@ def main() -> None:
         with socket.socket() as shut:  # a port where nobody listens
             shut.bind(("127.0.0.1", 0))
             ports["shut"] = shut.getsockname()[1]
-        print(json.dumps({**ports, "trust": f"{d}/ca.pem" if tls else "", "print": fingerprint(d) if tls else ""}), flush=True)
-        sys.stdin.read()
+            print(json.dumps({**ports, "trust": f"{d}/ca.pem" if tls else "", "print": fingerprint(d) if tls else ""}), flush=True)
+            sys.stdin.read()
     os._exit(0)  # its threads still listen, and Python must not trip over one that is just saying something
 
 
