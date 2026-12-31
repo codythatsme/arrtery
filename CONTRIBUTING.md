@@ -41,7 +41,9 @@ For development, run `./dev setup` and choose one of the following commands inst
 
 `./dev run` prints the sample folders and credentials. Press Ctrl+C to stop it. `./dev help` lists all commands.
 
-Pull requests run the checks, builds, unit tests and crash tests on Linux x86-64, Linux ARM64 and Apple silicon. To reproduce one Linux job after setup, run `./dev verify` with its name (`checks`, `build`, `program`, `core`, `extensions` or `other`). The website has its own `./dev www ci` check.
+Every pull request runs the checks, builds, unit tests and crash tests on Linux x86-64 and ARM64. To reproduce one Linux job after setup, run `./dev verify` with its name (`checks`, `build`, `program`, `core`, `extensions` or `other`). The website has its own `./dev www ci` check.
+
+CI also requires Apple silicon for native code, filesystem and service changes, installation, updates, dependencies, build tools and release workflows. [The path rules](tools/macos.ts) check both sides of a rename and require a Mac for unknown inputs. Add the `ci:macos` label to request a Mac on the current revision and subsequent pushes. Both required Linux checks include the result of any required Mac run.
 
 One Mac runs all six suites. It can reuse compiled code and test timings from `main` and runs every test again. To reproduce the job, use OpenSSL 3 from Homebrew for the signing tests and run
 
@@ -51,7 +53,7 @@ BLOOD_NO_VERDICT_CACHE=1 BLOOD_JOBSERVER_SLOTS=12 ./dev verify extensions core o
 
 Before running the tools tests on their own, run `./dev setup ui` and `node ui/build.ts` to generate the bundle licence report.
 
-After a merge, [CD](.github/workflows/cd.yml) checks the commit on `main` and tests those exact builds end to end. It divides the files into four shards using the last successful run’s timings and estimates new files by size. Each shard checks the full file list before it starts.
+After a merge, [CD](.github/workflows/cd.yml) always verifies all three platforms and tests those exact builds end to end before publication. It divides the files into four shards using the last successful run’s timings and estimates new files by size. Each shard checks the full file list before it starts.
 
 Each Linux architecture runs the four shards, browser, update and release suites on seven runners. Two Macs run two shards each. A third runs the release, update and browser suites in separate steps. Linux also exercises Docker, systemd, older processors and reverse proxies.
 
