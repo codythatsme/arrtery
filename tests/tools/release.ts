@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { archive, PROCESSORS } from '../../tools/pack.ts'
-import { checksums, plan, stamp } from '../../tools/release.ts'
+import { checksums, plan, stamp, upload } from '../../tools/release.ts'
 
 const root = process.argv[2]
 process.chdir(root)
@@ -62,3 +62,29 @@ assert.deepEqual(checksums(root, '0.1.10', first), { files: [...files, 'SHA256SU
 assert.throws(() => checksums(root, '0.1.10', 'another commit'), /Wrong build/)
 writeFileSync(files[0], 'truncated')
 assert.throws(() => checksums(root, '0.1.10', first), /Wrong checksum/)
+
+const calls: string[][] = []
+const record = (...args: string[]) => {
+  calls.push(args)
+  return ''
+}
+const release = {
+  isDraft: false,
+  isPrerelease: false,
+  targetCommitish: first,
+  assets: [
+    { name: files[0], state: 'uploaded', size: 100 },
+    { name: files[1], state: 'starter', size: 0 },
+  ],
+}
+upload('v0.1.10', release, files, record)
+assert.deepEqual(calls, [])
+release.isDraft = true
+upload('v0.1.10', release, files, record)
+assert.deepEqual(calls, [
+  ['release', 'delete-asset', 'v0.1.10', files[1], '--yes'],
+  ['release', 'upload', 'v0.1.10', ...files.slice(1).map((file) => 'archives/' + file)],
+])
+release.assets[1].size = 10
+assert.throws(() => upload('v0.1.10', release, files, record), /Incomplete upload/)
+assert.equal(calls.length, 2)
