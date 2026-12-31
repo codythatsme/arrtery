@@ -828,6 +828,22 @@ async function titleSearch({ page, context, base, goto, loc, see, button, sectio
   await match.waitFor({ state: 'hidden' })
   await button('Match manually', section(/Low.Tide.Radio/))
   assert.equal(await match.getByRole('searchbox').inputValue(), 'Low Tide Radio')
+  await match.getByRole('searchbox').fill('Salt')
+  await button(/Salt and Satellites.*Select/, match)
+  const pending = Promise.withResolvers()
+  await page.route('**/api/untracked-downloads/*', async (route) => {
+    await pending.promise
+    await route.fulfill({ status: 409, json: { error: { code: 'failed', said: 'Import failed.' } } })
+  })
+  const started = page.waitForRequest('**/api/untracked-downloads/*')
+  await button('Import film', match)
+  await started
+  await page.keyboard.press('Escape')
+  await match.waitFor({ state: 'hidden' })
+  pending.resolve()
+  await section(/Low.Tide.Radio/)
+    .getByText('Import failed.')
+    .waitFor()
 }
 
 async function titleActions({ page, goto, loc, see, button }) {

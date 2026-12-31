@@ -179,8 +179,11 @@ function Untracked() {
     </Data>
   )
 }
+function useDownloadAction(id: UntrackedDownload['id']) {
+  return useWrite('POST untracked-downloads/:id', { id })
+}
 function UntrackedItem({ x }: { x: UntrackedDownload }) {
-  const save = useWrite('POST untracked-downloads/:id', { id: x.id })
+  const save = useDownloadAction(x.id)
   return (
     <Panel>
       <Stack>
@@ -190,12 +193,23 @@ function UntrackedItem({ x }: { x: UntrackedDownload }) {
         </Muted>
         {x.title && <TitleLink item={x.title} />}
         <Row>
-          {x.can_file && <Button onClick={() => save.mutate({ do: 'file' })}>Import file</Button>}
-          <Modal title="Match download" trigger={<Button>Match manually</Button>}>
-            <MatchDownload x={x} />
+          {x.can_file && (
+            <Button disabled={save.isPending} onClick={() => save.mutate({ do: 'file' })}>
+              Import file
+            </Button>
+          )}
+          <Modal
+            title="Match download"
+            trigger={<Button disabled={save.isPending}>Match manually</Button>}
+            onOpenChange={(open) => {
+              if (open) save.reset()
+            }}
+          >
+            <MatchDownload x={x} save={save} />
           </Modal>
           <ReviewButton
             label="Ignore download"
+            disabled={save.isPending}
             detail="Leave this download in its folder and remove it from this list."
             run={(prompt) => save.mutateAsync({ do: 'forget' }, prompt)}
           />
@@ -205,11 +219,10 @@ function UntrackedItem({ x }: { x: UntrackedDownload }) {
     </Panel>
   )
 }
-function MatchDownload({ x }: { x: UntrackedDownload }) {
+function MatchDownload({ x, save }: { x: UntrackedDownload; save: ReturnType<typeof useDownloadAction> }) {
   const draft = useState(x.guess ?? x.title?.title ?? '')
   const [found, set] = useState<SearchHit | null>(null)
   const title = useRead('titles/:id', { id: found?.id ?? 0 }, !!found?.id)
-  const save = useWrite('POST untracked-downloads/:id', { id: x.id })
   if (!found?.id) return <SearchTitles mode="import" draft={draft} select={set} />
   return (
     <Stack>
