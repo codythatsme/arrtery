@@ -141,7 +141,7 @@ function Details({ t }: { t: TitleDetail }) {
               <ReviewButton
                 label="Stop monitoring"
                 danger={false}
-                detail="This cancels outstanding downloads for this title."
+                detail={`Stop searching for “${t.title}”. Files stay in your library. Downloads in progress may still finish.`}
                 run={(prompt) => monitor.mutateAsync({ monitor: 'none' }, prompt)}
               />
             )}
@@ -184,7 +184,7 @@ function Details({ t }: { t: TitleDetail }) {
           <ReviewButton
             variant="outline"
             label="Remove from library"
-            detail="Stop monitoring and remove this title. Keep its files."
+            detail={`Remove “${t.title}” from your library and stop monitoring it. Keep its files on disk.`}
             run={(prompt) => remove.mutateAsync('keep', prompt)}
           />
           <ReviewButton
@@ -194,9 +194,9 @@ function Details({ t }: { t: TitleDetail }) {
             disabled={!!only || !plan}
             detail={
               plan
-                ? 'Move videos to ' +
+                ? `Remove “${t.title}” from your library and move its videos to ` +
                   plan.path +
-                  '/.arrtery-removed. Subtitles stay. ' +
+                  '/.arrtery-removed. Separate subtitle files stay in place. ' +
                   (plan.purge
                     ? 'Permanent deletion after ' + count(plan.days, 'day') + ' cannot be undone.'
                     : 'Videos stay in the bin indefinitely.')
@@ -207,7 +207,7 @@ function Details({ t }: { t: TitleDetail }) {
           <ReviewButton
             label="Delete videos permanently"
             disabled={!!only}
-            detail="Permanently delete all videos for this title, including scanned copies. This skips the bin. Subtitles stay."
+            detail={`Remove “${t.title}” from your library and permanently delete its videos, including scanned copies. This skips the bin and can’t be undone. Separate subtitle files stay in place.`}
             run={(prompt) => remove.mutateAsync('delete', prompt)}
           />
         </Row>

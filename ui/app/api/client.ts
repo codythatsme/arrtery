@@ -87,7 +87,9 @@ async function request(
         const removed = [...details.videos.map((id) => 'video ' + id), ...details.subtitles]
         const names = removed.slice(0, 5).join(', ')
         const rest = removed.length > 5 ? ' and ' + (removed.length - 5) + ' more' : ''
-        throw new ApiFailure(names ? said + ' Deleted ' + names + rest + '.' : said, code)
+        const bin = new URLSearchParams(path.split('?')[1]).get('files') === 'bin'
+        const action = bin ? 'Moved to the bin' : 'Permanently deleted'
+        throw new ApiFailure(names ? said + ' ' + action + ' · ' + names + rest + '.' : said, code)
       }
       if (code === 'signed_out') window.dispatchEvent(new Event('signed-out'))
       throw new ApiFailure(said, code, problem.data.error.field)

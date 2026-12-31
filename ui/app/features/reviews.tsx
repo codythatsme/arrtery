@@ -8,6 +8,7 @@ import {
   InlineWarning,
   Modal,
   Muted,
+  Notice,
   Row,
   Stack,
   Text,
@@ -231,6 +232,14 @@ export function ReviewContent({
   inline?: boolean
 }) {
   const { prompt, report } = decision
+  const monitoring = report.effects.find((effect) => effect.kind === 'monitor')
+  // The affected request IDs can include the owner. Only asked_by identifies other people.
+  const declined =
+    Array.isArray(monitoring?.affected_requests) &&
+    monitoring.affected_requests.length &&
+    Array.isArray(monitoring.asked_by)
+      ? monitoring.asked_by
+      : []
   const changes = report.changes.filter(
     (c) =>
       !report.effects.some(
@@ -241,6 +250,9 @@ export function ReviewContent({
   )
   return (
     <Stack>
+      {!!declined.length && (
+        <Notice>This also declines pending and approved requests from {declined.join(', ')}.</Notice>
+      )}
       {changes.map(({ path, before, after }, i) => (
         <Stack gap="xs" key={i}>
           <Text strong>{label(path)}</Text>

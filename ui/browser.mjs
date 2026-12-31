@@ -728,6 +728,80 @@ async function titleSearch({ page, goto, loc, see, button, section, shoot }) {
   assert.equal(await loc('button', 'Import episodes', match).count(), 0)
 }
 
+async function titleActions({ page, goto, loc, see, button }) {
+  // A provider can identify a show before it has published any seasons.
+  await page.route('**/api/find/show/*', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), seasons: [] } })
+  })
+  await goto('find/show/tvmaze%3A900044')
+  const monitor = loc('combobox', 'Monitor')
+  await monitor.waitFor()
+  assert.equal(await monitor.getByRole('option', { name: 'One season' }).count(), 0)
+  await monitor.selectOption('new')
+  assert.ok(await loc('button', 'Add to library').isEnabled())
+
+  await goto('title/12')
+  await page.route('**/api/reviews', (route) => {
+    const proposal = route.request().postDataJSON()
+    if (proposal.operation !== 'POST titles/:id/monitor') return route.continue()
+    return route.fulfill({
+      json: {
+        review: { id: 'example-review', expires_in_s: 300 },
+        effects: [
+          {
+            kind: 'monitor',
+            from: 'all',
+            title: 12,
+            to: proposal.input,
+            replaces_import: false,
+            affected_requests: [1, 2],
+            asked_by: ['Sam'],
+          },
+        ],
+        changes: [],
+        deferred: [],
+      },
+    })
+  })
+  for (const [action, title] of [
+    ['Stop monitoring', 'Stop monitoring?'],
+    ['Monitor new episodes', 'Change monitoring?'],
+  ]) {
+    await button(action)
+    const dialog = loc('dialog', title)
+    await dialog.getByText(/declines pending and approved requests from Sam/).waitFor()
+    await button('Cancel', dialog)
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  await page.locator('summary').filter({ hasText: 'Remove title' }).click()
+  for (const [files, label, outcome] of [
+    ['bin', 'Move videos to bin', 'Moved to the bin'],
+    ['delete', 'Delete videos permanently', 'Permanently deleted'],
+  ]) {
+    await page.route(
+      '**/api/titles/12?files=' + files + '*',
+      (route) =>
+        route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: 'partial',
+              said: 'One video was removed from the library folder.',
+              details: { title: 12, videos: [34], subtitles: [], removed_title: false },
+            },
+          },
+        }),
+      { times: 1 },
+    )
+    await button(label)
+    const dialog = loc('dialog', label + '?')
+    await dialog.getByText(/The Lantern Keepers.*Separate subtitle files stay in place/).waitFor()
+    await button(label, dialog)
+    await see(new RegExp(outcome + ' · video 34'))
+  }
+}
+
 async function navigation({ page, goto, loc, see, button }) {
   const focused = (target) => target.and(page.locator(':focus')).waitFor()
   const main = page.getByRole('main')
@@ -1772,6 +1846,7 @@ const examplesOnly = {
   examples,
   navigation,
   titleSearch,
+  titleActions,
   library,
   tags,
   introduction,
@@ -1797,6 +1872,7 @@ try {
           'examples',
           'navigation',
           'titleSearch',
+          'titleActions',
           'library',
           'tags',
           'introduction',
