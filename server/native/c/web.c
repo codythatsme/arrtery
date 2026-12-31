@@ -414,6 +414,15 @@ static void finish(request *r) {
     r->on = (handles){ 0 };
 }
 
+/* A peer can close immediately after receiving a change. Record the first
+   outgoing HTTP bytes while the transfer is live, including bodyless writes.
+   Never log or keep the contents (which can include credentials). */
+static int track_write(CURL *curl, curl_infotype type, char *bytes, size_t n, void *user) {
+    (void)curl, (void)bytes;
+    if (n && (type == CURLINFO_HEADER_OUT || type == CURLINFO_DATA_OUT)) ((call *)user)->sent = 1;
+    return 0;
+}
+
 /* Begins to send to `going`. */
 static void begin_hop(request *r) {
     call *c = &r->of;
@@ -462,6 +471,11 @@ static void begin_hop(request *r) {
        A caller can also require a fresh connection to avoid libcurl replaying
        a write when the previous socket closes before the answer arrives. */
     if (c->outsider || r->fresh) SET(CURLOPT_FRESH_CONNECT, 1L);
+    if (r->fresh && !rc) {
+        rc = SET(CURLOPT_DEBUGFUNCTION, track_write);
+        if (!rc) rc = SET(CURLOPT_DEBUGDATA, c);
+        if (!rc) rc = SET(CURLOPT_VERBOSE, 1L);
+    }
     SET(CURLOPT_OPENSOCKETFUNCTION, nwb_on_socket);
     SET(CURLOPT_OPENSOCKETDATA, c);
     SET(CURLOPT_HEADERFUNCTION, on_head);
@@ -491,7 +505,7 @@ static void end_hop(request *r, CURLcode rc) {
     call *c = &r->of;
     CURL *curl = r->on.easy;
     char *to = 0;
-    curl_easy_getinfo(curl, CURLINFO_REQUEST_SIZE, &c->sent);
+    if (!c->sent) curl_easy_getinfo(curl, CURLINFO_REQUEST_SIZE, &c->sent);
     c->code = rc;
     c->why = nwb_why_not(curl, rc, c);
     c->status = 0;
