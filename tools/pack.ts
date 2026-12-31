@@ -114,10 +114,9 @@ if (import.meta.main) {
     join(folder, 'README.txt'),
     `arrtery ${about.version}
 
-List commands   ./arrtery --help
-Start at login  ./arrtery start
+Start arrtery   ./arrtery start
 Open it         http://localhost:4747 within the first hour to create your account
-Foreground      ./arrtery serve
+List commands   ./arrtery --help
 Check access    ./arrtery status --json
 Explore         ./arrtery help --search subtitles
 Shell setup     ./arrtery completion bash  (also zsh and fish)

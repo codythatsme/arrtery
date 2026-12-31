@@ -89,65 +89,57 @@ fn questions(mut v: web.View<web.Empty>) {
             question("What else do I need?", "A Linux computer or Apple silicon Mac, space for your media and your own sources. For Usenet, bring a news server account and a Newznab indexer. arrtery can download, repair and unpack on its own, or use SABnzbd. For torrents, connect a Torznab indexer and qBittorrent or Transmission. Film metadata needs a TMDB key. No media is included.", mut v)
             question("Can I bring my existing library?", "Yes. arrtery recognises files in place and asks about uncertain matches. Setup can also preview and import selected data from Sonarr, Radarr and Prowlarr. It’s a one-time snapshot. Review skipped settings and paused titles before enabling downloads.", mut v)
             question("Does it cover every feature of those six apps?", "It covers the day-to-day work shown here. If you rely on custom format scores, scripts or particular subtitle providers, check those first. For example, arrtery uses OpenSubtitles and can’t rank releases by imported custom scores.", mut v)
-            question("Can I try it alongside my current setup?", "Yes. Leave your current setup running and use a dry run to see which releases arrtery would pick. Searches can count towards provider limits. The beta has been tested with simulated services. Keep a backup and use a copy of your library for testing.", mut v)
+            question("Can I try it alongside my current setup?", "Yes. Turn on Dry run during setup to see which releases arrtery would pick without downloading or changing your files. Searches can count towards provider limits. The beta has been tested with simulated services. Keep a backup and use a copy of your library for testing.", mut v)
             question("Do I need a subscription?", "No. arrtery is free under the MIT licence. It runs on your computer without an arrtery cloud account or analytics. Your own providers may charge for access.", mut v)
         }
     }
 }
 
-priv fn terminal(title: str, commands: str, mut v: web.View<web.Empty>) {
+priv fn terminal(title: str, command: str, mut v: web.View<web.Empty>) {
     v.div(class: "terminal") { v =>
         v.div { v =>
             v.span { v => v.text(title) }
             v.el("button") { v =>
                 v.attr("type", "button")
                 v.attr("aria-live", "polite")
-                v.tap(.Copy { text: commands.clone(), done: "Copied" })
-                v.text("Copy commands")
+                v.attr("aria-label", "Copy ${title} command")
+                v.tap(.Copy { text: command.clone(), done: "Copied" })
+                v.text("Copy")
             }
         }
-        v.pre { v => v.code { v => v.text(commands) } }
+        v.pre { v => v.code { v => v.text(command) } }
     }
 }
 
 fn beta(mut v: web.View<web.Empty>) {
-    let commands = "git clone ${REPO}.git\ncd arrtery\n./dev setup\n./dev look"
     v.section(id: "beta", class: "beta") { v =>
         v.div(class: "wrap split") { v =>
             v.div { v =>
                 v.p(class: "eyebrow") { v => v.text("Beta") }
-                v.h2 { v => v.text("Try arrtery.") }
+                v.h2 { v => v.text("Install arrtery.") }
                 v.p(class: "summary") { v =>
-                    v.text("Start with our example library. Browse the shelves and try the controls without connecting a single service.")
+                    v.text("For Linux with systemd and Apple silicon Macs running macOS 15 or later.")
                 }
-                v.link(REPO, class: "more") { v =>
-                    v.text("View the code on GitHub")
+                v.link("${REPO}/blob/main/docs/install.md", class: "more") { v =>
+                    v.text("Installation guide")
                     arrow(mut v)
                 }
             }
             v.div(class: "setup") { v =>
                 v.p { v =>
-                    v.text("Use Linux or an Apple silicon Mac with macOS 15 or later. Check the ")
-                    v.link("${REPO}/blob/main/CONTRIBUTING.md") { v => v.text("build requirements") }
-                    v.text(" before you start.")
+                    v.text("The installer will be available with the first release. For now, ")
+                    v.link("${REPO}/blob/main/CONTRIBUTING.md#one-command") { v => v.text("build the beta from source") }
+                    v.text(".")
                 }
-                terminal("Example library", commands, mut v)
+                terminal("Install", "curl -fsSL https://arrtery.app/install.sh | sh", mut v)
+                v.p { v =>
+                    v.text("If the installer updated your PATH, open a new terminal. Run the next command without sudo.")
+                }
+                terminal("Start", "arrtery start", mut v)
                 v.p { v =>
                     v.text("Open ")
-                    v.code { v => v.text("localhost:4749") }
-                    v.text(" on that computer. Press Ctrl+C in the terminal to stop.")
-                }
-                v.el("details") { v =>
-                    v.el("summary") { v => v.text("Try a dry run on your server") }
-                    v.p { v =>
-                        v.text("Stop the demo, then run these commands in the same folder as a regular user. This installs arrtery locally and locks it in dry-run mode.")
-                    }
-                    terminal("Local server", "./dev build\n./install.sh --from out\n~/.local/bin/arrtery serve --only-look --address 127.0.0.1", mut v)
-                    v.p { v =>
-                        v.text("Open ")
-                        v.code { v => v.text("localhost:4747") }
-                        v.text(" on that machine. Searches reach your providers, but downloads and changes to your library stay off. Only test with media you’ve backed up.")
-                    }
+                    v.link("http://localhost:4747") { v => v.text("localhost:4747") }
+                    v.text(" on the same computer within an hour to create your account. arrtery runs in the background and starts when you sign in.")
                 }
             }
         }

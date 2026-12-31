@@ -21,7 +21,7 @@ A published release stays as it is: somebody may be downloading it. What is wron
 - The repository has to be public, or the install command and Settings cannot reach its releases.
 - After `publish.yml` ran for the first time, make the package public too: on GitHub, in the settings of the package `arrtery`. New packages are private, and `docker compose pull` cannot reach those.
 - Decide about [signing](#signing) before it. A version only looks for signatures when it was built with the key.
-- Take the notes about "not released yet" out of [README.md](../README.md) and [install.md](install.md).
+- Remove the first-release notices from the [README](../README.md), [install guide](install.md) and [website](../www/builder/content.blood).
 
 ## The database
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs arrtery, or a newer one in the place of the one that is there.
 #
-#   curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh
+#   curl -fsSL https://arrtery.app/install.sh | sh
 #
 # It fetches the archive for this machine, compares its checksum, and puts it into a folder of its own:
 #
