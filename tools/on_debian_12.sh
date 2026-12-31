@@ -16,6 +16,11 @@ cd /src
 git config --global --add safe.directory /src
 node tools/fetch.ts blood packages
 ./dev program
+dynamic=$(readelf -d out/arrtery-release)
+if echo "$dynamic" | grep -q '(RELR)'; then
+  echo "The release requires a loader newer than glibc 2.34" >&2
+  exit 1
+fi
 chmod 755 out/arrtery-release
 # What was made in here belongs to root, and whoever is outside has to be able to go on with it.
 chown -R "$(stat -c %u:%g /src/dev)" out .dev .blood 2>/dev/null || true
