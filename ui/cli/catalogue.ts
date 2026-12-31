@@ -935,6 +935,12 @@ command('licences', 'GET licences.txt', 'Read notices and credits from this serv
   terms: 'licenses about credits',
 })
 
+machine('start', 'Start arrtery in the background and at login', {
+  options: [home, port, flag('only-look', 'Lock dry run on from startup')],
+  effect: 'Registers a systemd user service or macOS LaunchAgent that listens on localhost.',
+  notes:
+    'Run without sudo. Use service status to inspect it and service remove to stop it and disable login startup.',
+})
 machine('serve', 'Start the server in the foreground', {
   options: [...host, text('web', 'Directory containing the web app')],
   example: '--only-look',

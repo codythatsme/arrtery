@@ -37,10 +37,12 @@ Do not copy `arrtery.db` itself while arrtery runs: the newest of it is in a sec
 
 Stop the server and choose the destination explicitly. When the destination already has a database, check the impact and confirm at the prompt. For unattended use, first add `--preview --json`, then repeat with `--confirm REVIEW` using the returned `data.review.id`. If `data.review` is null, run the command without either flag.
 
+For the default login service, use the commands below. If you installed a system service on Linux, use `sudo systemctl stop arrtery` and `sudo systemctl start arrtery` around the restore.
+
 ```sh
-sudo systemctl stop arrtery             # a Mac: launchctl bootout gui/$(id -u)/arrtery
+systemctl --user stop arrtery           # macOS: launchctl bootout gui/$(id -u)/arrtery
 arrtery restore ~/.arrtery/backups/arrtery-2026-12-25.db --home ~/.arrtery
-sudo systemctl start arrtery            # a Mac: arrtery service install
+arrtery start
 ```
 
 ```sh
