@@ -43,7 +43,7 @@ target() {
     Linux)
       # A Raspberry Pi can have a 64-bit kernel and everything else in 32.
       [ "$(getconf LONG_BIT 2>/dev/null || echo 64)" = 64 ] || fail "it needs a 64-bit system, and this one has 32."
-      if ldd --version 2>&1 | grep -qi musl; then fail "this Linux is built on musl, as Alpine is, and arrtery needs glibc. The Docker image works here: https://github.com/$repo/blob/main/docs/install.md"; fi
+      if ldd --version 2>&1 | grep -qi musl; then fail "this Linux is built on musl, as Alpine is, and arrtery needs glibc. The Docker image works here: https://github.com/$repo/blob/main/docker/compose.yaml"; fi
       case $(uname -m) in
         x86_64 | amd64) echo linux-x86_64 ;;
         aarch64 | arm64) echo linux-arm64 ;;

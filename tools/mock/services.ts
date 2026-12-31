@@ -201,7 +201,7 @@ export class MockServer {
     }
   }
   caught(name, text) {
-    // A snare waits for one request of the server under test, and ends the server there. See docs/mock-server.md.
+    // A snare waits for one request of the server under test, and ends the server there.
     const s =
       this.snares.filter((s) => !present(s.sprung) && s.service === name && contains(text, s.contains))[0] ??
       null

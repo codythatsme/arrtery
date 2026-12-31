@@ -29,11 +29,13 @@ const registered = new Set(
     routeKey(method!.toUpperCase() + ' ' + path),
   ),
 )
-const web = new Set(
-  [...Object.keys(reads).map((k) => 'GET ' + k), ...Object.keys(writes), 'GET events', 'GET posters/:id'].map(
-    routeKey,
-  ),
-)
+const routes = [
+  ...Object.keys(reads).map((k) => 'GET ' + k),
+  ...Object.keys(writes),
+  'GET events',
+  'GET posters/:id',
+]
+const web = new Set(routes.map(routeKey))
 const claimed = new Set(
   commands
     .filter((c) => !['client', 'local', 'GET licences.txt'].includes(c.route))
@@ -788,8 +790,8 @@ publish(
   origin +
     `namespace tests
 
-priv const OPERATIONS: [str; ${selected.size}] = [
-${Array.from(selected, (k) => '    ' + escape(k) + ',').join('\n')}
+priv const OPERATIONS: [str; ${routes.length}] = [
+${routes.map((k) => '    ' + escape(k) + ',').join('\n')}
 ]
 
 ${operations}`,
