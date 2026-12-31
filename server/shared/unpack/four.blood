@@ -5,54 +5,54 @@
 /// written five of them, so they are known by their checksums and none is run.
 namespace unpack
 
-const FOUR_LETTERS: u64 = 299
-const FOUR_FAR: u64 = 60
-const FOUR_LOW: u64 = 17
-const FOUR_AGAIN: u64 = 28
-const FOUR_ALL: u64 = 404
+priv const FOUR_LETTERS: u64 = 299
+priv const FOUR_FAR: u64 = 60
+priv const FOUR_LOW: u64 = 17
+priv const FOUR_AGAIN: u64 = 28
+priv const FOUR_ALL: u64 = 404
 
-const FOUR_LENGTHS: [u8; 28] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224]
-const FOUR_LENGTH_BITS: [u8; 28] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5]
-const SHORT: [u8; 8] = [0, 4, 8, 16, 32, 64, 128, 192]
-const SHORT_BITS: [u8; 8] = [2, 2, 3, 4, 5, 6, 6, 6]
-fn far_bits(k: u64) -> u64 { if k < 4 { 0 } else if k < 34 { k / 2 - 1 } else if k < 48 { 16 } else { 18 } }
-fn far_from(k: u64) -> u64 {
+priv const FOUR_LENGTHS: [u8; 28] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224]
+priv const FOUR_LENGTH_BITS: [u8; 28] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5]
+priv const SHORT: [u8; 8] = [0, 4, 8, 16, 32, 64, 128, 192]
+priv const SHORT_BITS: [u8; 8] = [2, 2, 3, 4, 5, 6, 6, 6]
+priv fn far_bits(k: u64) -> u64 { if k < 4 { 0 } else if k < 34 { k / 2 - 1 } else if k < 48 { 16 } else { 18 } }
+priv fn far_from(k: u64) -> u64 {
     if k < 4 { k } else if k < 34 { (2 | k & 1) << (k / 2 - 1) } else if k < 48 { (k - 34 + 2) << 16 } else { (k - 48 + 4) << 18 }
 }
 
 /// One of those programs: which it is, and what it was last used for.
-@derive(Copy) struct Known { how: Shift, n: u64 = 0 }
+@derive(Copy) priv struct Known { priv how: Shift, priv n: u64 = 0 }
 
-struct Four {
-    letters: Huff
-    far: Huff
-    low: Huff
-    again: Huff
-    sizes: Vec<u8>                    // of all codes. New ones are told by what is different
-    anew: bool = true                 // tables come first
-    old: [u64; 4]
-    last: u64 = 0                     // the last distance and length, whichever way they came
-    length: u64 = 0
-    low_last: u64 = 0
-    low_again: u64 = 0
-    filters: Vec<Filter> = []
-    known: Vec<Known> = []
-    known_last: u64 = 0
-    model: Option<Model> = .None
-    modelled: bool = false            // this block is
-    escape: u64 = 2
-    foreign: bool = false             // a program that is not among the five
+pub struct Four {
+    priv letters: Huff
+    priv far: Huff
+    priv low: Huff
+    priv again: Huff
+    priv sizes: Vec<u8>                    // of all codes. New ones are told by what is different
+    priv anew: bool = true                 // tables come first
+    priv old: [u64; 4]
+    priv last: u64 = 0                     // the last distance and length, whichever way they came
+    priv length: u64 = 0
+    priv low_last: u64 = 0
+    priv low_again: u64 = 0
+    priv filters: Vec<Filter> = []
+    priv known: Vec<Known> = []
+    priv known_last: u64 = 0
+    priv model: Option<Model> = .None
+    priv modelled: bool = false            // this block is
+    priv escape: u64 = 2
+    priv foreign: bool = false             // a program that is not among the five
 }
-fn Four.new() -> Four { Four { letters: Huff.new(), far: Huff.new(), low: Huff.new(), again: Huff.new(), sizes: Vec.filled(FOUR_ALL, 0), old: [0; 4] } }
+pub fn Four.new() -> Four { Four { letters: Huff.new(), far: Huff.new(), low: Huff.new(), again: Huff.new(), sizes: Vec.filled(FOUR_ALL, 0), old: [0; 4] } }
 
-const FOUR_AHEAD: u64 = 1_200
+priv const FOUR_AHEAD: u64 = 1_200
 
 /// `solid`: it goes on from the file before it. `more`: others may go on from this one, so its end has to be read as well.
-fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, solid: bool, more: bool, memory: u64) -> () needs { Folder } fails { Trouble } {
+priv fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, solid: bool, more: bool, memory: u64) -> () needs { digest.C, Folder } fails { Trouble } {
     let start = x.total
     let end = plus(start, d.still())
     if !solid { z.anew = true }
-    let (used, past, over) = (0u64, 0u64, false)
+    let (used, past, over): (u64, u64, bool) = (0, 0, false)
     while !over && (x.total < end || more) {
         let whole = least(used / 8, f.left())
         // A model reads a little ahead of what it says. More than that is not there.
@@ -77,7 +77,7 @@ fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, so
             z.anew = true
             break
         }
-        let Some(n) = k else { fail f.broken() }
+        let .Some(n) = k else { fail f.broken() }
         used = n
         if !closing { send_filtered(mut x, mut z.filters, start, mut d, mut w, false, f.name())? }
     }
@@ -86,7 +86,7 @@ fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, so
 }
 
 /// What stands in front of a block: a model, or the codes for it. Answers how many bits that took.
-@overflow(wrap) fn Four.tables(mut z: Four, src: [u8], used: u64, memory: u64) -> Option<u64> fails { Trouble } {
+@overflow(wrap) priv fn Four.tables(mut z: Four, src: [u8], used: u64, memory: u64) -> Option<u64> fails { Trouble } {
     let at = (used + 7) / 8
     let b = Bits.new(at)
     b.fill(src)
@@ -109,7 +109,7 @@ fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, so
             if size > memory { fail too_much("Needs ${size >> 20} MB of memory") }
             z.model = .Some(Model.new(if order > 16 { 16 + (order - 16) * 3 } else { order }, size))
         }
-        let Some(m) = std.mem.take(mut z.model) else { return .None }
+        let .Some(m) = std.mem.take(mut z.model) else { return .None }
         let on = m
         if flags & 0x40 != 0 { on.escape = z.escape }
         on.start(src, at)
@@ -120,7 +120,7 @@ fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, so
         return .Some(at * 8)
     }
     if b.take(1) == 0 { z.sizes = Vec.filled(FOUR_ALL, 0) }
-    let Some(first) = small_sizes(src, mut b) else { return .None }
+    let .Some(first) = small_sizes(src, mut b) else { return .None }
     let small = Huff.new()
     if !small.fill(first, false) { return .None }
     let i: u64 = 0
@@ -153,7 +153,7 @@ fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, so
     .Some(b.used())
 }
 
-@overflow(wrap) fn Four.run(mut z: Four, src: [u8], from: u64, stop: u64, mut x: Window, goal: u64, mut over: bool) -> Option<u64> {
+@overflow(wrap) priv fn Four.run(mut z: Four, src: [u8], from: u64, stop: u64, mut x: Window, goal: u64, mut over: bool) -> Option<u64> {
     let b = Bits.new(0)
     b.fill(src)
     if from > 0 { let _ = b.take(from) }
@@ -261,7 +261,7 @@ fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, so
     if good { .Some(b.used()) } else { .None }
 }
 /// Puts a distance in front of the others. `i` is where it was, or the last place when it is new.
-@inline(always) fn Four.remember(mut z: Four, far: u64, i: u64) -> () {
+@inline(always) priv fn Four.remember(mut z: Four, far: u64, i: u64) -> () {
     if i > 2 { z.old[3] = z.old[2] }
     if i > 1 { z.old[2] = z.old[1] }
     if i > 0 { z.old[1] = z.old[0] }
@@ -269,17 +269,17 @@ fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, so
 }
 
 /// The same with a model in place of codes. `src` begins where the model is.
-@overflow(wrap) fn Four.guess(mut z: Four, src: [u8], stop: u64, mut x: Window, goal: u64, mut over: bool) -> Option<u64> {
-    let Some(m) = std.mem.take(mut z.model) else { return .None }
+@overflow(wrap) priv fn Four.guess(mut z: Four, src: [u8], stop: u64, mut x: Window, goal: u64, mut over: bool) -> Option<u64> {
+    let .Some(m) = std.mem.take(mut z.model) else { return .None }
     let on = m
     on.at = 0
     let good = true
     while x.total < goal && on.at <= stop {
-        let Some(c) = on.letter(src) else {
+        let .Some(c) = on.letter(src) else {
             good = false
             break
         }
-        let (far, n) = (0u64, 0u64)
+        let (far, n): (u64, u64) = (0, 0)
         if c == z.escape {
             let how = on.letter(src) ?? 99
             if how == 0 {
@@ -333,8 +333,8 @@ fn unrar4(mut f: Feed, mut z: Four, mut x: Window, mut d: Drain, mut w: Work, so
 }
 
 /// The few bytes that say which program is used, on what.
-struct Few { b: Vec<u8>, at: u64 = 0, over: bool = false }
-fn Few.bits(mut f: Few, n: u64) -> u64 {
+priv struct Few { priv b: Vec<u8>, priv at: u64 = 0, priv over: bool = false }
+priv fn Few.bits(mut f: Few, n: u64) -> u64 {
     if f.at + n > f.b.len() * 8 {
         f.over = true
         return 0
@@ -346,7 +346,7 @@ fn Few.bits(mut f: Few, n: u64) -> u64 {
     }
     x
 }
-fn Few.number(mut f: Few) -> u64 {
+priv fn Few.number(mut f: Few) -> u64 {
     match f.bits(2) {
         0 => f.bits(4)
         1 => {
@@ -357,7 +357,7 @@ fn Few.number(mut f: Few) -> u64 {
         _ => f.bits(32)
     }
 }
-fn Four.program(mut z: Four, flags: u64, move code: Vec<u8>, total: u64, size: u64) -> bool {
+priv fn Four.program(mut z: Four, flags: u64, move code: Vec<u8>, total: u64, size: u64) -> bool {
     let f = Few { b: code }
     let i = z.known_last
     if flags & 0x80 != 0 {
@@ -370,12 +370,12 @@ fn Four.program(mut z: Four, flags: u64, move code: Vec<u8>, total: u64, size: u
     if i > z.known.len() || i > 1_024 { return false }
     z.known_last = i
     let old = i < z.known.len()
-    let from = total + f.number() + (if flags & 0x40 != 0 { 258u64 } else { 0u64 })
+    let from = total + f.number() + (if flags & 0x40 != 0 { 258 } else { 0 })
     let n = if flags & 0x20 != 0 { f.number() } else if old { z.known[i].n } else { 0 }
     let set: [u64; 7] = [0, 0, 0, 0, n, 0, 0]
     if flags & 0x10 != 0 {
         let which = f.bits(7)
-        for k in 0..7u64 { if which >> k & 1 != 0 { set[k] = f.number() } }
+        for k in 0..7 { if which >> k & 1 != 0 { set[k] = f.number() } }
     }
     if !old {
         let long = f.number()

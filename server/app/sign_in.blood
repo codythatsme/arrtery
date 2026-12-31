@@ -4,20 +4,20 @@
 /// fingerprint of those, so reading it opens no door.
 namespace app
 
-const STEP: u32 = 50
-const SIGN_OUT: u32 = 51
-const KEYS: u32 = 52
-const MAKE_KEY: u32 = 53
-const DROP_KEY: u32 = 54
-const OWNER: u32 = 55
-const CHANGE_PASSWORD: u32 = 97
-const MAKE_OWNER: u32 = 98
-const SIGN_IN: u32 = 99
+priv const STEP: u32 = 50
+priv const SIGN_OUT: u32 = 51
+priv const KEYS: u32 = 52
+priv const MAKE_KEY: u32 = 53
+priv const DROP_KEY: u32 = 54
+priv const OWNER: u32 = 55
+priv const CHANGE_PASSWORD: u32 = 97
+priv const MAKE_OWNER: u32 = 98
+priv const SIGN_IN: u32 = 99
 
 /// Nothing that is sent to these is long.
-const SHORT: http.BodyPlan = .Worker { max_bytes: .Some(65_536) }
+priv const SHORT: http.BodyPlan = .Worker { max_bytes: .Some(65_536) }
 
-fn sign_in_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+priv fn sign_in_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add_with_plan(.Post, "/api/setup/owner", MAKE_OWNER, SHORT)?
     b.add_with_plan(.Post, "/api/setup/step", STEP, SHORT)?
     b.add_with_plan(.Post, "/api/session", SIGN_IN, SHORT)?
@@ -30,7 +30,7 @@ fn sign_in_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 }
 
 /// `.None`: that address is not one of ours.
-fn sign_in_answers(route: u32, req: http.Request, caller: Option<Caller>, cost: HashCost) -> Option<http.Response> needs { native.Db, DryRun, Now, ChangeFeed, Edits, Pages, LoginLimits, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn sign_in_answers(route: u32, req: http.Request, caller: Option<Caller>, cost: HashCost) -> Option<http.Response> needs { digest.C, crypto.Crypto, native.Db, DryRun, Now, ChangeFeed, Edits, Pages, LoginLimits, std.sys.Random } fails { native.DbError, ApiError } {
     match route {
         MAKE_OWNER => return .Some(make_owner(req, cost)?)
         SIGN_IN => return .Some(sign_in(req, cost)?)
@@ -49,32 +49,32 @@ fn sign_in_answers(route: u32, req: http.Request, caller: Option<Caller>, cost: 
     }
 }
 
-const DAY: u64 = 86_400
+priv const DAY: u64 = 86_400
 /// A session ends when it was not used for this long, and after a year whatever happens.
-const LASTS: u64 = 60 * DAY
-const LONGEST: u64 = 365 * DAY
+priv const LASTS: u64 = 60 * DAY
+priv const LONGEST: u64 = 365 * DAY
 /// How long after a start somebody may still make themselves the owner. arrtery cannot see who is asking, so what
 /// keeps an attacker out is that they would have to be there at the right time.
-const FIRST_HOUR: u64 = 3_600
+priv const FIRST_HOUR: u64 = 3_600
 
-@derive(std.Json) struct NameAndPassword { name: str, password: str }
-@derive(std.Json, Eq, Show) struct SignedIn { name: str }
-@derive(std.Json, Copy, Eq, Show) struct Nothing {}
+@derive(std.Json) priv struct NameAndPassword { priv name: str, priv password: str }
+@derive(std.Json, Eq, Show) priv struct SignedIn { priv name: str }
+@derive(std.Json, Copy, Eq, Show) priv struct Nothing {}
 /// `build` is for the owner alone: which arrtery exactly, and on what.
-@derive(std.Json, Eq, Show) pub struct State { version: str, setup: str, signed_in: bool, access: str, dry_run: Option<bool>, build: Option<BuildSaid> }
+@derive(std.Json, Eq, Show) priv struct State { priv version: str, priv setup: str, priv signed_in: bool, priv access: str, priv dry_run: Option<bool>, priv build: Option<BuildSaid> }
 
 /// Whoever sent a request, once they showed who they are.
-@derive(Eq, Show) pub struct Caller {
-    who: str                    // "session 12" or "key 3"
-    session: Option<i64>
-    cookie: str = ""            // to be sent along with the answer, so that the browser keeps it longer
-    read_only: bool = false     // a key that may only look
+@derive(Eq) priv struct Caller {
+    priv who: str                    // "session 12" or "key 3"
+    priv session: Option<i64>
+    priv cookie: str = ""            // to be sent along with the answer, so that the browser keeps it longer
+    priv read_only: bool = false     // a key that may only look
 }
 
 // ---- who is asking
 
 /// The one place that decides who may come in.
-pub fn let_in(req: http.Request) -> Option<Caller> needs { native.Db, Now } fails { native.DbError } {
+priv fn let_in(req: http.Request) -> Option<Caller> needs { digest.C, native.Db, Now } fails { native.DbError } {
     // A script that sends a key means that key, whatever else a browser put beside it. Any other kind is for a proxy in
     // front of us that has a sign-in of its own, and passes it on.
     if req.header("Authorization") is .Some(text) && std.text.lower(text.trim()).starts_with("bearer") { return by_key(text)? }
@@ -87,17 +87,18 @@ pub fn let_in(req: http.Request) -> Option<Caller> needs { native.Db, Now } fail
     .None
 }
 
-fn live_session(id: i64, now: u64) -> Option<store.Credential> needs { native.Db } fails { native.DbError } {
+priv fn live_session(id: i64, now: u64) -> Option<store.Credential> needs { native.Db } fails { native.DbError } {
     let .Some(s) = store.session(id)? else { return .None }
     if now >= s.seen + LASTS || now >= s.made + LONGEST { return .None }
     .Some(s)
 }
 
-fn by_session(token: str, secure: bool) -> Option<Caller> needs { native.Db, Now } fails { native.DbError } {
-    let .Some((id, secret)) = read_token(token, ".") else { return .None }
+priv fn by_session(token: str, secure: bool) -> Option<Caller> needs { digest.C, native.Db, Now } fails { native.DbError } {
+    let .Some((id, mark)) = read_token(token, ".") else { return .None }
+    defer mark.zeroize()
     let now = Now.seconds()
     let .Some(s) = live_session(id, now)? else { return .None }
-    if !std.crypto.ct_eq(s.mark, mark_of(secret)) { return .None }
+    if !digest.equal(s.mark, mark) { return .None }
     let cookie = ""
     if now >= s.seen + DAY {
         // Once a day is enough, and no reason to turn anybody away when it cannot be written down.
@@ -107,54 +108,59 @@ fn by_session(token: str, secure: bool) -> Option<Caller> needs { native.Db, Now
     .Some(Caller { who: "session $id", session: .Some(id), cookie })
 }
 
-const KEY_FRONT: str = "arrtery-"
-fn by_key(authorization: str) -> Option<Caller> needs { native.Db, Now } fails { native.DbError } {
+priv const KEY_FRONT: str = "arrtery-"
+priv fn by_key(authorization: str) -> Option<Caller> needs { digest.C, native.Db, Now } fails { native.DbError } {
     let bits = authorization.trim().split(" ")
     if bits.len() != 2 || !std.text.eq_ignore_ascii_case(bits[0], "bearer") || !bits[1].starts_with(KEY_FRONT) { return .None }
-    let token: str = bits[1][KEY_FRONT.len()..].clone()
-    let .Some((id, secret)) = read_token(token, "-") else { return .None }
+    let token = bits[1][KEY_FRONT.len()..]
+    let .Some((id, mark)) = read_token(token, "-") else { return .None }
+    defer mark.zeroize()
     let .Some(k) = store.key(id)? else { return .None }
-    if !std.crypto.ct_eq(k.mark, mark_of(secret)) { return .None }
+    if !digest.equal(k.mark, mark) { return .None }
     let now = Now.seconds()
     if now >= k.seen + 3_600 { store.key_used(id, now) ?? () }
     .Some(Caller { who: "key $id", session: .None, read_only: k.read_only })
 }
 
 /// "12.x7…": the number finds the row, and the rest has to fit its fingerprint.
-fn read_token(token: str, between: str) -> Option<(i64, str)> {
+priv fn read_token(token: view str, between: str) -> Option<(i64, Vec<u8>)> needs { digest.C } {
     let at = token.find(between) catch { std.NotFound { .. } => return .None }
     let id = std.num.parse_i64(token[..at]) ?? { return .None }
-    let secret = token[at + 1..].clone()
+    let secret = token[at + 1..]
     if id < 1 || secret.len() < 40 || secret.len() > 100 { return .None }
-    .Some((id, secret))
+    .Some((id, digest.sha256(secret).to_vec()))
 }
-fn mark_of(secret: str) -> Vec<u8> { std.crypto.sha256(secret).to_vec() }
+priv fn mark_of(secret: str) -> Vec<u8> needs { digest.C } { digest.sha256(secret).to_vec() }
 
-fn random_text(bytes: u64) -> str needs { std.sys.Random } fails { ApiError } { std.enc.base64_str(random_bytes(bytes)?, .UrlNoPad) }
-pub fn random_bytes(n: u64) -> Vec<u8> needs { std.sys.Random } fails { ApiError } {
+priv fn random_text(bytes: u64) -> str needs { std.sys.Random } fails { ApiError } {
+    let random = random_bytes(bytes)?
+    defer random.zeroize()
+    std.enc.base64_str(random, .UrlNoPad)
+}
+priv fn random_bytes(n: u64) -> Vec<u8> needs { std.sys.Random } fails { ApiError } {
     std.sys.Random.bytes(n) catch { _ => fail ApiError { status: 500, code: "broken", said: "This machine gives arrtery no random numbers." } }
 }
 
 // ---- cookies
 
-const SESSION: str = "arrtery"
-const KNOWN: str = "arrtery_known"
-const KNOWN_LASTS: u64 = 400 * DAY      // as long as browsers allow
+priv const SESSION: str = "arrtery"
+priv const KNOWN: str = "arrtery_known"
+priv const KNOWN_LASTS: u64 = 400 * DAY      // as long as browsers allow
 
 /// The protected one has a name of its own. A browser never lets an unprotected page replace a protected cookie, so
 /// with one name for both nobody could sign in at http://nas:4747 after having been at https://nas.
 ///
 /// And each arrtery has names of its own. A browser sends the cookies of a machine to every port of it, so two of them with
 /// one name would sign each other out.
-fn cookie_name(name: str, secure: bool) -> str needs { native.Db } fails { native.DbError } {
+priv fn cookie_name(name: str, secure: bool) -> str needs { native.Db } fails { native.DbError } {
     let own = "$name-${store.setting("me")? ?? ""}"
     if secure { "__Host-$own" } else { own }
 }
-fn set_cookie(name: str, value: str, lasts: u64, secure: bool) -> str needs { native.Db } fails { native.DbError } {
+priv fn set_cookie(name: str, value: str, lasts: u64, secure: bool) -> str needs { native.Db } fails { native.DbError } {
     "${cookie_name(name, secure)?}=$value; Path=/; Max-Age=$lasts; HttpOnly; SameSite=Strict${if secure { "; Secure" } else { "" }}"
 }
 /// Every value a Cookie header has for this name. More than one is odd, but whoever sent them decides.
-fn cookies(header: str, name: str) -> Vec<str> {
+priv fn cookies(header: str, name: str) -> Vec<str> {
     let front = "$name="
     let found: Vec<str> = []
     for bit in header.split(";") {
@@ -166,14 +172,14 @@ fn cookies(header: str, name: str) -> Vec<str> {
 
 /// Whether the browser came by https, as far as anybody can tell from here: the proxy in front says so, or the browser
 /// says where its page is from. Whoever lies about it only makes their own cookie stricter, so nobody has to be trusted.
-fn came_by_https(req: http.Request) -> bool {
+priv fn came_by_https(req: http.Request) -> bool {
     let proxy = std.text.lower((req.header("X-Forwarded-Proto") ?? "").split(",")[0].trim())
     proxy == "https" || std.text.lower(req.header("Forwarded") ?? "").contains("proto=https") || std.text.lower(req.header("Origin") ?? "").starts_with("https://")
 }
 
 /// Whether a page of another site made the browser send this. Browsers say so in Sec-Fetch-Site, but not to a server
 /// they reach without https. Then Origin has to name the server the request went to, whose name a proxy may have moved.
-pub fn from_elsewhere(site: Option<str>, origin: Option<str>, host: str, proxied_host: str) -> bool {
+priv fn from_elsewhere(site: Option<str>, origin: Option<str>, host: str, proxied_host: str) -> bool {
     if site is .Some(s) { return s != "same-origin" && s != "none" }
     let .Some(o) = origin else { return false }
     let at = o.find("://") catch { std.NotFound { .. } => return true }
@@ -183,7 +189,7 @@ pub fn from_elsewhere(site: Option<str>, origin: Option<str>, host: str, proxied
 
 // ---- setting up
 
-pub fn state(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, DryRun } fails { native.DbError } {
+priv fn state(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, DryRun } fails { native.DbError } {
     let owner = caller is .Some(c) && !c.read_only
     let access = match caller {
         .None => "anonymous"
@@ -194,8 +200,9 @@ pub fn state(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { 
     answer(State { version: VERSION, setup: store.setup()?, signed_in: caller is .Some(_), access, dry_run: if caller is .Some(_) { .Some(DryRun.only()) } else { .None }, build: if owner { .Some(build.clone()) } else { .None } })
 }
 
-pub fn make_owner(req: http.Request, cost: HashCost) -> http.Response needs { native.Db, Now, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn make_owner(req: http.Request, cost: HashCost) -> http.Response needs { digest.C, crypto.Crypto, native.Db, Now, std.sys.Random } fails { native.DbError, ApiError } {
     let b = body_of<NameAndPassword>(req)?
+    defer std.text.zeroize(mut b.password)
     let taken = ApiError { status: 409, code: "taken", said: "Already set up. Sign in instead." }
     if store.owner()? is .Some(_) { fail taken }
     if Now.running() >= FIRST_HOUR {
@@ -205,7 +212,7 @@ pub fn make_owner(req: http.Request, cost: HashCost) -> http.Response needs { na
     if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Enter a username") }
     let why = weak(b.password, name)
     if !why.is_empty() { fail ApiError { status: 422, code: "weak_password", said: why, field: "password" } }
-    store.make_owner(name, hash_password(b.password, random_bytes(16)?, cost), Now.seconds()) catch {
+    store.make_owner(name, hash_password(b.password, random_bytes(16)?, cost)?, Now.seconds()) catch {
         native.DbError { why: .Taken, .. } => fail taken
         t => fail t
     }
@@ -213,16 +220,16 @@ pub fn make_owner(req: http.Request, cost: HashCost) -> http.Response needs { na
 }
 
 /// Nothing to see and nothing to break a line in the log or a list with.
-fn one_line(text: str) -> bool {
+priv fn one_line(text: str) -> bool {
     for b in std.bytes.of_str(text) { if b < 32 || b == 127 { return false } }
     true
 }
 
-const STEPS: [str; 7] = ["folders", "media_server", "source", "downloader", "quality", "subtitles", "done"]
-@derive(std.Json) struct AtStep { at: str }
+priv const STEPS: [str; 7] = ["folders", "media_server", "source", "downloader", "quality", "subtitles", "done"]
+@derive(std.Json) priv struct AtStep { priv at: str }
 
 /// Remembers how far setup got, and nothing else hangs on it: every address asks who you are, wherever setup is.
-pub fn setup_step(req: http.Request) -> http.Response needs { native.Db, DryRun } fails { native.DbError, ApiError } {
+priv fn setup_step(req: http.Request) -> http.Response needs { native.Db, DryRun } fails { native.DbError, ApiError } {
     let at = body_of<AtStep>(req)?.at
     let known = false
     for s in STEPS { if s == at { known = true } }
@@ -236,29 +243,32 @@ pub fn setup_step(req: http.Request) -> http.Response needs { native.Db, DryRun 
 
 // ---- coming and going
 
-pub fn sign_in(req: http.Request, cost: HashCost) -> http.Response needs { native.Db, Now, LoginLimits, std.sys.Random } fails { native.DbError, ApiError } { sign_in_with(req, body_of<NameAndPassword>(req)?, cost)? }
-fn sign_in_with(req: http.Request, b: NameAndPassword, cost: HashCost) -> http.Response needs { native.Db, Now, LoginLimits, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn sign_in(req: http.Request, cost: HashCost) -> http.Response needs { digest.C, crypto.Crypto, native.Db, Now, LoginLimits, std.sys.Random } fails { native.DbError, ApiError } { sign_in_with(req, body_of<NameAndPassword>(req)?, cost)? }
+priv fn sign_in_with(req: http.Request, move b: NameAndPassword, cost: HashCost) -> http.Response needs { digest.C, crypto.Crypto, native.Db, Now, LoginLimits, std.sys.Random } fails { native.DbError, ApiError } {
+    defer std.text.zeroize(mut b.password)
     if b.name.len() > 400 || b.password.len() > 4_000 { fail bad("name", "Too long") }
     let .Some(owner) = store.owner()? else { fail ApiError { status: 409, code: "no_owner", said: "Not set up yet. Reload the page." } }
+    defer std.text.zeroize(mut owner.password)
     let who = LoginClient { name: b.name.trim(), browser: known_browser(req)? }
     if slow_down(who) is .Some(r) { return move r }
     // The password is looked at whatever the name is, so that how long it takes says nothing about either.
-    let right = fits(b.password, owner.password)
+    let right = fits(b.password, owner.password)?
     if !right || std.text.lower(core.nfc(who.name)) != std.text.lower(core.nfc(owner.name)) {
         LoginLimits.wrong(who, Now.running())
         fail ApiError { status: 401, code: "wrong_password", said: "Wrong username or password", field: "password" }
     }
     LoginLimits.right(who)
-    if is_dated(owner.password, cost) { store.set_password(hash_password(b.password, random_bytes(16)?, cost))? }
+    if is_dated(owner.password, cost) { store.set_password(hash_password(b.password, random_bytes(16)?, cost)?)? }
     signed_in(req, owner.name)?
 }
 
-fn signed_in(req: http.Request, name: str) -> http.Response needs { native.Db, Now, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn signed_in(req: http.Request, name: str) -> http.Response needs { crypto.Crypto, digest.C, native.Db, Now, std.sys.Random } fails { native.DbError, ApiError } {
     let secret = random_text(32)?
+    defer std.text.zeroize(mut secret)
     let now = Now.seconds()
     // The names of its cookies hang on it.
     let _ = me()?
-    let id = store.begin_session(mark_of(secret), now, now - std.num.min(now, LASTS))?
+    let id = store.begin_session(mark_of(secret), now, now.saturating_sub(LASTS))?
     let secure = came_by_https(req)
     let r = answer(SignedIn { name: name.clone() }).with_added_header("Set-Cookie", set_cookie(SESSION, "$id.$secret", LASTS, secure)?)
     if known_browser(req)?.is_empty() {
@@ -267,7 +277,7 @@ fn signed_in(req: http.Request, name: str) -> http.Response needs { native.Db, N
     r
 }
 
-pub fn sign_out(caller: Caller) -> http.Response needs { native.Db, Edits, Pages } fails { native.DbError } {
+priv fn sign_out(caller: Caller) -> http.Response needs { native.Db, Edits, Pages } fails { native.DbError } {
     if caller.session is .Some(id) {
         store.end_session(id)?
         Edits.clear(caller.who)
@@ -278,42 +288,51 @@ pub fn sign_out(caller: Caller) -> http.Response needs { native.Db, Edits, Pages
     r
 }
 
-pub fn owner() -> http.Response needs { native.Db } fails { native.DbError } {
-    answer(SignedIn { name: match store.owner()? { .Some(o) => o.name.clone(), .None => "" } })
+priv fn owner() -> http.Response needs { native.Db } fails { native.DbError } {
+    answer(SignedIn { name: if store.owner()? is .Some(o) { o.name.clone() } else { "" } })
 }
 
-@derive(std.Json) struct OtherPassword { password: str, new: str, end_keys: Option<bool> }
+@derive(std.Json) priv struct OtherPassword { priv password: str, priv new: str, priv end_keys: Option<bool> }
 /// `keys`: how many keys for scripts there are. They go on opening everything unless they were to end as well.
-@derive(std.Json, Eq, Show) struct PasswordChanged { name: str, keys: u64 }
+@derive(std.Json, Eq, Show) priv struct PasswordChanged { priv name: str, priv keys: u64 }
 
 /// Another password. Everybody who came in with the old one has to come in again, except whoever changed it. A key was
 /// not made with a password, so it stays unless they say otherwise, and they are told how many there are.
-pub fn change_password(req: http.Request, caller: Caller, cost: HashCost) -> http.Response needs { native.Db, Now, LoginLimits, Edits, Pages, ChangeFeed, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn change_password(req: http.Request, caller: Caller, cost: HashCost) -> http.Response needs { digest.C, crypto.Crypto, native.Db, Now, LoginLimits, Edits, Pages, ChangeFeed, std.sys.Random } fails { native.DbError, ApiError } {
     let b = body_of<OtherPassword>(req)?
+    defer std.text.zeroize(mut b.password)
+    defer std.text.zeroize(mut b.new)
     let .Some(session) = caller.session else { fail ApiError { status: 403, code: "not_with_a_key", said: "API keys cannot change the password" } }
     let .Some(owner) = store.owner()? else { fail bad("", "Not set up yet") }
     // Somebody at an open laptop could try as many as they like otherwise.
+    defer std.text.zeroize(mut owner.password)
     let who = LoginClient { name: owner.name.clone(), browser: caller.who.clone() }
     if slow_down(who) is .Some(r) { return move r }
-    if b.password.len() > 4_000 || !fits(b.password, owner.password) {
+    if b.password.len() > 4_000 || !fits(b.password, owner.password)? {
         LoginLimits.wrong(who, Now.running())
         fail ApiError { status: 422, code: "wrong_password", said: "Wrong current password", field: "password" }
     }
     LoginLimits.right(who)
     let why = weak(b.new, owner.name)
     if !why.is_empty() { fail ApiError { status: 422, code: "weak_password", said: why, field: "new" } }
-    store.set_password(hash_password(b.new, random_bytes(16)?, cost))?
-    for id in store.end_other_sessions(session)? { Edits.clear("session $id"); Pages.leave("session $id") }
+    store.set_password(hash_password(b.new, random_bytes(16)?, cost)?)?
+    for id in store.end_other_sessions(session)? {
+        Edits.clear("session $id")
+        Pages.leave("session $id")
+    }
     let keys = store.keys()?
     if b.end_keys == .Some(true) {
-        for k in keys { if store.drop_key(k.id)? { Edits.clear("key ${k.id}"); Pages.leave("key ${k.id}") } }
+        for k in keys { if store.drop_key(k.id)? {
+            Edits.clear("key ${k.id}")
+            Pages.leave("key ${k.id}")
+        } }
         keys = []
         ChangeFeed.changed(["keys"])
     }
     answer(PasswordChanged { name: owner.name.clone(), keys: keys.len() })
 }
 
-fn slow_down(who: LoginClient) -> Option<http.Response> needs { LoginLimits, Now } {
+priv fn slow_down(who: LoginClient) -> Option<http.Response> needs { LoginLimits, Now } {
     let wait = LoginLimits.wait(who, Now.running())
     if wait == 0 { return .None }
     let said = "Too many attempts. Try again in ${if wait == 1 { "a second" } else { "$wait seconds" }}."
@@ -321,46 +340,50 @@ fn slow_down(who: LoginClient) -> Option<http.Response> needs { LoginLimits, Now
 }
 
 /// A browser that was signed in once is told so in a cookie nobody else can make: see `LoginLimits`. It opens nothing.
-fn know_browser() -> str needs { native.Db, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn know_browser() -> str needs { crypto.Crypto, native.Db, std.sys.Random } fails { native.DbError, ApiError } {
     let id = random_text(12)?
     "$id.${known_seal(id)?}"
 }
-fn known_browser(req: http.Request) -> str needs { native.Db, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn known_browser(req: http.Request) -> str needs { crypto.Crypto, digest.C, native.Db, std.sys.Random } fails { native.DbError, ApiError } {
     let header = req.header("Cookie") ?? ""
     for secure in [true, false] {
         for value in cookies(header, cookie_name(KNOWN, secure)?) {
             let bits = value.split(".")
-            if bits.len() == 2 && std.crypto.ct_eq(std.bytes.of_str(bits[1]), std.bytes.of_str(known_seal(bits[0])?)) { return bits[0].clone() }
+            if bits.len() == 2 && digest.equal(std.bytes.of_str(bits[1]), std.bytes.of_str(known_seal(bits[0])?)) { return bits[0].clone() }
         }
     }
     ""
 }
-fn known_seal(id: str) -> str needs { native.Db, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn known_seal(id: str) -> str needs { crypto.Crypto, native.Db, std.sys.Random } fails { native.DbError, ApiError } {
     let secret = store.setting("known_browsers")? ?? store.set_once("known_browsers", random_text(32)?)?
-    std.enc.base64_str(std.crypto.hmac_sha256(secret, id), .UrlNoPad)
+    defer std.text.zeroize(mut secret)
+    let mac = crypto.hmac.sha256(secret, id) catch { _ => fail provider_error() }
+    defer std.mem.volatile_zero(mut mac)
+    std.enc.base64_str(mac, .UrlNoPad)
 }
 
 // ---- keys for scripts
 
-@derive(std.Json) struct KeyName { name: str, read_only: Option<bool> }
-@derive(std.Json, Eq, Show) struct Keys { keys: Vec<Key> }
-@derive(std.Json, Eq, Show) struct Key { id: i64, name: str, made: u64, used: Option<u64>, read_only: bool }
+@derive(std.Json) priv struct KeyName { priv name: str, priv read_only: Option<bool> }
+@derive(std.Json, Eq, Show) priv struct Keys { priv keys: Vec<Key> }
+@derive(std.Json, Eq, Show) priv struct Key { priv id: i64, priv name: str, priv made: u64, priv used: Option<u64>, priv read_only: bool }
 /// The only time the key itself is said.
-@derive(std.Json, Eq, Show) struct NewKey { id: i64, name: str, key: str }
+@derive(std.Json) priv struct NewKey { priv id: i64, priv name: str, priv key: str }
 
-pub fn keys() -> http.Response needs { native.Db } fails { native.DbError } {
+priv fn keys() -> http.Response needs { native.Db } fails { native.DbError } {
     answer(Keys { keys: store.keys()?.map({ k => Key { id: k.id, name: k.name.clone(), made: k.made, used: k.used, read_only: k.read_only } }) })
 }
-pub fn make_key(req: http.Request) -> http.Response needs { native.Db, Now, ChangeFeed, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn make_key(req: http.Request) -> http.Response needs { digest.C, native.Db, Now, ChangeFeed, std.sys.Random } fails { native.DbError, ApiError } {
     let asked = body_of<KeyName>(req)?
     let name = asked.name.trim()
     if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Enter a name") }
     let secret = random_text(32)?
+    defer std.text.zeroize(mut secret)
     let id = store.make_key(name, mark_of(secret), asked.read_only == .Some(true), Now.seconds())?
     ChangeFeed.changed(["keys"])
     answer(NewKey { id, name, key: "$KEY_FRONT$id-$secret" })
 }
-pub fn drop_key(req: http.Request) -> http.Response needs { native.Db, Edits, Pages, ChangeFeed } fails { native.DbError, ApiError } {
+priv fn drop_key(req: http.Request) -> http.Response needs { native.Db, Edits, Pages, ChangeFeed } fails { native.DbError, ApiError } {
     let id = number_in(req)?.to_i64()
     if !store.drop_key(id)? { fail ApiError { status: 404, code: "nothing", said: "No such key" } }
     Edits.clear("key $id")
@@ -369,7 +392,7 @@ pub fn drop_key(req: http.Request) -> http.Response needs { native.Db, Edits, Pa
     answer(Nothing {})
 }
 /// The number in an address such as /api/keys/7.
-pub fn number_in(req: http.Request) -> u64 fails { ApiError } {
+priv fn number_in(req: http.Request) -> u64 fails { ApiError } {
     let n = number_from(req.param(0) ?? "") ?? 0
     if n == 0 { fail ApiError { status: 404, code: "nothing", said: "Not found" } }
     n

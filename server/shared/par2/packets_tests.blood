@@ -1,79 +1,95 @@
 namespace par2
 
-fn three_files() -> Vec<(str, Vec<u8>)> { [("Tide/one.bin", noise(1, 40_000)), ("two.bin", noise(2, 1_001)), ("empty.nfo", []), ("three.bin", noise(3, 4_096))] }
-fn some_set() -> Made { write_set(Field.new(), three_files(), 1_024, [0, 1, 2, 7]) }
+priv fn three_files() -> Vec<(str, Vec<u8>)> { [("Tide/one.bin", noise(1, 40_000)), ("two.bin", noise(2, 1_001)), ("empty.nfo", []), ("three.bin", noise(3, 4_096))] }
+priv fn some_set() -> Made needs { digest.C } { write_set(Field.new(), three_files(), 1_024, [0, 1, 2, 7]) }
 
-fn is_whole(s: Set) -> bool {
+priv fn is_whole(s: Set) -> bool {
     let names = [f.name.clone() for f in s.files]
     names.sort()
     s.is_clear() && s.block == 1_024 && s.blocks == 40 + 1 + 4 && s.made_by == "a test" && names == ["Tide/one.bin", "empty.nfo", "three.bin", "two.bin"] && s.files.all({ f => f.sums.len() == f.blocks }) && s.others.is_empty()
 }
 
 test "a set says which files belong to it and what their blocks are" {
-    let m = some_set()
-    let all = sets_in([("Tide.par2", m.index())])
-    assert all.len() == 1 && is_whole(all[0]) && all[0].spares() == 0 && all[0].id == Mark.of(m.id)
-    let (files, next) = (all[0].files.clone(), 0u64)
-    for f in files {
-        let data = (m.files.find({ x => x.0 == f.name }) ?? ("", [])).1
-        assert f.first == next && f.bytes == data.len() && f.whole == md5(data) && f.front == md5(data[..std.num.min(FRONT, data.len())])
-        for i in 0..f.blocks { assert f.sums[i] == (Sum { md5: md5(padded(data[i * 1_024..std.num.min(data.len(), (i + 1) * 1_024)], 1_024)), crc: std.hash.crc32(padded(data[i * 1_024..std.num.min(data.len(), (i + 1) * 1_024)], 1_024)) }) }
-        next += f.blocks
+    provide { digest.C } {
+        let m = some_set()
+        let all = sets_in([("Tide.par2", m.index())])
+        assert all.len() == 1 && is_whole(all[0]) && all[0].spares() == 0 && all[0].id == Mark.of(m.id)
+        let (files, next) = (all[0].files.clone(), 0u64)
+        for f in files {
+            let data = (m.files.find({ x => x.0 == f.name }) ?? ("", [])).1
+            assert f.first == next && f.bytes == data.len() && f.whole == md5(data) && f.front == md5(data[..std.num.min(FRONT, data.len())])
+            for i in 0..f.blocks { assert f.sums[i] == (Sum { md5: md5(padded(data[i * 1_024..std.num.min(data.len(), (i + 1) * 1_024)], 1_024)), crc: std.hash.crc32(padded(data[i * 1_024..std.num.min(data.len(), (i + 1) * 1_024)], 1_024)) }) }
+            next += f.blocks
+        }
     }
 }
 test "volumes add up, whatever they are called and however often something stands in them" {
-    let m = some_set()
-    let all = sets_in([("Tide.vol0+2.par2", m.volume(0, 2)), ("a8f3e1", m.volume(1, 4)), ("Tide.par2", m.index()), ("one.bin", m.files[0].1.clone())])
-    assert all.len() == 1 && is_whole(all[0]) && all[0].spares() == 4 && all[0].spare.len() == 5
-    for x in all[0].spare { assert x.at % 4 == 0 && (x.name == "a8f3e1" || x.name == "Tide.vol0+2.par2") }
+    provide { digest.C } {
+        let m = some_set()
+        let all = sets_in([("Tide.vol0+2.par2", m.volume(0, 2)), ("a8f3e1", m.volume(1, 4)), ("Tide.par2", m.index()), ("one.bin", m.files[0].1.clone())])
+        assert all.len() == 1 && is_whole(all[0]) && all[0].spares() == 4 && all[0].spare.len() == 5
+        for x in all[0].spare { assert x.at % 4 == 0 && (x.name == "a8f3e1" || x.name == "Tide.vol0+2.par2") }
+    }
 }
 test "several sets in one folder stay apart" {
-    let (a, b) = (some_set(), write_set(Field.new(), [("Marrow.mkv", noise(9, 5_000))], 512, [0]))
-    let both = b.volume(0, 1)
-    both.push_bytes(a.volume(0, 1))
-    let all = sets_in([("Tide.par2", a.index()), ("mixed.par2", both)])
-    assert all.len() == 2 && is_whole(all[0]) && all[0].spares() == 1 && all[1].files[0].name == "Marrow.mkv" && all[1].spares() == 1 && all[1].blocks == 10
+    provide { digest.C } {
+        let (a, b) = (some_set(), write_set(Field.new(), [("Marrow.mkv", noise(9, 5_000))], 512, [0]))
+        let both = b.volume(0, 1)
+        both.push_bytes(a.volume(0, 1))
+        let all = sets_in([("Tide.par2", a.index()), ("mixed.par2", both)])
+        assert all.len() == 2 && is_whole(all[0]) && all[0].spares() == 1 && all[1].files[0].name == "Marrow.mkv" && all[1].spares() == 1 && all[1].blocks == 10
+    }
 }
 test "a damaged packet is passed over, and what it said stands elsewhere" (seed: u64) {
-    let rng = std.rand.seeded(seed)
-    let m = some_set()
-    let (a, b) = (m.volume(0, 4), m.index())
-    // One byte in each packet of the first, none of the second. What comes before the packets is nothing.
-    let hurt: Vec<u8> = noise(seed, rng.below(100))
-    let at: u64 = 0
-    while at < a.len() {
-        let long = std.bytes.load_u64_le(a, at + 8)
-        let one = a.slice(at, at + long)
-        let i = rng.below(long)
-        one[i] = one[i] ^ 1u8 << rng.below(8).to_u8()
-        hurt.push_bytes(one)
-        at += long
+    provide { digest.C } {
+        let rng = std.rand.seeded(seed)
+        let m = some_set()
+        let (a, b) = (m.volume(0, 4), m.index())
+        // One byte in each packet of the first, none of the second. What comes before the packets is nothing.
+        let hurt: Vec<u8> = noise(seed, rng.below(100))
+        let at: u64 = 0
+        while at < a.len() {
+            let long = std.bytes.load_u64_le(a, at + 8)
+            let one = a.slice(at, at + long)
+            let i = rng.below(long)
+            one[i] = one[i] ^ 1 << rng.below(8).to_u8()
+            hurt.push_bytes(one)
+            at += long
+        }
+        let all = sets_in([("x.par2", hurt.clone()), ("y.par2", b)])
+        let own = all.find({ s => s.id == Mark.of(m.id) }) ?? {
+            assert false
+            return
+        }
+        assert is_whole(own) && own.spare.len() <= 4
+        // The other way round, and cut off at any place.
+        let cut = m.index()
+        cut.push_bytes(hurt[..rng.below(hurt.len())])
+        let again = sets_in([("x.par2", cut)])
+        let own = again.find({ s => s.id == Mark.of(m.id) }) ?? {
+            assert false
+            return
+        }
+        assert is_whole(own)
     }
-    let all = sets_in([("x.par2", hurt.clone()), ("y.par2", b)])
-    let own = all.find({ s => s.id == Mark.of(m.id) }) ?? { assert false; return }
-    assert is_whole(own) && own.spare.len() <= 4
-    // The other way round, and cut off at any place.
-    let cut = m.index()
-    cut.push_bytes(hurt[..rng.below(hurt.len())])
-    let again = sets_in([("x.par2", cut)])
-    let own = again.find({ s => s.id == Mark.of(m.id) }) ?? { assert false; return }
-    assert is_whole(own)
 }
 test "what is lost everywhere is known to be lost" {
-    let m = some_set()
-    for (gone, unnamed, blocks) in [(0u64, 0u64, 0u64), (1, 1, 0), (2, 0, 45)] {
-        let left: Vec<u8> = []
-        for i in 0..m.packets.len() { if i != gone { left.push_bytes(m.packets[i]) } }
-        let s = sets_in([("x.par2", left)])[0].clone()
-        assert s.is_clear() == (gone == 2) && s.unnamed == unnamed && (blocks == 0 || s.blocks == blocks)
-        assert s.files.len() + s.others.len() == (if gone == 1 { 3 } else { 4 })
-        if gone == 2 { assert s.files[0].sums.is_empty() && s.files[1].sums.len() == s.files[1].blocks }
+    provide { digest.C } {
+        let m = some_set()
+        for (gone, unnamed, blocks) in [(0u64, 0u64, 0u64), (1, 1, 0), (2, 0, 45)] {
+            let left: Vec<u8> = []
+            for i in 0..m.packets.len() { if i != gone { left.push_bytes(m.packets[i]) } }
+            let s = sets_in([("x.par2", left)])[0].clone()
+            assert s.is_clear() == (gone == 2) && s.unnamed == unnamed && (blocks == 0 || s.blocks == blocks)
+            assert s.files.len() + s.others.len() == (if gone == 1 { 3 } else { 4 })
+            if gone == 2 { assert s.files[0].sums.is_empty() && s.files[1].sums.len() == s.files[1].blocks }
+        }
     }
 }
 
 /// The same packet with something else in it, signed as if it were right.
-fn said(id: [u8], kind: str, body: Vec<u8>) -> Vec<(str, Vec<u8>)> { [("x.par2", packet(id, kind, body))] }
-fn main_of(block: u64, protected: u32, ids: Vec<Vec<u8>>) -> Vec<u8> {
+priv fn said(id: [u8], kind: str, body: Vec<u8>) -> Vec<(str, Vec<u8>)> needs { digest.C } { [("x.par2", packet(id, kind, body))] }
+priv fn main_of(block: u64, protected: u32, ids: Vec<Vec<u8>>) -> Vec<u8> {
     let out: Vec<u8> = []
     out.push_u64_le(block)
     out.push_u32_le(protected)
@@ -81,76 +97,88 @@ fn main_of(block: u64, protected: u32, ids: Vec<Vec<u8>>) -> Vec<u8> {
     out
 }
 test "numbers that nobody should believe" {
-    let m = some_set()
-    let ids = [noise(i, 16) for i in 0..4u64]
-    for body in [main_of(0, 1, ids), main_of(6, 1, ids), main_of(4, 5, ids), main_of(4, 0xFFFF_FFFF, ids), main_of(4, 2, [ids[0].clone(), ids[0].clone()]), [1, 2, 3, 4]] {
-        let all = sets_in(said(m.id, "Main", body))
-        assert all.len() == 1 && all[0].block == 0 && !all[0].is_clear()
+    provide { digest.C } {
+        let m = some_set()
+        let ids = [noise(i, 16) for i in 0..4]
+        for body in [main_of(0, 1, ids), main_of(6, 1, ids), main_of(4, 5, ids), main_of(4, 0xFFFF_FFFF, ids), main_of(4, 2, [ids[0].clone(), ids[0].clone()]), [1, 2, 3, 4]] {
+            let all = sets_in(said(m.id, "Main", body))
+            assert all.len() == 1 && all[0].block == 0 && !all[0].is_clear()
+        }
+        // Files larger than the world: as many blocks as that has no set.
+        let about = ids[0].clone()
+        about.push_bytes(noise(1, 32))
+        about.push_u64_le(std.u64.MAX)
+        about.push_str("big1")
+        let vast = joined([packet(m.id, "Main", main_of(4, 1, [ids[0].clone()])), packet(m.id, "FileDesc", about)])
+        let all = sets_in([("x.par2", vast)])
+        assert all[0].block == 4 && all[0].unnamed == 1 && all[0].blocks == 0
+        // Packets that say they are longer than their file, or shorter than a packet, and one that is nothing but beginnings.
+        for long in [0u64, 8, 63, 65, 1u64 << 40, std.u64.MAX, std.u64.MAX - 3] {
+            let one = packet(m.id, "Creator", std.bytes.of_str("nobody"))
+            std.bytes.store_u64_le_slice(mut one, 8, long)
+            one.push_bytes(m.index())
+            assert is_whole(sets_in([("x.par2", one)])[0])
+        }
+        let starts: Vec<u8> = []
+        for _ in 0..3_000 { starts.push_str("PAR2\0PKT") }
+        assert sets_in([("x.par2", starts)]).is_empty()
     }
-    // Files larger than the world: as many blocks as that has no set.
-    let about = ids[0].clone()
-    about.push_bytes(noise(1, 32))
-    about.push_u64_le(std.u64.MAX)
-    about.push_str("big1")
-    let vast = joined([packet(m.id, "Main", main_of(4, 1, [ids[0].clone()])), packet(m.id, "FileDesc", about)])
-    let all = sets_in([("x.par2", vast)])
-    assert all[0].block == 4 && all[0].unnamed == 1 && all[0].blocks == 0
-    // Packets that say they are longer than their file, or shorter than a packet, and one that is nothing but beginnings.
-    for long in [0u64, 8, 63, 65, 1u64 << 40, std.u64.MAX, std.u64.MAX - 3] {
-        let one = packet(m.id, "Creator", std.bytes.of_str("nobody"))
-        std.bytes.store_u64_le_slice(mut one, 8, long)
-        one.push_bytes(m.index())
-        assert is_whole(sets_in([("x.par2", one)])[0])
-    }
-    let starts: Vec<u8> = []
-    for _ in 0..3_000 { starts.push_str("PAR2\0PKT") }
-    assert sets_in([("x.par2", starts)]).is_empty()
 }
 test "two files with one name get two" {
-    let m = write_set(Field.new(), [("a.nfo", noise(1, 10)), ("A.NFO", noise(2, 10)), ("../a.nfo", noise(3, 10))], 4, [])
-    let names = [f.name.clone() for f in sets_in([("x.par2", m.index())])[0].files]
-    names.sort()
-    assert names.len() == 3 && names[0] != names[1] && names.all({ n => std.text.ascii_lower_str(n).ends_with("a.nfo") && !n.contains("/") })
+    provide { digest.C } {
+        let m = write_set(Field.new(), [("a.nfo", noise(1, 10)), ("A.NFO", noise(2, 10)), ("../a.nfo", noise(3, 10))], 4, [])
+        let names = [f.name.clone() for f in sets_in([("x.par2", m.index())])[0].files]
+        names.sort()
+        assert names.len() == 3 && names[0] != names[1] && names.all({ n => std.text.ascii_lower_str(n).ends_with("a.nfo") && !n.contains("/") })
+    }
 }
 test "a name in the wider letters goes first" {
-    let m = write_set(Field.new(), [("plain.srt", noise(1, 10))], 4, [])
-    let s = sets_in([("x.par2", m.index())])[0].clone()
-    let body = bytes_of(s.files[0].id)
-    for u in std.utf16.utf8_to_utf16("字幕.srt") { body.push_u16_le(u) }
-    let both = m.index()
-    both.push_bytes(packet(m.id, "UniFileN", body))
-    assert sets_in([("x.par2", both)])[0].files[0].name == "字幕.srt"
+    provide { digest.C } {
+        let m = write_set(Field.new(), [("plain.srt", noise(1, 10))], 4, [])
+        let s = sets_in([("x.par2", m.index())])[0].clone()
+        let body = bytes_of(s.files[0].id)
+        for u in std.utf16.utf8_to_utf16("字幕.srt") { body.push_u16_le(u) }
+        let both = m.index()
+        both.push_bytes(packet(m.id, "UniFileN", body))
+        assert sets_in([("x.par2", both)])[0].files[0].name == "字幕.srt"
+    }
 }
 test "a recovery block that says it is longer than it is hides nothing behind it" {
-    let m = some_set()
-    let a = m.volume(0, 1)
-    let long = std.bytes.load_u64_le(a, 8)
-    for more in [4u64, 500, a.len() - long - 4] {
-        let hurt = a.clone()
-        hurt.put_u64_le(8, long + more)
-        let s = sets_in([("x.par2", hurt)])[0].clone()
-        assert is_whole(s) && s.spares() == 0
+    provide { digest.C } {
+        let m = some_set()
+        let a = m.volume(0, 1)
+        let long = std.bytes.load_u64_le(a, 8)
+        for more in [4u64, 500, a.len() - long - 4] {
+            let hurt = a.clone()
+            hurt.put_u64_le(8, long + more)
+            let s = sets_in([("x.par2", hurt)])[0].clone()
+            assert is_whole(s) && s.spares() == 0
+        }
     }
 }
 test "a packet is found wherever it begins" {
-    let m = some_set()
-    for before in [1u64, 7, 65_528, 65_529, 65_530, 65_532, 65_535, 65_536, 65_537, 131_066] {
-        let b = noise(4, before)
-        b.push_bytes(m.index())
-        assert is_whole(sets_in([("x.par2", b)])[0])
+    provide { digest.C } {
+        let m = some_set()
+        for before in [1u64, 7, 65_528, 65_529, 65_530, 65_532, 65_535, 65_536, 65_537, 131_066] {
+            let b = noise(4, before)
+            b.push_bytes(m.index())
+            assert is_whole(sets_in([("x.par2", b)])[0])
+        }
     }
 }
 
 test "no two files of a set lie in one place, and none where another one has a folder" {
-    let f = Field.new()
-    let all: Vec<(str, Vec<u8>)> = []
-    for name in ["x", "x/b.mkv", "X/B.mkv", "é.nfo", "É.nfo", "y/z", "y"] { all.push((name.clone(), std.bytes.of_str(name))) }
-    let s = sets_in([("x.par2", write_set(f, all, 4, []).index())])[0].clone()
-    let names = s.files.map({ f => std.text.lower(f.name) })
-    for i in 0..names.len() { for k in 0..names.len() { if i != k { assert names[i] != names[k] && !names[i].starts_with("${names[k]}/") } } }
-    // Tens of thousands with one name are no work.
-    let (d, taken): (Draft, std.BTreeMap<str, u64>) = (Draft { id: Mark { low: 0, high: 0 }, files: std.BTreeMap.new(), sums: std.BTreeMap.new(), names: std.BTreeMap.new() }, std.BTreeMap.new())
-    let same = File { id: Mark { low: 0, high: 0 }, name: "x", bytes: 0, whole: Mark { low: 0, high: 0 }, front: Mark { low: 0, high: 0 } }
-    for _ in 0..20_000 { let _ = d.name_for(same, mut taken) }
-    assert taken.len() == 20_000
+    provide { digest.C } {
+        let f = Field.new()
+        let all: Vec<(str, Vec<u8>)> = []
+        for name in ["x", "x/b.mkv", "X/B.mkv", "é.nfo", "É.nfo", "y/z", "y"] { all.push((name.clone(), std.bytes.of_str(name))) }
+        let s = sets_in([("x.par2", write_set(f, all, 4, []).index())])[0].clone()
+        let names = s.files.map({ f => std.text.lower(f.name) })
+        for i in 0..names.len() { for k in 0..names.len() { if i != k { assert names[i] != names[k] && !names[i].starts_with("${names[k]}/") } } }
+        // Tens of thousands with one name are no work.
+        let (d, taken): (Draft, std.BTreeMap<str, u64>) = (Draft { id: Mark { low: 0, high: 0 }, files: std.BTreeMap.new(), sums: std.BTreeMap.new(), names: std.BTreeMap.new() }, std.BTreeMap.new())
+        let same = File { id: Mark { low: 0, high: 0 }, name: "x", bytes: 0, whole: Mark { low: 0, high: 0 }, front: Mark { low: 0, high: 0 } }
+        for _ in 0..20_000 { let _ = d.name_for(same, mut taken) }
+        assert taken.len() == 20_000
+    }
 }

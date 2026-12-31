@@ -1,7 +1,7 @@
 namespace store
 
-const TODAY: u64 = 1_800_000_000
-fn a_video(title: core.TitleId, unit: core.UnitId, path: str, added: u64, tracks: Vec<core.EmbeddedTrack>) -> core.FileId needs { native.Db } fails { native.DbError } {
+priv const TODAY: u64 = 1_800_000_000
+priv fn a_video(title: core.TitleId, unit: core.UnitId, path: str, added: u64, tracks: Vec<core.EmbeddedTrack>) -> core.FileId needs { native.Db } fails { native.DbError } {
     let root = if path.starts_with("S") { "tv" } else { "films" }
     let file = core.File { id: core.FileId { n: 0 }, title, units: [unit], place: arrtery.Place { root, path: path.clone() }, bytes: 1_000, added }
     native.write { mut tx =>
@@ -10,11 +10,11 @@ fn a_video(title: core.TitleId, unit: core.UnitId, path: str, added: u64, tracks
         core.FileId { n: id }
     }?
 }
-fn spoken(language: str) -> core.EmbeddedTrack { core.EmbeddedTrack { kind: .Sound, language: language.clone() } }
-fn written(language: str) -> core.EmbeddedTrack { core.EmbeddedTrack { kind: .Subtitles, language: language.clone() } }
-fn units_of(title: core.TitleId) -> Vec<core.UnitId> needs { native.Db } fails { native.DbError } { if title_record(title)? is .Some(f) { f.units.map({ u => u.id }) } else { [] } }
+priv fn spoken(language: str) -> core.EmbeddedTrack { core.EmbeddedTrack { kind: .Sound, language: language.clone() } }
+priv fn written(language: str) -> core.EmbeddedTrack { core.EmbeddedTrack { kind: .Subtitles, language: language.clone() } }
+priv fn units_of(title: core.TitleId) -> Vec<core.UnitId> needs { native.Db } fails { native.DbError } { if title_record(title)? is .Some(f) { f.units.map({ u => u.id }) } else { [] } }
 /// A film and a show of three episodes, in folders that were gone through at second 5.
-fn settle_down() -> (core.TitleId, core.TitleId) needs { native.Db } fails { native.DbError } {
+priv fn settle_down() -> (core.TitleId, core.TitleId) needs { native.Db } fails { native.DbError } {
     lay_out()?
     set_roots([Root { id: "films", path: "/films", mark: "a" }, Root { id: "tv", path: "/tv", mark: "b" }], false, 1)?
     let _ = native.run(sql"UPDATE root SET known = path, came = 5")?
@@ -27,8 +27,8 @@ fn settle_down() -> (core.TitleId, core.TitleId) needs { native.Db } fails { nat
     let _ = native.run(sql"INSERT INTO connection(part, name, settings, place, since) VALUES ('a', 'A', '{}', 1, 0), ('b', 'B', '{}', 2, 0)")?
     (film, show)
 }
-const BOTH: [str; 2] = ["films", "tv"]
-fn lacks_now(languages: Vec<str>) -> str needs { native.Db } fails { native.DbError } {
+priv const BOTH: [str; 2] = ["films", "tv"]
+priv fn lacks_now(languages: Vec<str>) -> str needs { native.Db } fails { native.DbError } {
     std.text.join(lacking(core.SubtitleSettings { languages: languages.clone() }, BOTH.to_vec(), TODAY)?.map({ l => "${l.file.n}:${std.text.join(l.needs.map({ n => n.language.clone() }), "+")}${if l.soon { "!" } else { "" }}${if l.found { "" } else { " new" }}" }), ", ")
 }
 
@@ -96,7 +96,7 @@ test "what came of looking, what the owner said, and what the day still allows" 
         assert allowance(1, 200)? is .None && subtitle_searches()?.is_empty() && subtitle_answers()?.is_empty()
     } }
 }
-fn a_text(file: core.FileId, unit: core.UnitId, path: str, video: str) -> OwnSubtitle {
+priv fn a_text(file: core.FileId, unit: core.UnitId, path: str, video: str) -> OwnSubtitle {
     OwnSubtitle { file, units: [unit], at: arrtery.Place { root: "films", path: path.clone() }, print: "p", need: core.Need { language: "pt-br" }, source: core.ConnectionId { n: 1 }, key: "7", name: "Ember-X", video: video.clone(), video_bytes: 1_000, video_ms: 6_000_000, made: 50 }
 }
 test "arrtery's own subtitles: written down first, known for its own, and noticed when their video goes" {

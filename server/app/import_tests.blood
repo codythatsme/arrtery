@@ -161,43 +161,47 @@ test "activity history accepts only known events and preserves the source instan
 }
 
 test "activity history rejects incomplete or conflicting pages and ignores repeated rows" {
-    let s = SourceApp { app: "sonarr", address: "http://source.example", key: "synthetic" }
-    let path = "${s.address}/api/v3/history?page=1&pageSize=200&sortKey=date&sortDirection=descending"
-    let row = r#"{"id":1,"seriesId":4,"date":"2020-01-01T00:00:00Z","eventType":"downloadFailed","sourceTitle":"private"}"#
-    let other = row.replace("downloadFailed", "grabbed")
-    for (records, duplicate) in [("$row,$row", true), ("$row,$other", false), (row, false)] {
-        let body = "{\"page\":1,\"pageSize\":200,\"totalRecords\":2,\"records\":[$records]}"
-        provide { Imports.Kept, Now.At(1_600_000_000), arrtery.Web.Canned([arrtery.Exchange { url: path.clone(), answer: std.bytes.of_str(body) }]) } {
-            Imports.begin("mine", 1, "sonarr", Now.running())
-            if duplicate {
-                let read = read_history(s, "mine")?
-                assert read.rows.len() == 1 && read.preview.duplicates == 1 && read.preview.failures == 1
-                assert !std.json.encode(read.preview).contains("private")
-            } else { assert (try read_history(s, "mine")) is .Err(_) }
-            assert arrtery.Canned.unmet().is_empty()
-            assert arrtery.Canned.asks().all({ r => !r.changes && !r.redirects && r.wait_ms == 15_000 })
+    provide { digest.C } {
+        let s = SourceApp { app: "sonarr", address: "http://source.example", key: "synthetic" }
+        let path = "${s.address}/api/v3/history?page=1&pageSize=200&sortKey=date&sortDirection=descending"
+        let row = r#"{"id":1,"seriesId":4,"date":"2020-01-01T00:00:00Z","eventType":"downloadFailed","sourceTitle":"private"}"#
+        let other = row.replace("downloadFailed", "grabbed")
+        for (records, duplicate) in [("$row,$row", true), ("$row,$other", false), (row, false)] {
+            let body = "{\"page\":1,\"pageSize\":200,\"totalRecords\":2,\"records\":[$records]}"
+            provide { Imports.Kept, Now.At(1_600_000_000), arrtery.Web.Canned([arrtery.Exchange { url: path.clone(), answer: std.bytes.of_str(body) }]) } {
+                Imports.begin("mine", 1, "sonarr", Now.running())
+                if duplicate {
+                    let read = read_history(s, "mine")?
+                    assert read.rows.len() == 1 && read.preview.duplicates == 1 && read.preview.failures == 1
+                    assert !std.json.encode(read.preview).contains("private")
+                } else { assert (try read_history(s, "mine")) is .Err(_) }
+                assert arrtery.Canned.unmet().is_empty()
+                assert arrtery.Canned.asks().all({ r => !r.changes && !r.redirects && r.wait_ms == 15_000 })
+            }
         }
     }
 }
 
 test "activity history stops after the newest five thousand records" {
-    let s = SourceApp { app: "radarr", address: "http://source.example", key: "synthetic" }
-    let pages: Vec<arrtery.Exchange> = []
-    for p in 1..=25 {
-        let url = "${s.address}/api/v3/history?page=$p&pageSize=200&sortKey=date&sortDirection=descending"
-        let rows = ""
-        for i in 0..200 {
-            if i > 0 { rows.push(",") }
-            rows.push("{\"id\":${p * 200 + i},\"movieId\":3,\"date\":\"2020-01-01T00:00:00Z\",\"eventType\":\"grabbed\"}")
+    provide { digest.C } {
+        let s = SourceApp { app: "radarr", address: "http://source.example", key: "synthetic" }
+        let pages: Vec<arrtery.Exchange> = []
+        for p in 1..=25 {
+            let url = "${s.address}/api/v3/history?page=$p&pageSize=200&sortKey=date&sortDirection=descending"
+            let rows = ""
+            for i in 0..200 {
+                if i > 0 { rows.push(",") }
+                rows.push("{\"id\":${p * 200 + i},\"movieId\":3,\"date\":\"2020-01-01T00:00:00Z\",\"eventType\":\"grabbed\"}")
+            }
+            let body = "{\"page\":$p,\"pageSize\":200,\"totalRecords\":9999,\"records\":[$rows]}"
+            pages.push(arrtery.Exchange { url, answer: std.bytes.of_str(body) })
         }
-        let body = "{\"page\":$p,\"pageSize\":200,\"totalRecords\":9999,\"records\":[$rows]}"
-        pages.push(arrtery.Exchange { url, answer: std.bytes.of_str(body) })
-    }
-    provide { Imports.Kept, Now.At(1_600_000_000), arrtery.Web.Canned(pages) } {
-        Imports.begin("mine", 1, "radarr", Now.running())
-        let read = read_history(s, "mine")?
-        assert read.preview.ready == 5000 && read.preview.older == 4999
-        assert arrtery.Canned.asks().len() == 25
+        provide { Imports.Kept, Now.At(1_600_000_000), arrtery.Web.Canned(pages) } {
+            Imports.begin("mine", 1, "radarr", Now.running())
+            let read = read_history(s, "mine")?
+            assert read.preview.ready == 5000 && read.preview.older == 4999
+            assert arrtery.Canned.asks().len() == 25
+        }
     }
 }
 

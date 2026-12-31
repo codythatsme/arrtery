@@ -1,7 +1,7 @@
 /// Making a download true, and undoing it.
 namespace qbittorrent
 
-fn put(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, o: arrtery.Download) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+priv fn put(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, o: arrtery.Download) needs { digest.C, arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
     let .Some(t) = torrents.in_payload(o.payload) else { fail arrtery.Fault { fault_kind: .Damaged, said: "Not a torrent" } }
     let (all, s) = survey(c, config, memory)?
     if memory.with({ mut m => m.notes.misses(o.id) }) { fail problem(.Turn, "Not listed in qBittorrent, which may be starting") }
@@ -25,13 +25,13 @@ fn put(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, o:
     let now = std.sys.Clock.now()
     settle(c, config, memory, memory.with({ mut m => m.held(s) }), now)?
 }
-fn tag(c: Client, memory: std.sync.Mutex<Memory>, hash: str, download: str) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn tag(c: Client, memory: std.sync.Mutex<Memory>, hash: str, download: str) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let _ = post(c, memory, "torrents/addTags", [say("hashes", hash), say("tags", torrents.tag_of(download))])?
 }
 
 /// Lets it fetch what the download needs, and nothing else when the download is alone with it. False: nobody knows yet what is
 /// in it.
-fn see_to_files(c: Client, memory: std.sync.Mutex<Memory>, h: torrents.Held, download: str, skip: Vec<str>, me: str) -> bool needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn see_to_files(c: Client, memory: std.sync.Mutex<Memory>, h: torrents.Held, download: str, skip: Vec<str>, me: str) -> bool needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let rights = h.rights(download, me)
     if rights == .Nothing { return true }
     let parts = parts_of(c, memory, h.hash)?
@@ -44,7 +44,7 @@ fn see_to_files(c: Client, memory: std.sync.Mutex<Memory>, h: torrents.Held, dow
     true
 }
 
-fn add(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, s: Setup, o: arrtery.Download, t: torrents.Torrent) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+priv fn add(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, s: Setup, o: arrtery.Download, t: torrents.Torrent) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
     let (category, given) = memory.with { mut m => (m.category.clone(), m.categories.get_cloned(m.category)) }
     // One that is made anew gets a folder of its name beside the others.
     if given is .None { let _ = post(c, memory, "torrents/createCategory", [say("category", category), say("savePath", "")])? }
@@ -75,7 +75,7 @@ fn add(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, s:
     memory.with { mut m => m.notes.handed_over(o, t.id(), link, now) }
 }
 /// How long to share, in its own words: -2 is what its owner has set for all, and -1 is no limit.
-fn limits_for(u: torrents.Until, api: u64) -> Vec<arrtery.Pair> {
+priv fn limits_for(u: torrents.Until, api: u64) -> Vec<arrtery.Pair> {
     let none = if u.theirs { "-2" } else { "-1" }
     // An older one stops at whichever comes first. Where a site wants both it shares for good: better than too short.
     let too_old = u.both && api < 2_016_002
@@ -84,7 +84,7 @@ fn limits_for(u: torrents.Until, api: u64) -> Vec<arrtery.Pair> {
     [say("ratioLimit", ratio), say("seedingTimeLimit", minutes), say("inactiveSeedingTimeLimit", none), say("shareLimitAction", "Stop"), say("shareLimitsMode", if u.both { "MatchAll" } else { "MatchAny" })]
 }
 
-fn drop(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, id: str, when: arrtery.When) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn drop(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, id: str, when: arrtery.When) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let s = setup_of(c, memory)?
     listen(c, memory)?
     for x in memory.with({ mut m => m.notes.coming.clone() }) {
@@ -94,7 +94,7 @@ fn drop(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>, i
     memory.with { mut m => m.notes.let_go(id) }
     for x in torrents.to_drop(memory.with({ mut m => m.held(s) }), id, when, config.me) { carry_out(c, memory, s, x)? }
 }
-fn carry_out(c: Client, memory: std.sync.Mutex<Memory>, s: Setup, x: torrents.Step) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn carry_out(c: Client, memory: std.sync.Mutex<Memory>, s: Setup, x: torrents.Step) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let new = s.api >= 2_011_000
     let _ = match x {
         .Start { hash } => post(c, memory, if new { "torrents/start" } else { "torrents/resume" }, [say("hashes", hash)])?
@@ -105,6 +105,6 @@ fn carry_out(c: Client, memory: std.sync.Mutex<Memory>, s: Setup, x: torrents.St
             memory.with { mut m => m.forget(hash) }
             post(c, memory, "torrents/delete", [say("hashes", hash), say("deleteFiles", "true")])?
         }
-        .Tag { .. } | .Want { .. } | .Add => 0u32
+        .Tag | .Want | .Add => 0
     }
 }

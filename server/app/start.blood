@@ -1,7 +1,7 @@
 namespace app
 
 /// Answers the program to go on as, when there is one.
-fn run(s: Settings) -> Option<str> needs { std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
+priv fn run(s: Settings) -> Option<str> needs { digest.C, crypto.Crypto, std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
     // First of all: on Linux a signal ends the process if it reaches a thread begun before this.
     let signals = std.sys.Signals.open([.Int, .Term]) catch { e => fail StartupError { said: "Cannot handle stop signals: $e" } }
     defer std.sys.Signals.close(move signals) ?? ()
@@ -13,28 +13,27 @@ fn run(s: Settings) -> Option<str> needs { std.sys.Host, std.tasks.Tasks, native
         .Nothing => forget_record(s.home)
         .New { record } => write_record(s.home, record)?
         .GoBack { record } => return .Some(go_back(s.home, record)?)
-        .Failed { .. } => {}
+        .Failed => {}
     }
     let next = serve_until_told(s, signals, after) catch { StartupError { said } => {
         // Whatever keeps the new version from running, the one before did run.
-        if after is .New { .. } && read_record(s.home) is .Some(u) { return .Some(go_back(s.home, UpdateRecord { failed: said, ..u })?) }
+        if after is .New && read_record(s.home) is .Some(u) { return .Some(go_back(s.home, UpdateRecord { failed: said, ..u })?) }
         fail StartupError { said }
     } }
     // Stopping it is no fault of the new version.
-    if next is .None && after is .New { .. } && read_record(s.home) is .Some(u) { write_record(s.home, UpdateRecord { starts: 0, ..u })? }
+    if next is .None && after is .New && read_record(s.home) is .Some(u) { write_record(s.home, UpdateRecord { starts: 0, ..u })? }
     next
 }
 
-fn serve_until_told(s: Settings, signals: std.sys.SignalWatcher, after: AfterUpdate) -> Option<str> needs { std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
+priv fn serve_until_told(s: Settings, signals: std.sys.SignalWatcher, after: AfterUpdate) -> Option<str> needs { digest.C, crypto.Crypto, std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
     let site = Site.open(s.web) catch { StartupError { said } => {
         log_error(said)
         Site.of(s.web, Listing { pages: [], scripts: [], files: [] }, "")
     } }
     try {
         ready_database(s.home)?
-        provide { native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.TcpClient(s.reach, s.test_certificate), native.Disk.Real, http.SseHub.Memory(.{}), LoginLimits.Remembered } {
-            // The inner ones stand before everything else: whatever is to be changed anywhere comes by them. (Blood 0.0.19 loses its
-            // way when there are more than so many in one list.)
+        provide { store.Hashed, native.Db.Open("${s.home}/arrtery.db", .{}), native.Curl(s.reach, ""), native.TcpClient(s.reach, s.test_certificate), native.Disk.Real, http.SseHub.Memory(.{}), LoginLimits.Remembered } {
+            // The inner ones stand before everything else: whatever is to be changed anywhere comes by them.
             provide { SmallBuffers, FaultInjection.In(s.faults), MockServerDisk(s.room), DryRun.Said(s.dry_run, s.home), ProgramFiles.Real, FileMoves.Counted, UpdateJob.Kept } {
                 provide { ReadOnlyFs(s.home), ReadOnlyDisk(s.home), ReadOnlyWeb, ReadOnlyTcp } {
                     serve(s, site, signals, after)?
@@ -50,7 +49,7 @@ fn serve_until_told(s: Settings, signals: std.sys.SignalWatcher, after: AfterUpd
 }
 
 /// Makes the folder, and holds a lock in it for as long as arrtery runs: two at once would download everything twice.
-fn take_home(home: str) -> std.os.Fd needs { std.sys.Fs } fails { StartupError } {
+priv fn take_home(home: str) -> std.os.Fd needs { std.sys.Fs } fails { StartupError } {
     try {
         if !std.sys.Fs.exists(home)? {
             std.sys.Fs.make_dir_all(std.path.parent(home) ?? "/")?
@@ -66,14 +65,13 @@ fn take_home(home: str) -> std.os.Fd needs { std.sys.Fs } fails { StartupError }
     }
 }
 
-/// Once SQLite has undone any interrupted write, lay out an empty database or upgrade a known schema.
 /// Leave an unrecognised database alone.
-fn ready_database(home: str) needs { std.sys.Host, native.C } fails { StartupError, native.DbError } {
+priv fn ready_database(home: str) needs { std.sys.Host, native.C } fails { StartupError, native.DbError } {
     let db = "$home/arrtery.db"
     match database_state(db)? {
         .Current => {}
         .Empty => provide { native.Db.Open(db, .{ readers: 1 }) } { store.lay_out()? }
-        .Older { .. } => upgrade_database(home)?
+        .Older => upgrade_database(home)?
         .Newer { by } => fail StartupError { said: "${is_newer_said(db, by)} Nothing was changed. Install the newer version again, or restore a backup from before it: arrtery restore FILE --home ${quoted(home)}" }
         .Foreign => fail StartupError { said: "$db is not a database arrtery can use. Nothing was changed." }
     }
@@ -81,15 +79,15 @@ fn ready_database(home: str) needs { std.sys.Host, native.C } fails { StartupErr
 
 /// A phone far from home may need minutes for the app's five megabytes, and what it asks for must not be cut off:
 /// by default an answer has 30 seconds and 16 megabytes.
-const SLOWEST_MS: u64 = 900_000
-const LARGEST: u64 = 67_108_864
+priv const SLOWEST_MS: u64 = 900_000
+priv const LARGEST: u64 = 67_108_864
 /// Docker kills after ten seconds, and what is left to do after this takes one or two.
-const DRAIN_MS: u64 = 5_000
+priv const DRAIN_MS: u64 = 5_000
 /// A Mac gives a program 256 open files unless told otherwise.
-const CONNECTIONS: u64 = 200
+priv const CONNECTIONS: u64 = 200
 
 /// Where a browser finds it. `mine` is what other machines call this one, or empty when it is on no network.
-fn whereabouts(listens: u32, port: u16, mine: str) -> str {
+priv fn whereabouts(listens: u32, port: u16, mine: str) -> str {
     let here = "http://localhost:$port"
     if listens == http.LOOPBACK { return here }
     if listens != 0 { return "http://${listens / 16_777_216}.${listens / 65_536 % 256}.${listens / 256 % 256}.${listens % 256}:$port" }
@@ -97,12 +95,12 @@ fn whereabouts(listens: u32, port: u16, mine: str) -> str {
 }
 
 /// So many work, and so many more may wait before the next is told to come back later.
-fn workers(n: u64, waiting: u64) -> http.WorkerPool needs { std.tasks.Tasks } fails { StartupError } {
+priv fn workers(n: u64, waiting: u64) -> http.WorkerPool needs { std.tasks.Tasks } fails { StartupError } {
     let config = http.WorkerConfig { workers: std.num.min(n, http.WorkerPool.max_workers()), max_response_bytes: LARGEST, offload: http.OffloadOptions { max_in_flight: n + waiting, retry_after_secs: .Some(2) } }
     http.WorkerPool.new(config) catch { _ => fail StartupError { said: "Cannot start enough threads." } }
 }
 
-fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher, after: AfterUpdate) needs { std.sys.Host, std.tasks.Tasks, native.C, native.Db, native.Disk, FaultInjection, arrtery.Web, arrtery.Tcp, http.SseHub, LoginLimits, DryRun, ProgramFiles, FileMoves, UpdateJob } fails { StartupError, native.DbError } {
+priv fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher, after: AfterUpdate) needs { core.ReleaseMarks, digest.C, crypto.Crypto, std.sys.Host, std.tasks.Tasks, native.C, native.Db, native.Disk, FaultInjection, arrtery.Web, arrtery.Tcp, http.SseHub, LoginLimits, DryRun, ProgramFiles, FileMoves, UpdateJob } fails { StartupError, native.DbError } {
     let pool = workers(4, 64)?
     defer pool.release()
     // Somebody trying a connection waits up to twenty seconds, and a disk that went away can keep a worker for longer.
@@ -210,8 +208,8 @@ fn serve(s: Settings, site: Site, signals: std.sys.SignalWatcher, after: AfterUp
 /// A disk that hangs holds whoever asked it something, for as long as it likes, and so does an extension that takes a
 /// long pause. When arrtery is told to stop it does, after a few seconds, and leaves them behind: whatever they are at,
 /// being killed there loses nothing (rule 2).
-const PATIENCE_NS: u64 = 3_000_000_000
-fn insist(stopping: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>) needs { std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+priv const PATIENCE_NS: u64 = 3_000_000_000
+priv fn insist(stopping: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>) needs { std.sys.Process, std.sys.Stdio, std.sys.Clock } {
     let _ = stopping.recv() ?? true
     if stopped.recv_timeout(PATIENCE_NS) is .Err(.Timeout) {
         log_error("A disk or connection is not responding, stopping without it")

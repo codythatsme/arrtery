@@ -1,22 +1,28 @@
 /// What is made of qBittorrent's words.
 namespace qbittorrent
 
-fn heard(mut m: Memory, text: str) fails { std.json.Bad } {
+priv fn heard(mut m: Memory, text: str) fails { std.json.Bad } {
     let doc = std.json.Doc.parse(text)?
     m.hear(doc.root())
 }
-const A: str = "a1a1a1"
-fn one(more: str) -> str { "{\"rid\": 1, \"full_update\": true, \"torrents\": {\"A1A1A1\": {\"name\": \"Copperwing\", \"state\": \"downloading\", \"tags\": \"films, [k3-1]\", \"save_path\": \"/downloads/arrtery/X.[k3-1]\", \"size\": 100, \"amount_left\": 60, \"completed\": 40, \"total_size\": 100, \"ratio\": 0$more}}, \"categories\": {\"arrtery\": {\"name\": \"arrtery\", \"savePath\": \"\"}}, \"server_state\": {\"free_space_on_disk\": 5000000000, \"connection_status\": \"connected\"}}" }
-fn told(word: str) -> str { "{\"rid\": 2, \"torrents\": {\"a1a1a1\": {\"state\": \"$word\"}}}" }
-fn empty() -> Memory { Memory { category: "arrtery" } }
+priv const A: str = "a1a1a1"
+priv fn one(more: str) -> str { "{\"rid\": 1, \"full_update\": true, \"torrents\": {\"A1A1A1\": {\"name\": \"Copperwing\", \"state\": \"downloading\", \"tags\": \"films, [k3-1]\", \"save_path\": \"/downloads/arrtery/X.[k3-1]\", \"size\": 100, \"amount_left\": 60, \"completed\": 40, \"total_size\": 100, \"ratio\": 0$more}}, \"categories\": {\"arrtery\": {\"name\": \"arrtery\", \"savePath\": \"\"}}, \"server_state\": {\"free_space_on_disk\": 5000000000, \"connection_status\": \"connected\"}}" }
+priv fn told(word: str) -> str { "{\"rid\": 2, \"torrents\": {\"a1a1a1\": {\"state\": \"$word\"}}}" }
+priv fn empty() -> Memory { Memory { category: "arrtery" } }
 
 test "it is told once what there is, and then what is new" {
     let m = empty()
     heard(mut m, one(""))?
-    let t = m.all.get(A)?
-    assert t.tags == ["films", "[k3-1]"] && t.got == 40 && t.left == 60 && m.free == .Some(5_000_000_000) && m.categories.get("arrtery")? == ""
+    let .Some(t) = m.all.get_cloned(A) else {
+        assert false
+        return
+    }
+    assert t.tags == ["films", "[k3-1]"] && t.got == 40 && t.left == 60 && m.free == .Some(5_000_000_000) && m.categories.get_cloned("arrtery") == .Some("")
     heard(mut m, "{\"rid\": 2, \"torrents\": {\"a1a1a1\": {\"completed\": 100, \"amount_left\": 0, \"state\": \"uploading\", \"ratio\": 1.2345}, \"b2\": {\"name\": \"B\"}}, \"server_state\": {\"free_space_on_disk\": 1}}")?
-    let u = m.all.get(A)?
+    let .Some(u) = m.all.get_cloned(A) else {
+        assert false
+        return
+    }
     assert u.name == "Copperwing" && u.got == 100 && u.ratio == 1_235 && m.all.len() == 2 && m.free == .Some(1)
     heard(mut m, "{\"rid\": 3, \"torrents_removed\": [\"b2\"], \"categories_removed\": [\"arrtery\"]}")?
     assert m.all.len() == 1 && m.categories.is_empty()
@@ -86,7 +92,7 @@ test "settings that would hurt are said, and others are not" {
     assert hints.len() == 2 && hints[0].contains("Seeding Limits") && hints[1].contains("Do not count slow torrents")
     assert hints_in("{\"max_ratio_act\": 1, \"queueing_enabled\": true, \"max_active_downloads\": 3, \"dont_count_slow_torrents\": true}", 2_015_001)? == [] && hints_in("{}", 2_009_003)? == []
 }
-fn hints_in(text: str, api: u64) -> Vec<str> fails { std.json.Bad } {
+priv fn hints_in(text: str, api: u64) -> Vec<str> fails { std.json.Bad } {
     let doc = std.json.Doc.parse(text)?
     hints_from(doc.root(), api)
 }
@@ -96,4 +102,25 @@ test "a folder is written the way its machine does" {
     assert folder_of("arrtery", "", Setup { folder: "D:\\Downloads" }) == "D:\\Downloads\\arrtery" && folder_of("arrtery", "", Setup { folder: "D:/Downloads" }) == "D:/Downloads/arrtery"
     let config = with(arrtery.PartConfig { settings: Map.new(), roots: [arrtery.Root { id: "machine", theirs: "/" }], home: "" }, "folder", "/srv/torrents")
     assert puts(config, s, "/downloads/arrtery") == .Some(arrtery.Place { root: "machine", path: "srv/torrents" }) && puts(config, s, "/big/films") == .Some(arrtery.Place { root: "machine", path: "big/films" })
+}
+
+test "a duplicate or oversized delta cannot replace the remembered list" {
+    let m = empty()
+    heard(mut m, one(""))?
+    let long = "A".repeat(129)
+    for text in ["{\"torrents\":{\"a\":{},\"A\":{}}}", "{\"categories\":{\"a\":{},\"a\":{}}}", "{\"torrents\":{\"$long\":{}}}"] {
+        let d = std.json.Doc.parse(text)?
+        assert !accepts_list(m, d.root())
+    }
+    assert m.rid == 1 && m.all.contains(A)
+}
+
+test "a delta keeps first-seen order and a removed torrent can return once" {
+    let m = empty()
+    heard(mut m, "{\"rid\":1,\"full_update\":true,\"torrents\":{\"C\":{},\"B\":{},\"A\":{}}}")?
+    heard(mut m, "{\"rid\":2,\"torrents\":{\"B\":{}},\"torrents_removed\":[\"C\",\"A\"]}")?
+    heard(mut m, "{\"rid\":3,\"torrents\":{\"a\":{}}}")?
+    assert m.held(Setup {}).map({ h => h.hash.clone() }) == ["b", "a"]
+    m.forget("b")
+    assert m.held(Setup {}).map({ h => h.hash.clone() }) == ["a"]
 }

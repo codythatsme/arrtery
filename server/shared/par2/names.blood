@@ -2,12 +2,12 @@
 namespace par2
 
 /// The bytes of a name as text. Everybody writes UTF-8 by now. Whoever did not was most often on Windows, in the west.
-fn name_in(b: [u8]) -> str {
+priv fn name_in(b: [u8]) -> str {
     let end = b.len
     while end > 0 && b[end - 1] == 0 { end -= 1 }
     std.text.from_utf8_slice(b[..end]) ?? std.text.from_windows_1252(b[..end])
 }
-fn name_in_wide(b: [u8]) -> str {
+priv fn name_in_wide(b: [u8]) -> str {
     let units: Vec<u16> = []
     for i in 0..b.len / 2 { units.push(std.bytes.load_u16_le(b, i * 2)) }
     while !units.is_empty() && units[units.len() - 1] == 0 { units.truncate(units.len() - 1) }
@@ -15,13 +15,13 @@ fn name_in_wide(b: [u8]) -> str {
 }
 
 /// No disk takes a longer name, and what we call a file while it is not finished has to fit as well.
-const LONGEST: u64 = 240
+priv const LONGEST: u64 = 240
 /// Nobody has more folders in each other, and a Mac takes no path of more than 1,024 bytes, with all that stands in front.
-const DEEPEST: u64 = 8
-const LONGEST_PATH: u64 = 480
+priv const DEEPEST: u64 = 8
+priv const LONGEST_PATH: u64 = 480
 /// A name that stays where it is meant to: below the folder it is given in, and one that a disk takes. Folders in it stay, the
 /// last few of them where there are too many.
-pub fn tidy(name: str) -> str {
+priv fn tidy(name: str) -> str {
     let out: Vec<str> = []
     for piece in name.replace("\\", "/").split("/") {
         let clean = ""
@@ -32,7 +32,7 @@ pub fn tidy(name: str) -> str {
         out.push(shorter(one))
     }
     if out.is_empty() { return "unnamed" }
-    let (from, long) = (out.len(), 0u64)
+    let (from, long): (u64, u64) = (out.len(), 0)
     while from > 0 && out.len() - from < DEEPEST && long + out[from - 1].len() < LONGEST_PATH {
         from -= 1
         long += out[from].len() + 1
@@ -40,7 +40,7 @@ pub fn tidy(name: str) -> str {
     std.text.join(out.slice(from, out.len()), "/")
 }
 /// As much of a name as fits, with its ending.
-fn shorter(name: str) -> str {
+priv fn shorter(name: str) -> str {
     if name.len() <= LONGEST { return name.clone() }
     let dot = name.rfind(".") ?? name.len()
     let end: str = if name.len() - dot <= 20 { name[dot..].clone() } else { "" }
@@ -56,9 +56,9 @@ fn shorter(name: str) -> str {
 
 /// What the name of a .par2 file says is in it. A name is only a promise, but it is known before anything is fetched.
 @derive(Eq, Show) pub struct Volume {
-    of: str                                    // what all the names of one set begin with
-    first: u64 = 0
-    blocks: u64 = 0                            // recovery blocks. The one with none is small, and says what there is
+    pub of: str                                    // what all the names of one set begin with
+    pub first: u64 = 0
+    pub blocks: u64 = 0                            // recovery blocks. The one with none is small, and says what there is
 }
 /// "Harbour.Lights.vol007+08.par2" has eight, from the seventh on. "vol07-14", which is how the specification writes it,
 /// has the same.
@@ -71,7 +71,7 @@ pub fn volume_in(name: str) -> Option<Volume> {
     let says: str = if at + 4 <= all { low[at + 4..all].clone() } else { "" }
     for between in ["+", "-"] {
         let cut = says.find(between) ?? continue
-        let (Option.Some(a), Option.Some(b)) = (digits(says[..cut]), digits(says[cut + 1..])) else { continue }
+        let (.Some(a), .Some(b)) = (digits(says[..cut]), digits(says[cut + 1..])) else { continue }
         if between == "-" && b < a { continue }
         return .Some(Volume { of: name[..at].clone(), first: a, blocks: if between == "+" { b } else { b - a + 1 } })
     }
@@ -79,9 +79,9 @@ pub fn volume_in(name: str) -> Option<Volume> {
 }
 /// Which of these to fetch for so many recovery blocks: no more blocks than it takes, and then the fewest files. All of
 /// them when even that is not enough. `volumes`: how many blocks each has.
-pub fn enough(volumes: Vec<u64>, need: u64) -> Vec<u64> {
+priv fn enough(volumes: Vec<u64>, need: u64) -> Vec<u64> {
     if need == 0 { return [] }
-    let all = volumes.fold(0u64, { (n: u64, v: u64) -> u64 => std.u64.saturating_add(n, v) })
+    let all = volumes.fold(0, { (n: u64, v: u64) -> u64 => std.u64.saturating_add(n, v) })
     if all <= need { return [i for i in 0..volumes.len() if volumes[i] > 0] }
     // For each number of blocks up to twice what is needed: how few files make exactly that, and which was the last.
     let most = std.num.min(need, MOST_BLOCKS) * 2
@@ -107,13 +107,13 @@ pub fn enough(volumes: Vec<u64>, need: u64) -> Vec<u64> {
     for i in 0..volumes.len() { if volumes[i] >= need && !(best is .Some(b) && volumes[b] <= volumes[i]) { best = .Some(i) } }
     if best is .Some(b) { [b] } else { [i for i in 0..volumes.len() if volumes[i] > 0] }
 }
-fn digits(s: str) -> Option<u64> {
+priv fn digits(s: str) -> Option<u64> {
     if s.is_empty() || s.len() > 9 || std.text.skip_bytes(s, 0, { b => b >= '0' && b <= '9' }) != s.len() { return .None }
     .Some(std.num.parse_u64(s) ?? return .None)
 }
 
 /// "Harbour.Lights.mkv.003" is the third piece of a file that somebody cut up.
-fn piece_in(name: str) -> Option<(str, u64)> {
+priv fn piece_in(name: str) -> Option<(str, u64)> {
     let dot = name.rfind(".") ?? return .None
     let n = digits(name[dot + 1..]) ?? return .None
     if dot == 0 || name.len() - dot < 4 { return .None }

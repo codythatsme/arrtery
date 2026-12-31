@@ -1,13 +1,13 @@
 /// Choosing the two folders, and looking through the disk for them.
 namespace app
 
-@derive(std.Json, Eq, Show) struct Folders { tv: Option<Folder>, films: Option<Folder> }
-@derive(std.Json, Eq, Show) struct Folder { path: str, there: bool, writable: bool, free_bytes: Option<u64>, videos: u64, counting: bool, said: Option<str>, unread: Option<UnreadIn> = .None }
+@derive(std.Json, Eq, Show) priv struct Folders { priv tv: Option<Folder>, priv films: Option<Folder> }
+@derive(std.Json, Eq, Show) priv struct Folder { priv path: str, priv there: bool, priv writable: bool, priv free_bytes: Option<u64>, priv videos: u64, priv counting: bool, priv said: Option<str>, priv unread: Option<UnreadIn> = .None }
 /// What is in it and cannot be read: the first ones, and how many. `go_on`: what the owner said about fetching what may be in there,
 /// which they may say otherwise at any time. `.None`: nobody was asked, or has answered.
-@derive(std.Json, Eq, Show) struct UnreadIn { folders: Vec<str>, count: u64, said: str, go_on: Option<bool> }
-const MOST_UNREAD: u64 = 50
-fn unread_in(id: str) -> Option<UnreadIn> needs { native.Db } fails { native.DbError } {
+@derive(std.Json, Eq, Show) priv struct UnreadIn { priv folders: Vec<str>, priv count: u64, priv said: str, priv go_on: Option<bool> }
+priv const MOST_UNREAD: u64 = 50
+priv fn unread_in(id: str) -> Option<UnreadIn> needs { native.Db } fails { native.DbError } {
     let all = store.unread(id)?
     if all.is_empty() { return .None }
     let (yes, no) = (all.any({ u => u.answer == .Some(true) }), all.any({ u => u.answer == .Some(false) }))
@@ -15,15 +15,15 @@ fn unread_in(id: str) -> Option<UnreadIn> needs { native.Db } fails { native.DbE
     .Some(UnreadIn { folders: paths.slice(0, std.num.min(paths.len(), MOST_UNREAD)), count: paths.len(), said: blind_said(paths), go_on: if no { .Some(false) } else if yes { .Some(true) } else { .None } })
 }
 
-fn RootContent.folder(s: RootContent) -> Folder {
+pub fn RootContent.folder(s: RootContent) -> Folder {
     Folder { path: s.path.clone(), there: s.there, writable: s.writable, free_bytes: s.free, videos: s.videos, counting: s.counting, said: if s.said.is_empty() { .None } else { .Some(s.said.clone()) } }
 }
 
 /// How long an answer waits for the counting. Most folders are done by then, and whoever has a large one sees the
 /// number grow.
-const PATIENCE_MS: u64 = 1_500
+priv const PATIENCE_MS: u64 = 1_500
 
-pub fn folders() -> http.Response needs { native.Db, Roots } fails { native.DbError } {
+priv fn folders() -> http.Response needs { native.Db, Roots } fails { native.DbError } {
     let out = Folders { tv: .None, films: .None }
     for r in store.roots()? {
         if Roots.watched(r.id, r.path) is .None { Roots.settle(r.id, r.path, PATIENCE_MS) }
@@ -38,8 +38,8 @@ pub fn folders() -> http.Response needs { native.Db, Roots } fails { native.DbEr
 /// Both are always said, so that nobody takes one away by not mentioning it. `anew` are those whose disk was replaced:
 /// what is at that path now is the right one, whatever arrtery thinks. `sure` are those that looked as if they held the
 /// other kind, and do not.
-struct FolderChoice { tv: Option<str>, films: Option<str>, anew: Vec<str>, sure: Vec<str> }
-fn read_chosen(req: http.Request) -> FolderChoice fails { ApiError } {
+priv struct FolderChoice { priv tv: Option<str>, priv films: Option<str>, priv anew: Vec<str>, priv sure: Vec<str> }
+priv fn read_chosen(req: http.Request) -> FolderChoice fails { ApiError } {
     let v = body_of<std.json.Value>(req)?
     let paths: Vec<Option<str>> = []
     for id in ROOTS {
@@ -50,20 +50,20 @@ fn read_chosen(req: http.Request) -> FolderChoice fails { ApiError } {
     }
     FolderChoice { tv: paths[0].clone(), films: paths[1].clone(), anew: words_at(v, "anew"), sure: words_at(v, "sure") }
 }
-fn words_at(v: std.json.Value, key: str) -> Vec<str> {
+priv fn words_at(v: std.json.Value, key: str) -> Vec<str> {
     let out: Vec<str> = []
     let .Some(list) = v.get_view(key) else { return out }
-    let i = 0u64
+    let i: u64 = 0
     while list.at_view(i) is .Some(x) {
         out.push(x.as_str() ?? "")
         i += 1
     }
     out
 }
-fn FolderChoice.path(c: FolderChoice, id: str) -> Option<str> { if id == "tv" { c.tv.clone() } else { c.films.clone() } }
+priv fn FolderChoice.path(c: FolderChoice, id: str) -> Option<str> { if id == "tv" { c.tv.clone() } else { c.films.clone() } }
 
 /// Everything is looked at before anything is written, here or on the disks.
-pub fn choose_folders(req: http.Request, home: str) -> http.Response needs { RemovalGate, native.Db, native.Disk, Roots, LibrarySignals, ChangeFeed, Now, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn choose_folders(req: http.Request, home: str) -> http.Response needs { RemovalGate, native.Db, native.Disk, Roots, LibrarySignals, ChangeFeed, Now, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
     begin_removal()?
     defer RemovalGate.leave()
     let chosen = read_chosen(req)?
@@ -115,7 +115,7 @@ pub fn choose_folders(req: http.Request, home: str) -> http.Response needs { Rem
     // One that is not used any more loses the file by which arrtery knew it.
     for r in had { if r.mark != "" && !marked.any({ m => m.path == r.path || m.mark == r.mark }) && read_mark(r.path) == r.mark { std.sys.Fs.remove("${r.path}/$MARK_FILE") ?? () } }
     for id in ROOTS { if chosen.sure.contains(id) { store.root_is_right(id)? } }
-    for hand in [LibraryTask.Shows, LibraryTask.Films, LibraryTask.Reader] { LibrarySignals.wake(hand) }
+    for hand in [LibraryTask.Shows, .Films, .Reader] { LibrarySignals.wake(hand) }
     for id in ROOTS { Roots.look(id) }
     for r in marked { Roots.settle(r.id, r.path, PATIENCE_MS) }
     ChangeFeed.changed(["folders", "health", "titles", "overview", "recognition", "cleanup"])
@@ -124,14 +124,14 @@ pub fn choose_folders(req: http.Request, home: str) -> http.Response needs { Rem
 
 /// What is wrong with a folder somebody just chose. Nothing of theirs is in it yet, so "nothing is deleted" would only
 /// frighten them.
-fn newly_chosen(path: str, s: arrtery.Problem) -> str {
+priv fn newly_chosen(path: str, s: arrtery.Problem) -> str {
     if s.said.starts_with("Disk for") { return if s.said.contains("not found") { "No folder $path" } else { "The disk of $path is not responding" } }
     s.said.replace(WAITS, "Connect it first.")
 }
 
 /// Every film below the folder with the shows would be taken for a show, and moved about as one. No way of nesting them
 /// is harmless.
-fn keep_apart(tv: str, films: str) needs { std.sys.Fs } fails { ApiError } {
+priv fn keep_apart(tv: str, films: str) needs { std.sys.Fs } fails { ApiError } {
     let (films_in_tv, tv_in_films) = (is_within(films, tv), is_within(tv, films))
     if films_in_tv && tv_in_films { fail ApiError { status: 422, code: "same_folder", said: "Choose separate folders for shows and films", field: "films" } }
     if films_in_tv { fail ApiError { status: 422, code: "inside", said: "$films is inside $tv. Choose separate folders.", field: "films" } }
@@ -139,30 +139,30 @@ fn keep_apart(tv: str, films: str) needs { std.sys.Fs } fails { ApiError } {
 }
 
 /// "/media//tv/" as "/media/tv". `.None` for what is no whole path.
-fn plain_path(text: str) -> Option<str> {
+priv fn plain_path(text: str) -> Option<str> {
     if !text.starts_with("/") || text.len() > 1_000 || text.contains("\0") { return .None }
     .Some(std.path.normalize(text))
 }
 
 // ---- looking through the disk
 
-@derive(std.Json, Eq, Show) struct Browse { path: str, up: Option<str>, folders: Vec<Named> }
-@derive(std.Json, Eq, Show) struct Named { name: str, path: str }
+@derive(std.Json, Eq, Show) priv struct Browse { priv path: str, priv up: Option<str>, priv folders: Vec<Named> }
+@derive(std.Json, Eq, Show) priv struct Named { priv name: str, priv path: str }
 
 /// These are not on any disk, or not for anybody's films.
-fn is_no_disk(path: str) -> bool { path == "/dev" || path == "/proc" || path == "/sys" }
+priv fn is_no_disk(path: str) -> bool { path == "/dev" || path == "/proc" || path == "/sys" }
 
 /// Told no path, it begins at `media`, or at the top when that is not there.
-pub fn browse(req: http.Request, media: str) -> http.Response needs { std.sys.Fs } fails { ApiError } {
+priv fn browse(req: http.Request, media: str) -> http.Response needs { std.sys.Fs } fails { ApiError } {
     let wanted = if plain_path(media) is .Some(_) && (try std.sys.Fs.list(media)) is .Ok(_) { media.clone() } else { "/" }
     let pairs = http.parse_query_pairs(std.text.from_utf8_lossy(req.query())) catch { _ => fail bad("path", "Not a path") }
     for (key, value) in pairs { if key == "path" && !value.is_empty() { wanted = value.clone() } }
     what_is_there(plain_path(wanted) ?? { fail bad("path", "Enter a full path, starting with /") })?
 }
-@derive(std.Json) struct NewFolders { path: str, names: Vec<str> }
+@derive(std.Json) priv struct NewFolders { priv path: str, priv names: Vec<str> }
 /// Makes folders inside one that is there, for whoever begins with nothing. They get the rights of the one around them. One
 /// that is there already is as good. Answers what is there now.
-pub fn new_folders(req: http.Request) -> http.Response needs { native.Disk, DryRun, std.sys.Fs } fails { ApiError } {
+priv fn new_folders(req: http.Request) -> http.Response needs { native.Disk, DryRun, std.sys.Fs } fails { ApiError } {
     may_act("create_folders")?
     let a = body_of<NewFolders>(req)?
     let path = plain_path(a.path) ?? { fail bad("path", "Enter a full path, starting with /") }
@@ -178,7 +178,7 @@ pub fn new_folders(req: http.Request) -> http.Response needs { native.Disk, DryR
     for n in names { let _ = native.Disk.folder(joined(path, n)) catch { native.DiskError { said, .. } => fail ApiError { status: 422, code: "not_made", said, field: "names" } } }
     what_is_there(path)?
 }
-fn what_is_there(path: str) -> http.Response needs { std.sys.Fs } fails { ApiError } {
+priv fn what_is_there(path: str) -> http.Response needs { std.sys.Fs } fails { ApiError } {
     let found = std.sys.Fs.list(path) catch { std.sys.IoError { kind, .. } => fail match kind {
         .NotFound => ApiError { status: 404, code: "nothing", said: "No folder $path", field: "path" }
         .NotDir => ApiError { status: 400, code: "bad_input", said: "$path is not a folder", field: "path" }
@@ -190,8 +190,7 @@ fn what_is_there(path: str) -> http.Response needs { std.sys.Fs } fails { ApiErr
         let to = if path == "/" { "/${e.name}" } else { "$path/${e.name}" }
         if is_noise(e.name) || is_no_disk(to) { continue }
         // A link counts as what it leads to. One that leads nowhere is no folder.
-        let kind = if e.kind == .File || e.kind == .Dir { e.kind } else { match (try follow(to)) { .Ok(s) => s.kind, .Err(_) => std.sys.FileKind.Other } }
-        if kind == .Dir { all.push(Named { name: e.name.clone(), path: to }) }
+        if e.kind == .Dir || (e.kind != .File && (try follow(to)) is .Ok(s) && s.kind == .Dir) { all.push(Named { name: e.name.clone(), path: to }) }
     }
     all.sort_by({ (a: Named, b: Named) -> Ordering => {
         let o = std.text.lower(a.name).cmp(std.text.lower(b.name))
@@ -203,25 +202,25 @@ fn what_is_there(path: str) -> http.Response needs { std.sys.Fs } fails { ApiErr
 
 // ---- health
 
-@derive(std.Json, Eq, Show) struct RootHealth { id: str, path: str, there: bool, free_bytes: Option<u64>, problem: Option<ProblemSaid> }
-@derive(std.Json, Eq, Show) struct ProblemSaid { cause: str, said: str, until: Option<u64> }
-pub fn problem_said(s: arrtery.Problem) -> ProblemSaid { ProblemSaid { cause: store.cause_word(s.cause), said: s.said.clone(), until: if s.until == 0 { .None } else { .Some(s.until) } } }
+@derive(std.Json, Eq, Show) priv struct RootHealth { priv id: str, priv path: str, priv there: bool, priv free_bytes: Option<u64>, priv problem: Option<ProblemSaid> }
+@derive(std.Json, Eq, Show) priv struct ProblemSaid { priv cause: str, priv said: str, priv until: Option<u64> }
+priv fn problem_said(s: arrtery.Problem) -> ProblemSaid { ProblemSaid { cause: store.cause_word(s.cause), said: s.said.clone(), until: if s.until == 0 { .None } else { .Some(s.until) } } }
 
 /// How it stands with the room now, and not when somebody last looked: what is ordered meanwhile takes some of it.
-fn full_now(id: str) -> Option<ProblemSaid> needs { native.Db, Roots } fails { native.DbError } {
+priv fn full_now(id: str) -> Option<ProblemSaid> needs { native.Db, Roots } fails { native.DbError } {
     let .Some(s) = space_for(kind_in(id))? else { return .None }
     if s.refuses(0, what_is_in(id)) is .Some(x) { .Some(problem_said(x)) } else { .None }
 }
 /// What is in a root and cannot be looked into. A folder that somebody else's program made under another user looks to whoever
 /// counts films as if it was not there.
-fn blind_said(all: Vec<str>) -> str {
+priv fn blind_said(all: Vec<str>) -> str {
     if all.is_empty() { return "" }
     let names = all.slice(0, std.num.min(all.len(), 3)).map({ b => "“$b”" })
     let rest = all.len() - names.len()
-    let which = if rest > 0 { "${std.text.join(names, ", ")} and $rest more" } else if names.len() > 1 { "${std.text.join(names.slice(0, names.len() - 1), ", ")} and ${names[names.len() - 1]}" } else { names[0] }
+    let which = if rest > 0 { "${std.text.join(names, ", ")} and $rest more" } else if names.len() > 1 { "${std.text.join(names.slice(0, names.len() - 1), ", ")} and ${names[names.len() - 1]}" } else { names[0].clone() }
     "Cannot read $which. Check permissions and links."
 }
-fn roots_health() -> Vec<RootHealth> needs { native.Db, Roots } fails { native.DbError } {
+priv fn roots_health() -> Vec<RootHealth> needs { native.Db, Roots } fails { native.DbError } {
     let out: Vec<RootHealth> = []
     let looks = store.looks()?
     for r in store.roots()? {

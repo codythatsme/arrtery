@@ -2,16 +2,16 @@
 /// middle. The mock server's own tests hold the same archives against the formats, so neither side only agrees with itself.
 namespace unpack
 
-@derive(std.Json) struct Told { files: Vec<str>, password: str, inside: Vec<Inner> }
-@derive(std.Json) struct Inner { name: str, bytes: u64, crc: u32 }
+@derive(std.Json) priv struct Told { priv files: Vec<str>, priv password: str, priv inside: Vec<Inner> }
+@derive(std.Json) priv struct Inner { priv name: str, priv bytes: u64, priv crc: u32 }
 
-fn listed(o: Outcome) -> str {
+priv fn listed(o: Outcome) -> str {
     let got = o.work.files().map({ m => "${m.name} ${m.bytes} ${crc(0, o.bytes(m.name))}" })
     got.sort()
     "${o.why()}${std.text.join(o.shelf.wrong, "|")} ${std.text.join(got, "|")}"
 }
 /// What is wrong with any of them, or "".
-fn all_kinds(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+priv fn all_kinds(folder: str) -> str needs { digest.C, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let worker = std.sys.command("node")
     worker.args = ["tools/mock/archives.ts", folder.clone()]
     worker.stderr = .Capture
@@ -20,7 +20,7 @@ fn all_kinds(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { s
     let told = std.json.decode<std.Map<str, Told>>(std.sys.Fs.read_text("$folder/told.json")?)?
     if told.len() < 20 { return "only ${told.len()} kinds" }
     for kind in told.keys_view() {
-        let Some(t) = told.get_view(kind) else { continue }
+        let .Some(t) = told.get_view(kind) else { continue }
         let came: Vec<Held> = []
         for name in t.files { came.push(held(name.clone(), std.sys.Fs.read("$folder/$kind/$name")?)) }
         let words: Vec<str> = if t.password == "" { [] } else { ["not this", t.password.clone()] }
@@ -56,7 +56,7 @@ fn all_kinds(folder: str) -> str needs { std.sys.Fs, std.sys.Process } fails { s
     ""
 }
 test "every kind of archive the mock server writes" {
-    provide { std.sys.Host } {
+    provide { digest.C, std.sys.Host } {
         let folder = std.r#test.TempDir.with_prefix("arrtery-unpack")?
         let said = all_kinds(folder.path()) catch {
             std.sys.IoError { path, .. } => "$path cannot be read"

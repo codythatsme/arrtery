@@ -2,14 +2,14 @@
 /// might be. Nothing is followed, unpacked or repaired on the way.
 namespace tests
 
-pub struct Ask {
-    method: str = "GET"
-    path: str
-    headers: Vec<(str, str)> = []
-    body: Vec<u8> = []
-    secs: u64 = 30
+priv struct Ask {
+    priv method: str = "GET"
+    priv path: str
+    priv headers: Vec<(str, str)> = []
+    priv body: Vec<u8> = []
+    priv secs: u64 = 30
 }
-pub struct Answer { status: u64, headers: Vec<(str, str)>, body: Vec<u8> }
+pub struct Answer { priv status: u64, priv headers: Vec<(str, str)>, priv body: Vec<u8> }
 
 /// The first header of that name, or "".
 pub fn Answer.header(a: Answer, name: str) -> str { a.headers_called(name).get_cloned(0) ?? "" }
@@ -26,17 +26,17 @@ pub fn Answer.shortly(a: Answer) -> str { "${a.status} ${cut_at(a.text(), 700)}"
 
 /// Each connection keeps one of this machine's 16,000 ports for half a minute after it is closed. A test that asks in a
 /// loop without a pause takes them all, and then nothing on the machine can connect to anything.
-const MOST_CALLS: u64 = 4_000
+priv const MOST_CALLS: u64 = 4_000
 /// For a test that takes many minutes.
-pub fn may_ask(times: u64) needs { Effects } { TestEnv.note("most calls", "$times") }
+priv fn may_ask(times: u64) needs { Effects } { TestEnv.note("most calls", "$times") }
 
 /// Asks somebody on this machine. No answer at all is wrong, and has the status 0.
-pub fn call(port: u16, ask: Ask) -> Answer needs { Effects } { begin_call(port, ask).answer() }
+priv fn call(port: u16, ask: Ask) -> Answer needs { Effects } { begin_call(port, ask).answer() }
 
 /// A question that is on its way, for a test that does something else before it hears the answer. Several of them are
 /// asked at once.
-pub struct Asking { line: u64, port: u16, ask: Ask, end: u64 }
-pub fn begin_call(port: u16, ask: Ask) -> Asking needs { Effects } {
+pub struct Asking { priv line: u64, priv port: u16, priv ask: Ask, priv end: u64 }
+priv fn begin_call(port: u16, ask: Ask) -> Asking needs { Effects } {
     let calls = (std.num.parse_u64(TestEnv.noted("calls")) ?? 0) + 1
     TestEnv.note("calls", "$calls")
     let most = std.num.parse_u64(TestEnv.noted("most calls")) ?? MOST_CALLS
@@ -53,13 +53,13 @@ pub fn Asking.answer(a: Asking) -> Answer needs { Effects } {
     TestEnv.hang_up(a.line)
     got
 }
-fn no_answer(why: str) -> Answer needs { Effects } {
+priv fn no_answer(why: str) -> Answer needs { Effects } {
     wrong(why)
     Answer { status: 0, headers: [], body: std.bytes.of_str("null") }
 }
 
 /// The bytes of a question.
-pub fn request(port: u16, ask: Ask) -> Vec<u8> {
+priv fn request(port: u16, ask: Ask) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     out.push_str("${ask.method} ${ask.path} HTTP/1.1\r\n")
     if !ask.headers.any({ h => std.text.lower(h.0) == "host" }) { out.push_str("Host: 127.0.0.1:$port\r\n") }
@@ -71,7 +71,7 @@ pub fn request(port: u16, ask: Ask) -> Vec<u8> {
 }
 
 /// Sends all of it, however long they take to listen.
-pub fn say(line: u64, bytes: Vec<u8>, end: u64) needs { Effects } {
+priv fn say(line: u64, bytes: Vec<u8>, end: u64) needs { Effects } {
     let sent: u64 = 0
     while sent < bytes.len() && std.sys.Clock.now() < end {
         // Whoever has hung up may still have said why.
@@ -81,7 +81,7 @@ pub fn say(line: u64, bytes: Vec<u8>, end: u64) needs { Effects } {
     }
 }
 
-fn hear_answer(line: u64, ask: Ask, end: u64) -> Answer needs { Effects } {
+priv fn hear_answer(line: u64, ask: Ask, end: u64) -> Answer needs { Effects } {
     let got = std.bytes.Bytes.new()
     let over = false
     let head: u64 = 0
@@ -92,7 +92,10 @@ fn hear_answer(line: u64, ask: Ask, end: u64) -> Answer needs { Effects } {
         if over { return no_answer("${ask.method} ${ask.path}: they hung up after ${got.len()} bytes") }
         if std.sys.Clock.now() > end { return no_answer("${ask.method} ${ask.path}: no whole answer within ${ask.secs} seconds, only ${got.len()} bytes") }
         match TestEnv.take(line, 1_048_576) {
-            .Some(more) => if more.len() > 0 { got.push_bytes(more.view_of()); pause = 0 } else {
+            .Some(more) => if more.len() > 0 {
+                got.push_bytes(more.view_of())
+                pause = 0
+            } else {
                 attend()
                 // The first answer mostly takes less than a millisecond.
                 pause = std.num.min(pause + 1, 5)
@@ -108,7 +111,7 @@ fn hear_answer(line: u64, ask: Ask, end: u64) -> Answer needs { Effects } {
     a
 }
 /// Where the body begins, or 0 when the head is not there yet.
-pub fn after_head(got: [u8], from: u64) -> u64 {
+priv fn after_head(got: [u8], from: u64) -> u64 {
     let i = from
     while i + 4 <= got.len() {
         if got[i] == '\r' && got[i + 1] == '\n' && got[i + 2] == '\r' && got[i + 3] == '\n' { return i + 4 }
@@ -116,18 +119,18 @@ pub fn after_head(got: [u8], from: u64) -> u64 {
     }
     0
 }
-fn read_head(head: [u8]) -> (u64, Vec<(str, str)>) {
+priv fn read_head(head: [u8]) -> (u64, Vec<(str, str)>) {
     let lines = std.text.from_utf8_lossy(head).split("\r\n")
     let first = lines.get_cloned(0) ?? ""
     let status = std.num.parse_u64(first.split(" ").get_cloned(1) ?? "") ?? 0
     let headers: Vec<(str, str)> = []
     for i in 1..lines.len() {
-        let at = lines[i].find(":") catch { _ => continue }
+        let at = lines[i].find(":") catch { std.NotFound { .. } => continue }
         headers.push((lines[i][0..at].clone(), lines[i][at + 1..].clone().trim()))
     }
     (status, headers)
 }
-fn is_whole(got: [u8], head: u64, method: str, over: bool) -> bool {
+priv fn is_whole(got: [u8], head: u64, method: str, over: bool) -> bool {
     let (status, headers) = read_head(got[0..head])
     if method == "HEAD" || status == 204 || status == 304 { return true }
     let a = Answer { status, headers, body: [] }
@@ -139,7 +142,7 @@ fn is_whole(got: [u8], head: u64, method: str, over: bool) -> bool {
     if length == "" { return over }
     got.len() - head >= (std.num.parse_u64(length) ?? 0)
 }
-fn whole_of_chunks(body: Vec<u8>) -> Vec<u8> {
+priv fn whole_of_chunks(body: Vec<u8>) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     let at: u64 = 0
     while at < body.len() {
@@ -147,7 +150,7 @@ fn whole_of_chunks(body: Vec<u8>) -> Vec<u8> {
         while line < body.len() && body[line] != '\r' { line += 1 }
         let size: u64 = 0
         for c in std.text.lower(std.text.from_utf8_lossy(body.view_of()[at..line])).chars() {
-            let digit = "0123456789abcdef".find(std.text.from_scalar(c)) catch { _ => break }
+            let digit = "0123456789abcdef".find(std.text.from_scalar(c)) catch { std.NotFound { .. } => break }
             size = size * 16 + digit
         }
         let from = std.num.min(line + 2, body.len())

@@ -1,7 +1,7 @@
 namespace core
 
-fn a_track(kind: TrackKind, language: str) -> Track { Track { id: TrackId { n: 1 }, file: FileId { n: 1 }, kind, language: language.clone() } }
-fn needs_of(r: SubtitleSettings, tracks: Vec<Track>) -> str { std.text.join(lacks(r, tracks).map({ n => if n.foreign_only { "(${n.language})" } else { n.language.clone() } }), " ") }
+priv fn a_track(kind: TrackKind, language: str) -> Track { Track { id: TrackId { n: 1 }, file: FileId { n: 1 }, kind, language: language.clone() } }
+priv fn needs_of(r: SubtitleSettings, tracks: Vec<Track>) -> str { std.text.join(lacks(r, tracks).map({ n => if n.foreign_only { "(${n.language})" } else { n.language.clone() } }), " ") }
 
 test "what is there is left alone, wherever it is and whoever made it" {
     let r = SubtitleSettings { languages: ["en", "nl"] }
@@ -53,18 +53,18 @@ test "every language that the app offers has a name, and is known again beside a
     for tail in [".the.cat.returns", " et al", ".1080p.ca"] { assert language_behind(tail) == "" }
 }
 
-fn a_subtitle_target(kind: arrtery.Kind) -> SubtitleTarget {
+priv fn a_subtitle_target(kind: arrtery.Kind) -> SubtitleTarget {
     let t = if kind == .Film { a_film(1) } else { a_show(1) }
     let units: Vec<Unit> = if kind == .Film { [Unit { id: u(1), title: t.id }] } else { [Unit { name: "Low Water", ..an_episode(t, 1, 2) }] }
     let post = if kind == .Film { "Paper.Lanterns.${t.name.year ?? 0}.1080p.BluRay.x264-HARBR" } else { "Harbour.Lights.S01E02.1080p.WEB.H264-HARBR" }
     SubtitleTarget { title: move t, units, others: ["high water"], post, name: "x", length_ms: 6_000_000 }
 }
-fn a_caption(title: str) -> arrtery.Caption { arrtery.Caption { key: title.clone(), language: "en", title: title.clone() } }
-const BY: ConnectionId = ConnectionId { n: 7 }
-fn chosen(r: SubtitleTarget, all: Vec<arrtery.Caption>) -> Vec<Fit> { choose_captions(r, Need { language: "en" }, .Either, BY, all, []) }
-fn near_word(f: Fit) -> str { "${f.near}".replace("MatchLevel.", "") }
+priv fn a_caption(title: str) -> arrtery.Caption { arrtery.Caption { key: title.clone(), language: "en", title: title.clone() } }
+priv const BY: ConnectionId = ConnectionId { n: 7 }
+priv fn chosen(r: SubtitleTarget, all: Vec<arrtery.Caption>) -> Vec<Fit> { choose_captions(r, Need { language: "en" }, .Either, BY, all, []) }
+priv fn near_word(f: Fit) -> str { "${f.near}".replace("MatchLevel.", "") }
 /// Near what it is, or why it will not do.
-fn verdict(r: SubtitleTarget, c: arrtery.Caption) -> str {
+priv fn verdict(r: SubtitleTarget, c: arrtery.Caption) -> str {
     let f = chosen(r, [c.clone()])
     if f.is_empty() { "nothing" } else if f[0].good() { near_word(f[0]) } else { std.text.join(f[0].no.map({ n => n.said() }), " ") }
 }
@@ -78,7 +78,7 @@ test "the nearer to this very file, the better" {
     assert f.map({ x => "${x.at} ${near_word(x)}" }) == ["5 Exact", "4 Upload", "3 Crew", "2 Origin", "1 Unsaid", "0 Elsewhere"] && f.all({ x => x.good() })
     // In the first days something nearer will come.
     let early = chosen(SubtitleTarget { fresh: true, ..a_subtitle_target(.Show) }, all)
-    assert early[5].no == [RejectReason.Waits] && early[4].good()
+    assert early[5].no == [.Waits] && early[4].good()
 }
 test "never for another episode, another season or another cut" {
     let (show, film) = (a_subtitle_target(.Show), a_subtitle_target(.Film))
@@ -139,22 +139,22 @@ test "what somebody cannot use, does not want, or has said is wrong" {
     assert best_key(r, .Either, [web.clone(), sdh.clone()]) == "sdh" && best_key(r, .Rather, [plain.clone(), arrtery.Caption { for_sdh: true, key: "w", ..web.clone() }]) == "w"
     assert verdict(r, arrtery.Caption { kind: "sub", ..plain.clone() }).contains("Unsupported format") && verdict(r, arrtery.Caption { foreign_only: true, ..plain.clone() }).starts_with("Foreign parts only") && verdict(r, arrtery.Caption { language: "nl", ..plain.clone() }) == "nothing"
     let f = choose_captions(r, Need { language: "en" }, .Either, BY, [plain.clone(), web.clone()], [RejectedSubtitle { source: BY, key: plain.key.clone(), said: "Marked wrong" }, RejectedSubtitle { source: ConnectionId { n: 8 }, key: web.key.clone(), said: "" }])
-    assert f[0].at == 1 && f[0].good() && f[1].no == [RejectReason.Wrong { said: "Marked wrong" }]
-    assert choose_captions(r, Need { language: "en", foreign_only: true }, .Either, BY, [plain], [])[0].no == [RejectReason.Whole]
+    assert f[0].at == 1 && f[0].good() && f[1].no == [.Wrong { said: "Marked wrong" }]
+    assert choose_captions(r, Need { language: "en", foreign_only: true }, .Either, BY, [plain], [])[0].no == [.Whole]
 }
-fn best_key(r: SubtitleTarget, sdh: SdhPreference, all: Vec<arrtery.Caption>) -> str {
+priv fn best_key(r: SubtitleTarget, sdh: SdhPreference, all: Vec<arrtery.Caption>) -> str {
     let f = choose_captions(r, Need { language: "en" }, sdh, BY, all, [])
     if !f.is_empty() && f[0].good() { all[f[0].at].key.clone() } else { "" }
 }
 
-fn a_script(cues: u64, last_ms: u64) -> SubtitleStats { SubtitleStats { cues, last_ms } }
-fn judged(r: SubtitleTarget, s: SubtitleStats, rate: u32, near: MatchLevel) -> str {
+priv fn a_script(cues: u64, last_ms: u64) -> SubtitleStats { SubtitleStats { cues, last_ms } }
+priv fn judged(r: SubtitleTarget, s: SubtitleStats, rate: u32, near: MatchLevel) -> str {
     match judge_script(r, Need { language: "en" }, s, rate, near) {
         .Good { by } => "${by.0}/${by.1}"
         .Bad { said } => said.clone()
     }
 }
-const HUNDRED: u64 = 6_000_000            // a film of a hundred minutes
+priv const HUNDRED: u64 = 6_000_000            // a film of a hundred minutes
 test "what came is looked at before it is believed" {
     let r = a_subtitle_target(.Film)
     assert judged(r, a_script(900, 5_600_000), 0, .Origin) == "1/1" && judged(r, a_script(900, HUNDRED + 9_000), 0, .Origin) == "1/1"
@@ -198,7 +198,7 @@ test "new files soon and often, old ones slowly" {
     }
     assert look_again_at(0, 1, true, f) < 2 * HOUR && look_again_at(0, 1, false, f) >= 7 * DAY && look_again_at(0, 99, false, f) < 102 * DAY
 }
-fn a_short(file: u64, title: u64, turn: SubtitlePriority) -> MissingSubtitle { MissingSubtitle { file: FileId { n: file }, title: TitleId { n: title }, needs: [], turn } }
+priv fn a_short(file: u64, title: u64, turn: SubtitlePriority) -> MissingSubtitle { MissingSubtitle { file: FileId { n: file }, title: TitleId { n: title }, needs: [], turn } }
 test "a show of years does not keep every film waiting" {
     let all: Vec<MissingSubtitle> = [a_short(1, 1, .Rest), a_short(2, 1, .Rest), a_short(3, 1, .Rest), a_short(4, 2, .Rest), a_short(5, 3, .Watched), a_short(6, 2, .New), a_short(7, 1, .Asked), a_short(8, 3, .Rest)]
     let download: Vec<u64> = [7, 6, 5, 1, 4, 8, 2, 3]
@@ -209,7 +209,7 @@ test "some of the day is kept for what comes tonight" {
     // The next day has begun.
     assert may_fetch(of_day(0), .Rest, 500)
 }
-fn of_day(left: u64) -> Option<arrtery.DownloadQuota> { .Some(arrtery.DownloadQuota { left, per_day: 20, renews: 500 }) }
+priv fn of_day(left: u64) -> Option<arrtery.DownloadQuota> { .Some(arrtery.DownloadQuota { left, per_day: 20, renews: 500 }) }
 test "how long it takes, in words" {
     assert how_long(0, 20) == "" && how_long(9, 20).contains("about a day") && how_long(100, 20).contains("about 7 days") && how_long(300, 20).contains("about 3 weeks") && how_long(1_240, 20).contains("about 2 months") && how_long(40_000, 20).contains("years")
     assert how_long(5, 0) == "download time unknown"

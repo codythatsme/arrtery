@@ -2,11 +2,11 @@
 namespace tests
 
 /// The one that the test is about. A second one beside it is `Server.other`.
-pub struct Server {}
+@derive(Copy) pub struct Server {}
 
-pub fn root() -> str needs { Effects } { std.sys.Fs.resolve(".") ?? "." }
+priv fn root() -> str needs { Effects } { std.sys.Fs.resolve(".") ?? "." }
 /// The build that is tested: what `Server.is` said, ARRTERY_BIN, or what `./dev` made.
-pub fn binary() -> str needs { Effects } {
+priv fn binary() -> str needs { Effects } {
     let own = TestEnv.noted("binary")
     if own == "" { std.sys.Env.var("ARRTERY_BIN") ?? "${root()}/out/arrtery" } else { own }
 }
@@ -20,14 +20,14 @@ pub fn Server.is_released(program: str) needs { Effects } {
     Server.env("ARRTERY_ADDRESS", "127.0.0.1")
 }
 
-fn whose() -> str needs { Effects } { TestEnv.noted("server") }
+priv fn whose() -> str needs { Effects } { TestEnv.noted("server") }
 /// From now on `Server` is another one, with a folder, a port and an environment of its own. "" is the first again.
 pub fn Server.other(name: str) needs { Effects } { TestEnv.note("server", name) }
 
 /// Its own folder.
-pub fn home() -> str needs { Effects } { "${folder()}/home${whose()}" }
+priv fn home() -> str needs { Effects } { "${folder()}/home${whose()}" }
 pub fn Server.log() -> str needs { Effects } { "${folder()}/server${whose()}.log" }
-fn faults_file() -> str needs { Effects } { "${folder()}/faults${whose()}" }
+priv fn faults_file() -> str needs { Effects } { "${folder()}/faults${whose()}" }
 pub fn Server.port() -> u16 needs { Effects } {
     let key = "port${whose()}"
     if TestEnv.noted(key) == "" { TestEnv.note(key, "${free_port()}") }
@@ -36,7 +36,7 @@ pub fn Server.port() -> u16 needs { Effects } {
 pub fn Server.address() -> str needs { Effects } { "http://127.0.0.1:${Server.port()}" }
 /// None of those that the kernel gives to whoever wants any: every question of every test takes one, and one of them would
 /// have ours while arrtery is away. Tests that run at once begin to look in different places.
-pub fn free_port() -> u16 needs { Effects } {
+priv fn free_port() -> u16 needs { Effects } {
     let had = std.num.parse_u64(TestEnv.noted("ports")) ?? 0
     for i in had..20_000 {
         let port = (10_000 + (std.sys.Process.pid().to_u64() * 8 + i) % 20_000).to_u16()
@@ -54,7 +54,7 @@ pub fn free_port() -> u16 needs { Effects } {
 pub fn Server.env(name: str, value: str) needs { Effects } { TestEnv.note("env${whose()}:$name", "=$value") }
 pub fn Server.no_env(name: str) needs { Effects } { TestEnv.note("env${whose()}:$name", "") }
 /// Everything it has around it, for a command beside it too.
-fn around() -> Vec<str> needs { Effects } {
+priv fn around() -> Vec<str> needs { Effects } {
     let set: Vec<(str, str)> = [
         ("ARRTERY_CLIENT_HOME", "=${folder()}/cli${whose()}"), ("ARRTERY_SERVER", ""),
         ("ARRTERY_HOME", "=${home()}"), ("ARRTERY_PORT", "=${Server.port()}"), ("ARRTERY_FAULTS", "=${faults_file()}"), ("ARRTERY_ALLOW_REAL", ""),
@@ -81,7 +81,7 @@ pub fn Server.begin() needs { Effects } {
     if mock_address() != "" { let _ = call(mock_port(), Ask { method: "POST", path: "/mock/guard", body: std.bytes.of_str("{\"pid\": ${Server.pid()}, \"folder\": ${quoted(folder())}, \"keep\": ${quoted(TestEnv.noted("kept"))}}") }) }
 }
 /// The same, and nobody hears of it, which takes a moment. For a test that ends it at once.
-pub fn Server.begin_alone() needs { Effects } {
+priv fn Server.begin_alone() needs { Effects } {
     // Or the test would talk to an arrtery that is not its own.
     let stranger = TestEnv.dial(Server.port())
     if stranger != 0 { give_up("somebody else listens on port ${Server.port()}") }
@@ -97,14 +97,17 @@ pub fn Server.start_within(secs: u64) needs { Effects } {
     Server.begin()
     let end = tick() + secs * 1000 * slowly()
     while tick() < end {
-        if TestEnv.over("arrtery${whose()}") is .Some(how) { wrong("arrtery ended while it was starting (${code_of(how)}):\n${Server.tail(40)}"); return }
+        if TestEnv.over("arrtery${whose()}") is .Some(how) {
+            wrong("arrtery ended while it was starting (${code_of(how)}):\n${Server.tail(40)}")
+            return
+        }
         if answers("/api/state") { return }
         rest(30)
     }
     wrong("arrtery did not answer /api/state within $secs seconds:\n${Server.tail(40)}")
 }
 /// Whether somebody is there and says that all is well. Nobody there is no reason to end the test.
-fn answers(path: str) -> bool needs { Effects } {
+priv fn answers(path: str) -> bool needs { Effects } {
     let was = TestEnv.noted("patient")
     TestEnv.note("patient", "yes")
     let a = call(Server.port(), Ask { path: path.clone(), secs: 5 })
@@ -123,7 +126,7 @@ pub fn Server.stop() -> u64 needs { Effects } {
     tick() - began
 }
 /// Waits for its end and answers with what: a signal is a number below 0.
-fn Server.end_within(secs: u64) -> i64 needs { Effects } {
+priv fn Server.end_within(secs: u64) -> i64 needs { Effects } {
     let end = tick() + secs * 1000
     loop {
         if TestEnv.over("arrtery${whose()}") is .Some(how) { return code_of(how) }
@@ -133,7 +136,7 @@ fn Server.end_within(secs: u64) -> i64 needs { Effects } {
 }
 /// With what it ended, or 255 while it has not.
 pub fn Server.ended_with() -> i64 needs { Effects } { if TestEnv.over("arrtery${whose()}") is .Some(how) { code_of(how) } else { 255 } }
-pub fn code_of(how: std.sys.Exit) -> i64 {
+priv fn code_of(how: std.sys.Exit) -> i64 {
     match how {
         .Code { code } => code.to_i64()
         .Signal { number } => 0 - number.to_i64()
@@ -147,7 +150,10 @@ pub fn Server.kill() needs { Effects } {
     let _ = Server.end_within(10)
 }
 /// Killed and started again.
-pub fn Server.restart() needs { Effects } { Server.kill(); Server.start() }
+pub fn Server.restart() needs { Effects } {
+    Server.kill()
+    Server.start()
+}
 /// Asked to stop, and started again.
 pub fn Server.restart_gently() needs { Effects } {
     if Server.alive() { let _ = Server.stop() }
@@ -184,7 +190,7 @@ pub fn Server.behind(name: str) needs { Effects } {
     let c = std.sys.command("clang")
     c.args = ["-shared", "-fPIC", "-D_GNU_SOURCE", "-o", lib.clone(), "${root()}/tests/support/$name.c"]
     if !mac { c.args.push("-ldl") }
-    let _ = run_well(c)
+    let _ = expect_success(c)
     let which = if mac { "DYLD_INSERT_LIBRARIES" } else { "LD_PRELOAD" }
     let key = "env${whose()}:$which"
     let had = TestEnv.noted(key).replace("=", "").split(":").filter({ x => x != "" && x != lib })
@@ -212,15 +218,15 @@ pub fn Server.changed() -> Vec<str> needs { Effects } { if exists("${folder()}/s
 // ---- beside it
 
 /// What a program said, and how it ended.
-pub struct Ran { code: i64, out: str, err: str }
+pub struct Ran { priv code: i64, priv out: str, priv err: str }
 pub fn Ran.said(r: Ran) -> str { "${r.out}${r.err}" }
 
 /// `arrtery …` beside the server, on the same folder. `typed` is what somebody types.
-pub fn command(words: [str], typed: str) -> Ran needs { Effects } {
+priv fn command(words: [str], typed: str) -> Ran needs { Effects } {
     command_in("",words,typed)
 }
 
-pub fn command_in(directory: str, words: [str], typed: str) -> Ran needs { Effects } {
+priv fn command_in(directory: str, words: [str], typed: str) -> Ran needs { Effects } {
     let c = std.sys.command("sh")
     if directory != "" { c.cwd = directory.clone() }
     // What is between arrtery and its libc is not for the system's own shell, and that of a Mac would keep it to itself.
@@ -232,16 +238,16 @@ pub fn command_in(directory: str, words: [str], typed: str) -> Ran needs { Effec
     c.env = .Some(others)
     run(c)
 }
-fn is_between(x: str) -> bool { x.starts_with("LD_PRELOAD=") || x.starts_with("DYLD_INSERT_LIBRARIES=") }
+priv fn is_between(x: str) -> bool { x.starts_with("LD_PRELOAD=") || x.starts_with("DYLD_INSERT_LIBRARIES=") }
 /// The same for one that has to end with `ends`. Answers all that it said.
-pub fn cli(words: [str], ends: i64) -> str needs { Effects } { cli_with_input(words, "", ends) }
-pub fn cli_with_input(words: [str], typed: str, ends: i64) -> str needs { Effects } {
+priv fn cli(words: [str], ends: i64) -> str needs { Effects } { cli_with_input(words, "", ends) }
+priv fn cli_with_input(words: [str], typed: str, ends: i64) -> str needs { Effects } {
     let r = command(words, typed)
     if r.code != ends { wrong("arrtery ${std.text.join(words.to_vec(), " ")} ended with ${r.code}, not $ends:\n${r.said()}") }
     r.said()
 }
 /// `program(["git", "init"], [("HOME", folder())])`: with these set around it, and what is given as "" taken away.
-pub fn program(words: [str], around_it: [(str, str)]) -> std.sys.Command needs { Effects } {
+priv fn program(words: [str], around_it: [(str, str)]) -> std.sys.Command needs { Effects } {
     let c = std.sys.command(words[0])
     c.args = words.to_vec().slice(1, words.len())
     let env: Vec<str> = []
@@ -251,8 +257,8 @@ pub fn program(words: [str], around_it: [(str, str)]) -> std.sys.Command needs {
     c
 }
 /// Runs a program to its end.
-pub fn run(c: std.sys.Command) -> Ran needs { Effects } { run_for(120, c) }
-pub fn run_for(secs: u64, c: std.sys.Command) -> Ran needs { Effects } {
+priv fn run(c: std.sys.Command) -> Ran needs { Effects } { run_for(120, c) }
+priv fn run_for(secs: u64, c: std.sys.Command) -> Ran needs { Effects } {
     let cmd = c.clone()
     cmd.stdout = .Capture
     cmd.stderr = .Capture
@@ -260,14 +266,14 @@ pub fn run_for(secs: u64, c: std.sys.Command) -> Ran needs { Effects } {
     let o = std.sys.Process.run_status(cmd) catch { std.sys.IoError { kind, path } => return Ran { code: 255, out: "", err: "$path: ${if kind is .TimedOut { "it took longer than $secs seconds" } else { "it could not be run" }}" } }
     Ran { code: code_of(o.status), out: o.stdout.clone(), err: o.stderr.clone() }
 }
-pub fn run_well(c: std.sys.Command) -> str needs { Effects } {
+priv fn expect_success(c: std.sys.Command) -> str needs { Effects } {
     let r = run(c)
     if r.code != 0 { wrong("${c.program} ${std.text.join(c.args, " ")} ended with ${r.code}:\n${r.said()}") }
     r.out
 }
 
 /// Run a long-lived CLI command under the same isolated environment.
-pub fn terminal_process(name: str, args: [str], log: str) -> u64 needs { Effects } {
+priv fn terminal_process(name: str, args: [str], log: str) -> u64 needs { Effects } {
     let cmd = std.sys.command(binary())
     cmd.args = args.to_vec()
     cmd.env = .Some(around())

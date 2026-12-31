@@ -13,7 +13,7 @@ pub fn parts() -> Vec<arrtery.Part> {
     }]
 }
 
-pub layer Torznab(config: arrtery.PartConfig): arrtery.Source needs { arrtery.Web, std.sys.Clock } {
+pub layer Torznab(config: arrtery.PartConfig): arrtery.Source needs { digest.C, arrtery.Web, std.sys.Clock } {
     let site: sites.Site = sites.Site.of(config, "a Torznab site", "http")
     let memory: std.sync.Mutex<sites.Memory> = sites.open_memory()
     defer sites.close_memory(move memory)
@@ -23,17 +23,17 @@ pub layer Torznab(config: arrtery.PartConfig): arrtery.Source needs { arrtery.We
     fn fetch(key: str) -> arrtery.Payload fails { arrtery.Fault, arrtery.Problem } { fetch(site, memory, key)? }
     fn title() -> str { sites.title_in(memory) }
 }
-const WHERE: str = "With Prowlarr, end the address with an indexer's number: http://192.0.2.10:9696/1"
+priv const WHERE: str = "With Prowlarr, end the address with an indexer's number: http://192.0.2.10:9696/1"
 
 // ---- a list ---------------------------------------------------------------------------------------
 
 /// What is remembered of an offer until somebody fetches it. Links often have a key in them, so nobody else sees them.
-const LINK: str = "link"
-const MAGNET: str = "magnet"
-const HASH: str = "hash"
-const BYTES: str = "bytes"
+priv const LINK: str = "link"
+priv const MAGNET: str = "magnet"
+priv const HASH: str = "hash"
+priv const BYTES: str = "bytes"
 
-fn item_of(r: sites.Raw) -> Option<sites.Item> {
+priv fn item_of(r: sites.Raw) -> Option<sites.Item> needs { digest.C } {
     let title = std.text.join(std.text.split_whitespace(r.title), " ")
     // Prowlarr has Usenet sites behind it as well. Those are for the other extension.
     if title.is_empty() || std.text.lower(r.kind).contains("nzb") { return .None }
@@ -58,25 +58,28 @@ fn item_of(r: sites.Raw) -> Option<sites.Item> {
     }
     .Some(sites.Item { offer, ids: r.ids(), keep })
 }
-fn is_web(link: str) -> bool { let l = std.text.lower(arrtery.cut(link.trim(), 0, 7)); l == "http://" || l == "https:/" }
+priv fn is_web(link: str) -> bool {
+    let l = std.text.lower(arrtery.cut(link.trim(), 0, 7))
+    l == "http://" || l == "https:/"
+}
 
 /// A number made of what the site calls it, the hash when that is known, and the title. It is all there is to go by when
 /// arrtery was stopped since, and there is no key and no link in it.
-fn key_of(r: sites.Raw, title: str, hash: str) -> str {
+priv fn key_of(r: sites.Raw, title: str, hash: str) -> str needs { digest.C } {
     let own = if r.guid.trim().is_empty() { if r.link.is_empty() { r.page.clone() } else { r.link.clone() } } else { r.guid.trim() }
-    let id = std.enc.hex_str(std.crypto.sha1(std.bytes.of_str("$own\n${tracker_of(r)}")))
+    let id = std.enc.hex_str(digest.sha1(std.bytes.of_str("$own\n${tracker_of(r)}")))
     "${arrtery.cut(id, 0, 16)} ${if hash == "" { "-" } else { hash }} $title"
 }
 
 /// Which of its trackers a program had it from.
-fn tracker_of(r: sites.Raw) -> str {
+priv fn tracker_of(r: sites.Raw) -> str {
     for name in ["jackettindexer", "prowlarrindexer", "indexer"] {
         let said = sites.attr(r.more, name).trim()
         if said != "" { return said }
     }
     ""
 }
-fn notes_of(r: sites.Raw) -> Vec<arrtery.Pair> {
+priv fn notes_of(r: sites.Raw) -> Vec<arrtery.Pair> {
     let out: Vec<arrtery.Pair> = []
     let tracker = tracker_of(r)
     if tracker != "" { out.push(arrtery.Pair { key: "Site", value: tracker }) }
@@ -88,7 +91,7 @@ fn notes_of(r: sites.Raw) -> Vec<arrtery.Pair> {
     out
 }
 /// What its tracker asks of everybody who takes something.
-fn owed(r: sites.Raw) -> torrents.Owed {
+priv fn owed(r: sites.Raw) -> torrents.Owed {
     let kind = std.text.lower(sites.attr(r.attrs, "seedtype")).trim()
     let o = torrents.Owed { ratio: torrents.thousandths(sites.attr(r.attrs, "minimumratio")), seconds: torrents.whole(sites.attr(r.attrs, "minimumseedtime")), both: kind == "both" }
     match kind {

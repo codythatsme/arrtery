@@ -1,11 +1,11 @@
 namespace app
 
-fn offer_gone(field: str) -> ApiError {
+priv fn offer_gone(field: str) -> ApiError {
     ApiError { status: 409, code: "gone", said: "No longer available. Search again.", field: field.clone() }
 }
 
 /// Use the same candidate ranking as the list, without scheduling a search.
-fn inspect_unit(p: Proposal, mut out: Impact) needs { Asking, SubtitleOffers } fails { ApiError, native.DbError } {
+priv fn inspect_unit(p: Proposal, mut out: Impact) needs { core.ReleaseMarks, digest.C, Asking, SubtitleOffers } fails { ApiError, native.DbError } {
     let pick = p.operation == "POST downloads"
     let unit = core.UnitId { n: if pick { console.count(p.input,"unit") } else { number_from(p.target) ?? 0 } }
     let title = store.title_of(unit)? ?? { fail no_title() }
@@ -43,7 +43,7 @@ fn inspect_unit(p: Proposal, mut out: Impact) needs { Asking, SubtitleOffers } f
         ("files",console.array(files)),("downloads",console.json(active))]))
 }
 
-fn inspect_activity(p: Proposal, mut out: Impact) -> bool needs { ReviewServices, core.DownloadStore } fails { native.DbError, ApiError, arrtery.Problem } {
+priv fn inspect_activity(p: Proposal, mut out: Impact) -> bool needs { core.ReleaseMarks, ReviewServices, core.DownloadStore } fails { native.DbError, ApiError, arrtery.Problem } {
     let action = console.text(p.input, "do")
     match p.operation {
         "POST downloads" | "POST units/:id/another" | "POST units/:id/subtitles" => {

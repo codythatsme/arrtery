@@ -3,24 +3,24 @@
 namespace app
 
 /// `base` has the folders of all versions, `folder` is that of this one, and `link` leads to the program in it.
-@derive(Eq, Show) struct Installation { base: str, folder: str, kind: str, link: str }
+@derive(Eq, Show) priv struct Installation { priv base: str, priv folder: str, priv kind: str, priv link: str }
 
 /// What the archives are called: see tools/pack.ts.
-const KINDS: [str; 3] = ["linux-x86_64", "linux-arm64", "macos-arm64"]
+priv const KINDS: [str; 3] = ["linux-x86_64", "linux-arm64", "macos-arm64"]
 
 /// The folder of all versions, that of this one, and its kind. `.None`: install.sh would have put it elsewhere.
-fn installed_at(program: str, version: str) -> Option<(str, str, str)> {
+priv fn installed_at(program: str, version: str) -> Option<(str, str, str)> {
     let folder = std.path.parent(program) ?? return .None
     let base = std.path.parent(folder) ?? return .None
     for kind in KINDS { if folder == "$base/${folder_name(version, kind)}" && base.ends_with("/arrtery") && program == "$folder/arrtery" { return .Some((base.clone(), folder.clone(), kind.clone())) } }
     .None
 }
-fn folder_name(version: str, kind: str) -> str { "arrtery-$version-$kind" }
-fn invoked_as() -> str needs { std.sys.Env } { if std.os.argv0_bytes() is .Some(b) { std.text.from_utf8_lossy(b.view_of()) } else { "" } }
+priv fn folder_name(version: str, kind: str) -> str { "arrtery-$version-$kind" }
+priv fn invoked_as() -> str needs { std.sys.Env } { if std.os.argv0_bytes() is .Some(b) { std.text.from_utf8_lossy(b.view_of()) } else { "" } }
 
 /// How arrtery got here, if it can replace itself. That needs a link of install.sh's that it may change, and to have been started
 /// by that link: whoever starts one version by its own name, such as a unit that somebody wrote, would not find the next.
-fn installation(env: std.sys.EnvMap) -> Option<Installation> needs { std.sys.Fs, std.sys.Env, std.sys.Process, native.Disk } {
+priv fn installation(env: std.sys.EnvMap) -> Option<Installation> needs { std.sys.Fs, std.sys.Env, std.sys.Process, native.Disk } {
     if is_container(env) { return .None }
     let me = myself()
     let .Some((base, folder, kind)) = installed_at(me, VERSION) else { return .None }
@@ -35,15 +35,15 @@ fn installation(env: std.sys.EnvMap) -> Option<Installation> needs { std.sys.Fs,
     .None
 }
 /// Where a new version is unpacked and tried. It has a copy of the database while that lasts, with every key in it.
-fn work_folder(i: Installation) -> str { "${i.base}/.update" }
+priv fn work_folder(i: Installation) -> str { "${i.base}/.update" }
 /// In a container the program is part of the image. Docker's file says that it is one.
-fn is_container(env: std.sys.EnvMap) -> bool { (env.get("ARRTERY_IMAGE") ?? "") != "" }
+priv fn is_container(env: std.sys.EnvMap) -> bool { (env.get("ARRTERY_IMAGE") ?? "") != "" }
 
 /// The program's own files. Dry run does not stand before these: they are neither the library nor anybody else's, and they only
 /// change when the owner asks for an update.
-pub shareable service ProgramFiles {
+priv shareable service ProgramFiles {
     /// Puts a release beside the one that runs, and answers its folder. The program in it has started here by then, and has
-    /// upgraded a copy of the database in `home`. Until `lead_to` nothing uses it.
+    /// validated a copy of the database in `home`. Until `lead_to` nothing uses it.
     fn put(i: Installation, home: str, version: str, archive: [u8]) -> str fails { StartupError }
     /// From now on the link leads to the program in this folder. At any moment it leads to one or the other.
     fn lead_to(link: str, folder: str) fails { StartupError }
@@ -63,10 +63,10 @@ pub layer ProgramFiles.Real: ProgramFiles needs { std.sys.Fs, std.sys.Process, n
     fn remove(folder: str) { std.sys.Fs.remove_tree(folder) ?? () }
 }
 
-/// A database of this size takes a while to copy and upgrade.
-const TRY_MS: u64 = 900_000
+/// A database of this size takes a while to copy and check.
+priv const TRY_MS: u64 = 900_000
 
-fn unpack_and_try(i: Installation, home: str, version: str, archive: [u8], work: str) -> str needs { std.sys.Fs, std.sys.Process, native.Disk } fails { StartupError, std.sys.IoError, native.DiskError } {
+priv fn unpack_and_try(i: Installation, home: str, version: str, archive: [u8], work: str) -> str needs { std.sys.Fs, std.sys.Process, native.Disk } fails { StartupError, std.sys.IoError, native.DiskError } {
     if std.sys.Fs.exists(work)? { std.sys.Fs.remove_tree(work)? }
     std.sys.Fs.create_dir_mode(work, 0o700)?
     std.sys.Fs.create_dir_mode("$work/files", 0o755)?
@@ -80,7 +80,7 @@ fn unpack_and_try(i: Installation, home: str, version: str, archive: [u8], work:
     let program = "$work/files/$name/arrtery"
     let (runs, words) = run_quietly([program.clone(), "version"], 60_000)
     if runs != 0 || !words.starts_with("arrtery $version\n") { fail StartupError { said: "arrtery $version does not run on this system: ${last_line(words)}" } }
-    // The new version reads and upgrades a copy of the database, as it will the database itself.
+    // The new version checks a private copy before the link changes.
     let (takes, why) = run_quietly([program, "restore", "$home/arrtery.db", "--home", "$work/try"], TRY_MS)
     if takes != 0 { fail StartupError { said: "arrtery $version cannot use this database: ${last_line(why)}" } }
     settle_tree("$work/files/$name")?
@@ -91,14 +91,14 @@ fn unpack_and_try(i: Installation, home: str, version: str, archive: [u8], work:
     to
 }
 /// After this a power cut cannot take any of it away.
-fn settle_tree(folder: str) needs { std.sys.Fs, native.Disk } fails { std.sys.IoError, native.DiskError } {
+priv fn settle_tree(folder: str) needs { std.sys.Fs, native.Disk } fails { std.sys.IoError, native.DiskError } {
     for e in std.sys.Fs.list(folder)? {
         let at = "$folder/${e.name}"
         if e.kind == .Dir { settle_tree(at)? } else { native.Disk.settle(at)? }
     }
     native.Disk.settle(folder)?
 }
-fn point_link(link: str, folder: str) needs { std.sys.Fs, native.Disk } fails { StartupError } {
+priv fn point_link(link: str, folder: str) needs { std.sys.Fs, native.Disk } fails { StartupError } {
     let fresh = "${above_of(link)}/.arrtery.new"
     try {
         native.Disk.remove(fresh)?
@@ -110,7 +110,7 @@ fn point_link(link: str, folder: str) needs { std.sys.Fs, native.Disk } fails { 
         native.DiskError { said, .. } => fail StartupError { said }
     }
 }
-fn last_line(said: str) -> str {
+priv fn last_line(said: str) -> str {
     let all = said.trim().split("\n")
     all.try_pop() ?? ""
 }

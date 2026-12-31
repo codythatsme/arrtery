@@ -2,10 +2,10 @@
 /// run, and Ctrl-C.
 namespace tests
 
-const END_TO_END: [str; 4] = ["tests/e2e/dying_tests.blood", "tests/e2e/fetching_tests.blood", "tests/e2e/lid_tests.blood", "tests/support/stage_tests.blood"]
+priv const END_TO_END: [str; 4] = ["tests/e2e/dying_tests.blood", "tests/e2e/fetching_tests.blood", "tests/e2e/lid_tests.blood", "tests/support/stage_tests.blood"]
 
 /// The least that ./dev needs. Its Blood and its Node are always content, unless `blood_says` was called.
-fn small_repository() needs { Effects } {
+priv fn small_repository() needs { Effects } {
     begin_alone()
     for f in ["dev", "tools/unit.ts", "tools/e2e.ts", "tools/slot.ts", "tools/fetch.ts", "tools/pins.ts"] {
         mkdir(folder_of("${folder()}/repo/$f"))
@@ -37,28 +37,28 @@ esac
     for name in ["tsc", "prettier"] { write_program("${folder()}/repo/ui/node_modules/.bin/$name", "#!/bin/sh\nexit 0\n") }
     ui_says("5", "0")
 }
-fn ui_says(passed: str, skipped: str) needs { Effects } {
-    let node = run_well(program(["node", "-p", "process.execPath"], [])).trim()
+priv fn ui_says(passed: str, skipped: str) needs { Effects } {
+    let node = expect_success(program(["node", "-p", "process.execPath"], [])).trim()
     write_program("${folder()}/home/.blood/bin/node", "#!/bin/sh\ncase $$1 in --test) echo '# pass $passed'; echo '# skipped $skipped' ;; cli/generate.ts|ui/cli/exercise.ts|ui/browser.mjs) exit 0 ;; *) exec \"$node\" \"$$@\" ;; esac\n")
 }
 /// A few lines of shell that Blood runs when it is to test tests/<target>.
-fn blood_says(target: str, script: str) needs { Effects } { write_text("${folder()}/home/says-$target", script) }
-fn blood_report(code: i64, passed: i64, skipped: i64 = 0, choices: str = "[]", refusals: str = "[]") -> str needs { Effects } {
+priv fn blood_says(target: str, script: str) needs { Effects } { write_text("${folder()}/home/says-$target", script) }
+priv fn blood_report(code: i64, passed: i64, skipped: i64 = 0, choices: str = "[]", refusals: str = "[]") -> str needs { Effects } {
     let picked = passed + skipped + if code == 1 { 1 } else { 0 }
     let report = json("{exit_code: $code, picked: $picked, passed: $passed, skipped: $skipped, choices: $choices, refusals: $refusals, slowest: []}")
     "printf '%s\\n' '${report.encode()}'\nexit $code"
 }
-fn no_matches() -> str needs { Effects } { blood_report(2, 0, 0, "[]", "[{name: kettle, why: 'no matching tests'}]") }
-fn around_dev() -> Vec<(str, str)> needs { Effects } { [("HOME", "${folder()}/home"), ("ARRTERY_STRICT", ""), ("ARRTERY_BIN", ""), ("ARRTERY_USENET", ""), ("ARRTERY_MACHINE", "")] }
-fn dev(words: [str]) -> Ran needs { Effects } {
+priv fn no_matches() -> str needs { Effects } { blood_report(2, 0, 0, "[]", "[{name: kettle, why: 'no matching tests'}]") }
+priv fn around_dev() -> Vec<(str, str)> needs { Effects } { [("HOME", "${folder()}/home"), ("ARRTERY_STRICT", ""), ("ARRTERY_BIN", ""), ("ARRTERY_USENET", ""), ("ARRTERY_MACHINE", "")] }
+priv fn dev(words: [str]) -> Ran needs { Effects } {
     let all: Vec<str> = ["${folder()}/repo/dev"]
     for w in words { all.push(w.clone()) }
     run(program(all, around_dev()))
 }
 /// Whether a line says so of a part, as in "ok    tools-test   1s  7 tests".
-fn told_of(r: Ran, how: str, part: str) -> bool { r.said().lines().any({ x => x.split(" ").filter({ w => w != "" }).slice(0, 2) == [how.clone(), part.clone()] }) }
+priv fn told_of(r: Ran, how: str, part: str) -> bool { r.said().lines().any({ x => x.split(" ").filter({ w => w != "" }).slice(0, 2) == [how.clone(), part.clone()] }) }
 /// It has to end well, or not.
-fn dev_ends(words: [str], code: i64) -> Ran needs { Effects } {
+priv fn dev_ends(words: [str], code: i64) -> Ran needs { Effects } {
     let r = dev(words)
     if r.code != code { wrong("./dev ${std.text.join(words.to_vec(), " ")} ended with ${r.code}, not $code:\n${r.said()}") }
     r
@@ -159,7 +159,7 @@ test "the CD runners share a complete plan and refuse a stale or incomplete one"
     write_program("$repo/out/arrtery-next", "#!/bin/sh\nexit 0\n")
     let plan = program(["node", "tools/e2e.ts", "--plan"], [])
     plan.cwd = repo.clone()
-    let suites = json(run_well(plan))
+    let suites = json(expect_success(plan))
     assert suites.len("") == 7
     for name in ["browser", "updates", "release", "e2e-0", "e2e-1", "e2e-2", "e2e-3"] {
         assert suites.all("").any({ entry => entry.text("") == name })
@@ -231,7 +231,7 @@ test "what fetches is tested with both downloaders" { provide { TestEnv.Set } {
     let _ = dev_ends(["e2e", "--own"], 0)
     assert tests_with_our_own().contains("evening_tests.blood")
 } }
-fn tests_with_our_own() -> str needs { Effects } { std.text.join(read_text("${folder()}/home/blood.asked").lines().filter({ x => x.starts_with("usenet=own ") }), "\n") }
+priv fn tests_with_our_own() -> str needs { Effects } { std.text.join(read_text("${folder()}/home/blood.asked").lines().filter({ x => x.starts_with("usenet=own ") }), "\n") }
 
 test "every file that is tested with our own engine is there" { provide { TestEnv.Set } {
     small_repository()
@@ -284,14 +284,14 @@ test "Ctrl-C ends everything it started" { provide { TestEnv.Set } {
     blood_says("tools", "sleep 61.25")
     let pid = TestEnv.begin("dev", program(["${folder()}/repo/dev", "test", "tools"], around_dev()), "${folder()}/dev.log")
     watch_over(pid)
-    let _ = eventually("it to sleep", 15) { => sleepers() }
-    let _ = run_well(program(["bash", "-c", "kill -INT -- -$pid"], []))
-    let _ = eventually("it to end", 10) { => TestEnv.over("dev").is_some() }
+    let _ = expect_eventually("it to sleep", 15) { => sleepers(pid) }
+    let _ = expect_success(program(["bash", "-c", "kill -INT -- -$pid"], []))
+    let _ = expect_eventually("it to end", 10) { => TestEnv.over("dev").is_some() }
     if TestEnv.over("dev") is .Some(how) { assert code_of(how) == 130 }
     assert read_text("${folder()}/dev.log") == "stopped\n"
-    let _ = eventually("nobody to sleep any more", 3) { => sleepers().is_empty() }
+    let _ = expect_eventually("nobody to sleep any more", 3) { => sleepers(pid).is_empty() }
 } }
-fn sleepers() -> Vec<str> needs { Effects } { run(program(["pgrep", "-f", "sleep 61.25"], [])).out.lines().filter({ x => x != "" }) }
+priv fn sleepers(pid: u32) -> Vec<str> needs { Effects } { run(program(["pgrep", "-g", "$pid", "-f", "sleep 61[.]25"], [])).out.lines().filter({ x => x != "" }) }
 
 test "no more than the slots run at once, and alone means alone" { provide { TestEnv.Set } {
     begin_alone()
@@ -304,7 +304,7 @@ test "no more than the slots run at once, and alone means alone" { provide { Tes
         let five = "for i in 1 2 3 4 5; do node tools/slot.ts $flag sh -c 'echo + >>\"$$0\"; sleep 0.3; echo - >>\"$$0\"' $log & done; wait"
         let c = program(["sh", "-c", five], [("HOME", "${folder()}/home"), ("ARRTERY_SLOTS", "2"), ("ARRTERY_IN_SLOT", "")])
         c.cwd = folder()
-        let _ = run_well(c)
+        let _ = expect_success(c)
         let now: i64 = 0
         let high: i64 = 0
         for mark in read_text(log).lines() {

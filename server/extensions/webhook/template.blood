@@ -5,15 +5,15 @@ pub fn validate(settings: Map<str, str>) fails { arrtery.Problem } {
     let _ = prepare(arrtery.PartConfig { settings: settings.clone(), roots: [], home: "" }, arrtery.Message { subject: "Test", words: "Test" })?
 }
 
-fn address_ok(s: str) -> bool {
+priv fn address_ok(s: str) -> bool {
     if s.len() > 2048 || s.contains("#") || s.contains("\\") || s.contains("\"") || s.contains("<") || s.contains(">") { return false }
-    let from = if s.starts_with("https://") { 8u64 } else if s.starts_with("http://") { 7 } else { return false }
+    let from = if s.starts_with("https://") { 8 } else if s.starts_with("http://") { 7 } else { return false }
     let host = arrtery.cut(s, from, s.len()).split("/")[0].split("?")[0].clone()
     !host.is_empty() && !host.starts_with(":") && std.bytes.of_str(host).all({ c => std.text.is_ascii_alnum(c) || c is '.' | ':' | '-' | '_' | '[' | ']' }) &&
         std.bytes.of_str(s).all({ c => c > 32 && c != 127 })
 }
 
-fn prepare(config: arrtery.PartConfig, note: arrtery.Message) -> arrtery.WebRequest fails { arrtery.Problem } {
+priv fn prepare(config: arrtery.PartConfig, note: arrtery.Message) -> arrtery.WebRequest fails { arrtery.Problem } {
     let address = config.setting("address").trim()
     if !address_ok(address) { fail problem(.Setup, "Enter an address that begins with https:// and has no username, password or fragment.") }
     if !note.link.is_empty() && (!address_ok(note.link) || note.link.contains("?")) { fail problem(.Setup, "Check the public address in Settings or turn off links.") }
@@ -30,12 +30,17 @@ fn prepare(config: arrtery.PartConfig, note: arrtery.Message) -> arrtery.WebRequ
     req
 }
 
-fn custom_headers(mut headers: Vec<arrtery.Pair>, text: str) fails { arrtery.Problem } {
+priv fn custom_headers(mut headers: Vec<arrtery.Pair>, text: str) fails { arrtery.Problem } {
     let wrong = problem(.Setup, "Enter headers as a JSON object with up to 12 text values.")
-    let fields = std.json.decode<Map<str, str>>(text) catch { _ => fail wrong }
-    if fields.len() > 12 { fail wrong }
-    for name in fields.keys_view() {
-        let value = fields.lookup(name) ?? ""
+    if text.len() > 4_000 { fail wrong }
+    let p = std.json.Pull.new(text)
+    p.enter_object() catch { _ => fail wrong }
+    let scratch = std.bytes.Bytes.new()
+    let added: Vec<arrtery.Pair> = []
+    while (p.next_field_key_bytes(mut scratch) catch { _ => fail wrong }) is .Some(k) {
+        if added.len() >= 12 || k.len() > 64 { fail wrong }
+        let name = std.text.from_utf8_lossy(k)
+        let value = p.read_str() catch { _ => fail wrong }
         let lower = std.text.lower(name)
         if name.len() > 64 || name.is_empty() || !std.bytes.of_str(name).all({ c => std.text.is_ascii_alnum(c) || c == '-' }) ||
             value.is_empty() || value.len() > 2048 || !std.bytes.of_str(value).all({ c => c >= 32 && c < 127 }) {
@@ -43,19 +48,21 @@ fn custom_headers(mut headers: Vec<arrtery.Pair>, text: str) fails { arrtery.Pro
         }
         if lower is "host" | "connection" | "transfer-encoding" | "te" | "upgrade" | "trailer" | "expect" | "keep-alive" | "cookie" | "set-cookie" | "origin" | "referer" | "forwarded" | "idempotency-key" | "x-http-method-override" | "x-arrtery" ||
             lower.starts_with("content-") || lower.starts_with("proxy-") || lower.starts_with("x-forwarded-") ||
-            headers.any({ h => std.text.lower(h.key) == lower }) {
+            headers.any({ h => std.text.eq_ignore_ascii_case(h.key, name) }) || added.any({ h => std.text.eq_ignore_ascii_case(h.key, name) }) {
             fail problem(.Setup, "Remove duplicate or reserved headers. Use either a key or an Authorization header.")
         }
-        headers.push(arrtery.Pair { key: name.clone(), value })
+        added.push(arrtery.Pair { key: name, value })
     }
+    if !p.at_end() { fail wrong }
+    headers.append_move(move added)
 }
-fn action_of(note: arrtery.Message) -> str {
+priv fn action_of(note: arrtery.Message) -> str {
     if note.events.is_empty() { "test" } else if note.events.len() == 1 { note.events[0].action.clone() } else { "digest" }
 }
 
 /// Substitute once, only in JSON strings. Quotes, escapes, and braces in a title cannot introduce JSON or
 /// another placeholder. Limit expansion as well as input, even with many repetitions of a long digest.
-fn render(template: str, note: arrtery.Message) -> str fails { arrtery.Problem } {
+priv fn render(template: str, note: arrtery.Message) -> str fails { arrtery.Problem } {
     let invalid = problem(.Setup, "Use a JSON object with {{event}}, {{title}}, {{message}}, {{link}} or {{id}} in its text.")
     if template.len() > 4_000 { fail invalid }
     let doc = std.json.decode<std.json.Value>(template) catch { _ => fail invalid }

@@ -4,7 +4,7 @@
 /// asked again here, so with every loop that comes this one has less to do.
 namespace app
 
-pub shareable service CrashGuard {
+priv shareable service CrashGuard {
     /// This one is new, or was changed.
     fn look(id: u64)
     // For the task that minds.
@@ -17,13 +17,13 @@ pub shareable service CrashGuard {
     fn close()
 }
 
-@derive(Copy, Eq, Show) struct CrashRecord { id: u64, asked: Option<u64> = .None, failed: u32 = 0 }
+@derive(Copy, Eq, Show) priv struct CrashRecord { priv id: u64, priv asked: Option<u64> = .None, priv failed: u32 = 0 }
 
 /// Programs at home are asked every minute, because it costs nobody anything. A site counts every question, so it is
 /// asked once after a start and then only while something is wrong.
-fn is_due(m: CrashRecord, role: arrtery.Role, problem: Option<arrtery.Problem>, now: u64, today: u64) -> bool {
+priv fn is_due(m: CrashRecord, role: arrtery.Role, problem: Option<arrtery.Problem>, now: u64, today: u64) -> bool {
     let .Some(at) = m.asked else { return true }
-    let at_home = role is .Downloader { .. } || role is .MediaServer
+    let at_home = role is .Downloader || role is .MediaServer
     let .Some(s) = problem else { return at_home && now >= at + 60 }
     if s.until > today { return false }
     // Asking with a wrong password again and again gets an account locked.
@@ -56,18 +56,18 @@ pub layer CrashGuard.Kept: CrashGuard {
     fn next(wait_s: u64) -> bool { wait_for(bell, wait_s) }
     fn close() { bell.close() }
 }
-fn nobody_minded() -> std.sync.Mutex<Vec<CrashRecord>> { std.sync.Mutex.new([]) }
-fn stop_crash_guard(move all: std.sync.Mutex<Vec<CrashRecord>>) { let _ = std.sync.Mutex.into_inner(move all) }
+priv fn nobody_minded() -> std.sync.Mutex<Vec<CrashRecord>> { std.sync.Mutex.new([]) }
+priv fn stop_crash_guard(move all: std.sync.Mutex<Vec<CrashRecord>>) { let _ = std.sync.Mutex.into_inner(move all) }
 
-const MIND_S: u64 = 15
+priv const MIND_S: u64 = 15
 
 /// Watches the calendar. A clock that is set back leaves moments behind that have not come yet: store/clock.blood.
-struct Days { last: u64 = 0, settled: bool = false }
+@derive(Copy) pub struct Days { pub last: u64 = 0, pub settled: bool = false }
 /// arrtery is younger than this. A small computer without a clock begins every day in 1970, and whatever it says then is wrong.
-const BEFORE_ARRTERY: u64 = 1_766_000_000
+priv const BEFORE_ARRTERY: u64 = 1_766_000_000
 /// Some contexts begin with the time at which they were last on, and hear the right one within a minute or two.
-const SETTLED_S: u64 = 180
-fn Days.went_back(mut d: Days, now: u64, running: u64) -> bool {
+priv const SETTLED_S: u64 = 180
+pub fn Days.went_back(mut d: Days, now: u64, running: u64) -> bool {
     if now < BEFORE_ARRTERY { return false }
     let back = now + 600 < d.last
     d.last = now
@@ -79,7 +79,7 @@ fn Days.went_back(mut d: Days, now: u64, running: u64) -> bool {
 }
 
 /// Runs until `CrashGuard.close`.
-pub fn mind(home: str) needs { CrashGuard, ChangeFeed, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+priv fn mind(home: str) needs { digest.C, CrashGuard, ChangeFeed, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     let days = Days {}
     loop {
         try {
@@ -98,18 +98,18 @@ pub fn mind(home: str) needs { CrashGuard, ChangeFeed, Now, native.Db, Outside, 
 }
 
 /// Something this one says may be more than arrtery can read, and it would end again at every start. `.None`: it may be asked.
-fn too_dangerous(id: u64) -> Option<arrtery.Problem> needs { native.Db, Now } fails { native.DbError } {
+priv fn too_dangerous(id: u64) -> Option<arrtery.Problem> needs { native.Db, Now } fails { native.DbError } {
     let until = store.alone_until(id, VERSION, Now.seconds())?
     if until == 0 { return .None }
     .Some(arrtery.Problem { cause: .Setup, until, said: "Crashed arrtery repeatedly, paused" })
 }
 /// One line when something goes wrong, and one when it is over. A site that says "later" twenty times in an afternoon, and
 /// each time another hour, is one line all the same.
-fn log_how(name: str, problem: Option<arrtery.Problem>, before: str) needs { std.sys.Stdio, std.sys.Clock } {
+priv fn log_how(name: str, problem: Option<arrtery.Problem>, before: str) needs { std.sys.Stdio, std.sys.Clock } {
     if problem is .Some(s) { if s.said != before { log_error("$name: ${s.said}") } } else if before != "" { log_info("$name: fixed") }
 }
 
-fn mind_all(home: str) needs { CrashGuard, ChangeFeed, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError } {
+priv fn mind_all(home: str) needs { digest.C, CrashGuard, ChangeFeed, Now, native.Db, Outside, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { native.DbError, ApiError } {
     // Nobody is asked anything before somebody lives here.
     if store.owner()? is .None { return }
     let all = store.connections()?

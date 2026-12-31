@@ -11,17 +11,17 @@ pub shareable service Pace {
 }
 
 /// Five at once, for somebody who is typing, and then three every two seconds: that is never more than twenty in ten.
-const AT_ONCE: u64 = 5
-const STEP: u64 = 667_000_000
+priv const AT_ONCE: u64 = 5
+priv const STEP: u64 = 667_000_000
 /// So long somebody waits in line at most, and so long for the answer.
-const PATIENCE_MS: u64 = 60_000
-const ANSWER_MS: u64 = 30_000
+priv const PATIENCE_MS: u64 = 60_000
+priv const ANSWER_MS: u64 = 30_000
 
 /// Provide it once, where arrtery starts.
 pub layer Pace.Shared(): Pace needs { arrtery.Web, std.sys.Clock } {
     // When the line will be empty, on the clock that never goes back.
-    let line: std.sync.Mutex<u64> = open_line()
-    defer close_line(move line)
+    let line: std.sync.Mutex<Line> = std.sync.Mutex.new(Line {})
+    defer drain(move line)
     let door: std.sync.Mutex<u64> = open_line()
     defer close_line(move door)
     fn send(ask: arrtery.WebRequest, calls: u64) -> arrtery.WebResponse fails { arrtery.Problem } {
@@ -30,7 +30,7 @@ pub layer Pace.Shared(): Pace needs { arrtery.Web, std.sys.Clock } {
         let wait = line.with { mut at => take_turn(mut at, now, calls, patience) }
         let .Some(ns) = wait else { fail arrtery.Problem { cause: .Turn, said: "TVmaze's request limit is reached, retrying" } }
         std.sys.Clock.sleep(std.time.nanos(ns))
-        let left = std.num.clamp(ask.wait_ms - std.num.min(ask.wait_ms, ns / 1_000_000), 1, ANSWER_MS)
+        let left = std.num.clamp(ask.wait_ms.saturating_sub(ns / 1_000_000), 1, ANSWER_MS)
         let heard = door.with { mut n => {
             n += 1
             try arrtery.Web.send(arrtery.WebRequest { wait_ms: left, ..ask.clone() })
@@ -38,28 +38,46 @@ pub layer Pace.Shared(): Pace needs { arrtery.Web, std.sys.Clock } {
         match move heard { .Ok(a) => a, .Err(s) => fail s }
     }
     fn rest(seconds: u64) -> () {
-        let until = std.sys.Clock.now() + seconds * 1_000_000_000 + AT_ONCE * STEP
-        line.with { mut at => at = std.num.max(at, until) }
+        let until = std.sys.Clock.now().saturating_add(seconds.saturating_mul(1_000_000_000))
+        line.with { mut at => cool_down(mut at, until) }
     }
 }
 /// Whatever is asked, and however long the line is, it is over by `until`, on the clock that never goes back. Whoever
 /// would have to wait for longer is told so at once.
 pub layer Pace.Within(until: u64): Pace needs { Pace, std.sys.Clock } {
     fn send(ask: arrtery.WebRequest, calls: u64) -> arrtery.WebResponse fails { arrtery.Problem } {
-        let left = (until - std.num.min(until, std.sys.Clock.now())) / 1_000_000
+        let left = (until.saturating_sub(std.sys.Clock.now())) / 1_000_000
         Pace.send(arrtery.WebRequest { wait_ms: std.num.min(ask.wait_ms, left), ..ask.clone() }, calls)?
     }
     fn rest(seconds: u64) -> () { Pace.rest(seconds) }
 }
-fn open_line() -> std.sync.Mutex<u64> { std.sync.Mutex.new(0) }
-fn close_line(move line: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move line) }
+priv fn open_line() -> std.sync.Mutex<u64> { std.sync.Mutex.new(0) }
+priv fn close_line(move line: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.into_inner(move line) }
 
-/// How long to wait, in nanoseconds, with the turn already taken. `.None`: longer than `patience`, and nothing was taken.
-fn take_turn(mut line: u64, now: u64, calls: u64, patience: u64) -> Option<u64> {
-    let end = std.num.max(line, now) + calls * STEP
-    let ready = end - std.num.min(end, AT_ONCE * STEP)
-    let wait = ready - std.num.min(ready, now)
-    if wait > patience { return .None }
-    line = end
-    .Some(wait)
+priv fn new_limiter() -> ratelimit.Limiter { ratelimit.Limiter.new(ratelimit.Config.every(STEP, AT_ONCE) ?? ratelimit.Config.per_second(1, 1)) }
+
+priv struct Line {
+    priv limiter: ratelimit.Limiter = new_limiter()
+    priv ready: u64 = 0
+    priv quiet_until: u64 = 0
+}
+
+priv fn drain(move line: std.sync.Mutex<Line>) { let _ = std.sync.Mutex.into_inner(move line) }
+
+/// Empty the burst at the end of the server's quiet period, unless the
+/// existing reservations already extend further.
+priv fn cool_down(mut line: Line, until: u64) {
+    if line.ready >= until { return }
+    line.limiter.reset()
+    let _ = line.limiter.reserve_n(until, AT_ONCE, 0)
+    line.ready = until
+    line.quiet_until = until
+}
+
+priv fn take_turn(mut line: Line, now: u64, calls: u64, patience: u64) -> Option<u64> {
+    let quiet = line.quiet_until.saturating_sub(now)
+    if quiet > patience { return .None }
+    let .Reserved(r) = line.limiter.reserve_n(now + quiet, calls, patience - quiet) else { return .None }
+    line.ready = r.ready_at_ns
+    .Some(quiet + r.wait_ns)
 }

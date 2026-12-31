@@ -3,9 +3,9 @@
 namespace torznab
 
 /// A whole show in small pieces does not come to this.
-const LARGEST: u64 = 33_554_432
+priv const LARGEST: u64 = 33_554_432
 
-fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> arrtery.Payload needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+priv fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> arrtery.Payload needs { digest.C, arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
     let known = sites.recall(memory, key) ?? look_again(s, memory, key)?
     let (link, magnet, hash) = (sites.attr(known, LINK), sites.attr(known, MAGNET), sites.attr(known, HASH))
     let promised = sites.number(sites.attr(known, BYTES))
@@ -29,9 +29,9 @@ fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> arrte
     arrtery.Payload { kind: torrents.MAGNET.clone(), body: std.bytes.of_str(magnet.trim()), prints: t.prints(), bytes: if t.bytes > 0 { t.bytes } else { promised }, extras }
 }
 
-enum Got { File { body: Vec<u8>, torrent: torrents.Torrent }, Magnet { link: str } }
+priv enum Got { File { body: Vec<u8>, torrent: torrents.Torrent }, Magnet { link: str } }
 
-fn download(s: sites.Site, link: str) -> Got needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+priv fn download(s: sites.Site, link: str) -> Got needs { digest.C, arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
     if leads_home(s.host, link) { fail arrtery.Fault { fault_kind: .Unfit, said: "${s.host} links to an address in your own network" } }
     let a = arrtery.Web.send(arrtery.WebRequest { url: link.replace(" ", "%20"), most: LARGEST })?
     if a.header("location") is .Some(to) && torrents.read_magnet(to) is .Some(_) { return .Magnet { link: to } }
@@ -49,7 +49,7 @@ fn download(s: sites.Site, link: str) -> Got needs { arrtery.Web, std.sys.Clock 
 }
 
 /// arrtery was stopped since this was offered, and with it went the link. The key still says what it was called.
-fn look_again(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> Vec<arrtery.Pair> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+priv fn look_again(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> Vec<arrtery.Pair> needs { digest.C, arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
     let parts = std.text.splitn(key, " ", 3)
     if parts.len() == 3 {
         let query = arrtery.Query { want: .Words, names: [parts[2].clone()] }
@@ -66,12 +66,12 @@ fn look_again(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> 
 }
 
 /// Whoever is asked at home may have links to others at home. Somebody outside has no reason to.
-fn leads_home(site: str, link: str) -> bool {
+priv fn leads_home(site: str, link: str) -> bool {
     let host = std.text.lower(link.split("://").get_cloned(1) ?? "").split("/")[0].split("?")[0].split("@")
     !is_near(site) && is_near(host[host.len() - 1])
 }
 /// Going by its name alone: no dot, a number of a network at home, or an ending that only such networks have.
-fn is_near(host: str) -> bool {
+priv fn is_near(host: str) -> bool {
     let h = std.text.lower(host)
     if h.starts_with("[") { return true }
     h = h.split(":")[0].clone()

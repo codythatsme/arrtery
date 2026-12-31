@@ -1,19 +1,19 @@
 /// How this SABnzbd is set up: what of it would hurt, and the category our downloads get.
 namespace sabnzbd
 
-struct Setup {
-    hints: Vec<str> = []
-    categories: Vec<str> = []
-    complete: str = ""                    // its folder for what is finished, as it says it
-    refuses_twice: bool = false           // it throws away what looks like something it has had
-    theirs: Vec<(str, Why)> = []          // why things fail, in its own language
+pub struct Setup {
+    pub hints: Vec<str> = []
+    pub categories: Vec<str> = []
+    pub complete: str = ""                    // its folder for what is finished, as it says it
+    pub refuses_twice: bool = false           // it throws away what looks like something it has had
+    pub theirs: Vec<(str, Why)> = []          // why things fail, in its own language
 }
 
-const TEN_MINUTES: u64 = 600_000_000_000
+priv const TEN_MINUTES: u64 = 600_000_000_000
 
-fn setup_of(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn setup_of(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let now = std.sys.Clock.now()
-    let known = memory.with { mut m => if now - std.num.min(now, m.setup_at) < TEN_MINUTES { m.setup.clone() } else { Option<Setup>.None } }
+    let known = memory.with { mut m => if now.saturating_sub(m.setup_at) < TEN_MINUTES { m.setup.clone() } else { Option<Setup>.None } }
     if known is .Some(s) { return s.clone() }
     let s = read_setup(c, config, memory)?
     memory.with { mut m =>
@@ -22,12 +22,12 @@ fn setup_of(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory
     }
     s
 }
-fn read_setup(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web } fails { arrtery.Problem } {
+priv fn read_setup(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> Setup needs { arrtery.Web } fails { arrtery.Problem } {
     let category = memory.with { mut m => m.category.clone() }
     let s = Setup { categories: words_in(c.ask("get_cats", [])?, "categories") }
     let sab_config = try { part(c.ask("get_config", [])?, "config") } catch {
         // Its owner may let us at everything but its settings. Then there is nothing to warn of, and all else works.
-        arrtery.Problem { cause: .Setup | .Login, .. } => std.json.Value.Null
+        arrtery.Problem { cause: .Setup | .Login, .. } => .Null
         _ => ?
     }
     if !sab_config.is_object() { return s }
@@ -46,7 +46,7 @@ fn read_setup(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memo
 }
 
 /// Settings that would hurt, in the order in which they do. Settings this SABnzbd does not have are not mentioned.
-fn hints_from(sab_config: std.json.Value, config: arrtery.PartConfig, category: str) -> Vec<str> {
+priv fn hints_from(sab_config: std.json.Value, config: arrtery.PartConfig, category: str) -> Vec<str> {
     let out: Vec<str> = []
     let misc = part(sab_config, "misc")
     let complete = text(misc, "complete_dir")
@@ -81,22 +81,22 @@ fn hints_from(sab_config: std.json.Value, config: arrtery.PartConfig, category: 
     if text(misc, "fail_hopeless_jobs") == "0" { out.push("Turn on “Abort jobs that cannot be completed”: SABnzbd, Config, Switches.") }
     out
 }
-fn is_absolute(path: str) -> bool { path.starts_with("/") || path.starts_with("\\\\") || (path.len() > 1 && path.byte(1) == ':') }
+priv fn is_absolute(path: str) -> bool { path.starts_with("/") || path.starts_with("\\\\") || (path.len() > 1 && path.byte(1) == ':') }
 /// A list, or one line with commas.
-fn listed(v: std.json.Value, key: str) -> Vec<str> {
+priv fn listed(v: std.json.Value, key: str) -> Vec<str> {
     let all = words_in(v, key)
     if all.is_empty() { text(v, key).split(",").map({ x => x.trim() }).filter({ x => !x.is_empty() }) } else { all }
 }
 /// An old sorter with no categories sorts everything, a new one nothing.
-fn covers(strict: bool, categories: Vec<str>, ours: str) -> bool {
+priv fn covers(strict: bool, categories: Vec<str>, ours: str) -> bool {
     if categories.is_empty() { return !strict }
     categories.any({ c => std.text.eq_ignore_ascii_case(c, ours) })
 }
-const SAY_WHERE: str = "Set it under SABnzbd."
+priv const SAY_WHERE: str = "Set it under SABnzbd."
 
 /// The category to give a download. It is made the first time it is needed, in a folder of its own beside the others.
 /// A chosen category must stay separate from other applications.
-fn category_for(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> str needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn category_for(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Memory>) -> str needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let wanted = memory.with { mut m => m.category.clone() }
     if has(setup_of(c, config, memory)?, wanted) is .Some(name) { return name.clone() }
     let required = !config.setting("category").trim().is_empty()
@@ -112,4 +112,4 @@ fn category_for(c: Client, config: arrtery.PartConfig, memory: std.sync.Mutex<Me
     if required { fail arrtery.Problem { cause: .Setup, said: "Create the category “$wanted” in SABnzbd before downloading." } }
     "*"
 }
-fn has(s: Setup, name: str) -> Option<str> { s.categories.find({ x => std.text.eq_ignore_ascii_case(x, name) }) }
+priv fn has(s: Setup, name: str) -> Option<str> { s.categories.find({ x => std.text.eq_ignore_ascii_case(x, name) }) }

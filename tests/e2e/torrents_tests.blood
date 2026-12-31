@@ -1,32 +1,32 @@
 /// Torrents: alone, beside Usenet, and shared for as long as is fair while the library goes its own way.
 namespace tests
 
-const QBIT_GB: i64 = 1_000_000_000
+priv const QBIT_GB: i64 = 1_000_000_000
 
 /// A household that has only torrents. Its client needs a second for one, and ten days until as much was given back.
-fn only_torrents() needs { Effects } {
+priv fn only_torrents() needs { Effects } {
     fetching_with(Household { sites: "torznab", grabbers: "qbittorrent" })
     qbit("{seconds: 1, days: 10}")
 }
-fn qbit(change: str) needs { Effects } { let _ = mock_set("qbittorrent", change) }
-fn qbit_torrents() -> Vec<Json> needs { Effects } { mock("qbittorrent").all("torrents") }
+priv fn qbit(change: str) needs { Effects } { let _ = mock_set("qbittorrent", change) }
+priv fn qbit_torrents() -> Vec<Json> needs { Effects } { mock("qbittorrent").all("torrents") }
 /// The first with this in its name, or null.
-fn qbit_torrent(words: str) -> Json needs { Effects } { qbit_torrents().find({ t => t.text("name").contains(words) }) ?? .Null }
+priv fn qbit_torrent(words: str) -> Json needs { Effects } { qbit_torrents().find({ t => t.text("name").contains(words) }) ?? .Null }
 /// What they are tagged with, each of them.
-fn qbit_tags() -> Vec<str> needs { Effects } { qbit_torrents().map({ t => t.at("tags").encode() }) }
+priv fn qbit_tags() -> Vec<str> needs { Effects } { qbit_torrents().map({ t => t.at("tags").encode() }) }
 /// Where the client has the first of its files.
-fn file_in_client(t: Json) -> str needs { Effects } { "${t.text("folder")}/${t.text("files/0/name")}" }
+priv fn file_in_client(t: Json) -> str needs { Effects } { "${t.text("folder")}/${t.text("files/0/name")}" }
 
 /// Nothing else was ever posted of this title than these, whose groups are G0, G1 and so on unless they say otherwise.
-fn only_these_posts(title: str, name: str, posts: [str]) needs { Effects } {
+priv fn only_these_posts(title: str, name: str, posts: [str]) needs { Effects } {
     posts_of(title, "{sites: []}")
     for i in 0..posts.len() {
         let of = json("{title: $title, group: G$i, bytes: ${6 * QBIT_GB}, posted: '2026-06-01', name: '$name.1080p.WEB-DL.DDP5.1.H.264-G$i'}").with(posts[i])
         let _ = mock_set("posts/new", of.encode())
     }
 }
-fn only_copperwing(posts: [str]) needs { Effects } { only_these_posts("copperwing", "Copperwing.2025", posts) }
-fn the_film() -> str needs { Effects } { "${films()}/Copperwing (2025)/Copperwing (2025) - 1080p.mkv" }
+priv fn only_copperwing(posts: [str]) needs { Effects } { only_these_posts("copperwing", "Copperwing.2025", posts) }
+priv fn the_film() -> str needs { Effects } { "${films()}/Copperwing (2025)/Copperwing (2025) - 1080p.mkv" }
 
 test "a film is linked and shared for a week and then cleaned up" { provide { TestEnv.Set } {
     only_torrents()
@@ -35,22 +35,22 @@ test "a film is linked and shared for a week and then cleaned up" { provide { Te
     let _ = ready(id, "")
     // One file with two names takes the room of one.
     assert which_file(the_film()) == which_file(file_in_client(qbit_torrent("Copperwing")))
-    let _ = eventually("its download to end", 20) { => downloads().len("now") == 0 }
-    let _ = eventually("the torrent to be let go", 20) { => qbit_tags() == ["[]"] }
+    let _ = expect_eventually("its download to end", 20) { => downloads().len("now") == 0 }
+    let _ = expect_eventually("the torrent to be let go", 20) { => qbit_tags() == ["[]"] }
     assert qbit_torrent("Copperwing").show("category | stopped") == "arrtery | false"
     // Nobody is told of it as if it were somebody else's.
     assert get("/api/untracked-downloads").len("untracked_downloads") == 0
     advance_clock("7d")
-    never("it to be cleared away too soon", 3) { => qbit_torrents().is_empty() }
+    assert_never("it to be cleared away too soon", 3) { => qbit_torrents().is_empty() }
     advance_clock("4d")
-    let _ = eventually("it to be shared for long enough", 20) { => qbit_torrents().is_empty() }
+    let _ = expect_eventually("it to be shared for long enough", 20) { => qbit_torrents().is_empty() }
     assert size_of(the_film()) == (6 * QBIT_GB).to_u64()
     assert names_of(the_film()) == 1
     // Not even an empty folder stays, once a day has passed.
     advance_clock("2d")
-    let _ = eventually("the empty folder to go", 20) { => names_in("${folder()}/mock/torrents/qbittorrent/arrtery").is_empty() }
+    let _ = expect_eventually("the empty folder to go", 20) { => names_in("${folder()}/mock/torrents/qbittorrent/arrtery").is_empty() }
     assert status_of_film(id) == "here"
-    no_strangers()
+    assert_no_strangers()
 } }
 
 /// What would be cleared away stays, and nobody takes the program for one that is broken: others go by /api/health.
@@ -64,21 +64,21 @@ test "what was shared for long enough waits during a dry run and is no trouble" 
     let _ = connect("transmission", "{}")
     let _ = ready(ask_for("slow-thunder"), "")
     let _ = connect("qbittorrent", "{}")
-    let _ = eventually("the downloads to end", 20) { => downloads().len("now") == 0 }
+    let _ = expect_eventually("the downloads to end", 20) { => downloads().len("now") == 0 }
     assert torrents_everywhere() == 2
     let _ = put("/api/dry-run", "{only: true}")
     for _ in 0..4 {
         advance_clock("8d")
-        never("a connection to be in trouble", 2) { => clients_in_trouble() }
+        assert_never("a connection to be in trouble", 2) { => clients_in_trouble() }
     }
     assert torrents_everywhere() == 2
     let odd = Server.tail(400).lines().filter({ l => l.contains("error:") || l.contains("Transmission") || l.contains("qBittorrent") || l.ends_with("Dry run") })
     assert "$odd" == "[]"
     let _ = put("/api/dry-run", "{only: false}")
-    let _ = eventually("both to be cleared away", 20) { => torrents_everywhere() == 0 }
+    let _ = expect_eventually("both to be cleared away", 20) { => torrents_everywhere() == 0 }
 } }
-fn clients_in_trouble() -> Vec<Json> needs { Effects } { get("/api/health").those("connections", "problem") }
-fn torrents_everywhere() -> u64 needs { Effects } { qbit_torrents().len() + mock("transmission").len("torrents") }
+priv fn clients_in_trouble() -> Vec<Json> needs { Effects } { get("/api/health").those("connections", "problem") }
+priv fn torrents_everywhere() -> u64 needs { Effects } { qbit_torrents().len() + mock("transmission").len("torrents") }
 
 test "on another disk a torrent is copied and shared all the same" { provide { TestEnv.Set } {
     only_torrents()
@@ -87,16 +87,16 @@ test "on another disk a torrent is copied and shared all the same" { provide { T
     posts_of("kettle-and-co", "{sites: []}")
     let _ = new_post("kettle-and-co", "Kettle.and.Co.S01E01.720p.WEB-DL.H.264-SMALL", "{group: KITE, units: ['kettle-and-co/s01e01'], resolution: 720, bytes: 35000000}")
     let id = ask_for_with("kettle-and-co", "{monitor: none}")
-    let _ = eventually("its episodes", 20) { => units(id) }
+    let _ = expect_eventually("its episodes", 20) { => units(id) }
     monitor(id, "{monitor: unit, unit: ${unit(id, "1x01").text("id")}}")
     let here = ready(id, "1x01").text("file/path")
     let there = file_in_client(qbit_torrent("Kettle"))
     assert which_file(here) != which_file(there)
     assert size_of(here) == size_of(there)
     advance_clock("7d")
-    never("it to be cleared away too soon", 2) { => qbit_torrents().is_empty() }
+    assert_never("it to be cleared away too soon", 2) { => qbit_torrents().is_empty() }
     advance_clock("8d")
-    let _ = eventually("it to be shared for long enough", 20) { => qbit_torrents().is_empty() }
+    let _ = expect_eventually("it to be shared for long enough", 20) { => qbit_torrents().is_empty() }
     if !exists(here) { wrong("$here went away with the torrent") }
 } }
 
@@ -110,10 +110,10 @@ test "somebody who shares nothing has it moved" { provide { TestEnv.Set } {
     let (a, b) = (ask_for("copperwing"), ask_for("slow-thunder"))
     let _ = ready(a, "")
     let _ = ready(b, "")
-    let _ = eventually("the one without rules to go", 20) { => qbit_torrents().len() == 1 && !(qbit_torrent("Slow") is .Null) }
+    let _ = expect_eventually("the one without rules to go", 20) { => qbit_torrents().len() == 1 && !(qbit_torrent("Slow") is .Null) }
     assert names_of(the_film()) == 1
     advance_clock("4d")
-    let _ = eventually("three days to be enough", 20) { => qbit_torrents().is_empty() }
+    let _ = expect_eventually("three days to be enough", 20) { => qbit_torrents().is_empty() }
 } }
 
 test "of a season only what is missing is fetched" { provide { TestEnv.Set } {
@@ -125,10 +125,10 @@ test "of a season only what is missing is fetched" { provide { TestEnv.Set } {
     for p in mock("posts?title=kettle-and-co").all("") { let _ = mock_set("posts/${p.text("id")}", if p.len("units") > 1 { "{sites: [tide]}" } else { "{sites: []}" }) }
     qbit("{seconds: 120}")
     let id = ask_for_with("kettle-and-co", "{monitor: season, season: 2}")
-    let _ = eventually("what is here already to be switched off", 20) { => episodes_switched_off() == ["01", "02", "05"] }
+    let _ = expect_eventually("what is here already to be switched off", 20) { => episodes_switched_off() == ["01", "02", "05"] }
     let off = files_switched_off().map({ f => f.text("name") })
     qbit("{seconds: 4}")
-    let _ = eventually("the season to be here", 60) { => units_like(id, "here").filter({ w => w.starts_with("2x") }).len() == 8 }
+    let _ = expect_eventually("the season to be here", 60) { => units_like(id, "here").filter({ w => w.starts_with("2x") }).len() == 8 }
     assert on_disk(tv()).len() == 8
     // A little of the first came before anybody knew what is in it.
     let had: i64 = 0
@@ -136,13 +136,13 @@ test "of a season only what is missing is fetched" { provide { TestEnv.Set } {
     assert had < QBIT_GB / 10
 } }
 /// Of the videos in it: ["01", "02"].
-fn episodes_switched_off() -> Vec<str> needs { Effects } {
+priv fn episodes_switched_off() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for f in files_switched_off() { if f.text("name").ends_with(".mkv") { out.push(f.text("name").split("S02E")[1][0..2].clone()) } }
     out.sort()
     out
 }
-fn files_switched_off() -> Vec<Json> needs { Effects } {
+priv fn files_switched_off() -> Vec<Json> needs { Effects } {
     let out: Vec<Json> = []
     for t in qbit_torrents() { for f in t.all("files") { if !f.is("wanted") { out.push(f.clone()) } } }
     out
@@ -159,13 +159,13 @@ test "removed videos leave the old torrent shared when a better copy arrives" { 
     let old = qbit_torrent("SOFT")
     let _ = new_post("copperwing", "Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-SHARP", "{group: SHARP, bytes: ${6 * QBIT_GB}}")
     advance_clock("4h")
-    let _ = eventually("the better one to take its place", 40) { => exists("${films()}/Copperwing (2025)/Copperwing (2025) - 1080p.mkv") && !exists("${films()}/Copperwing (2025)/Copperwing (2025) - 720p.mkv") && get("/api/cleanup").num("libraries/1/scheduled") == 1 }
+    let _ = expect_eventually("the better one to take its place", 40) { => exists("${films()}/Copperwing (2025)/Copperwing (2025) - 1080p.mkv") && !exists("${films()}/Copperwing (2025)/Copperwing (2025) - 720p.mkv") && get("/api/cleanup").num("libraries/1/scheduled") == 1 }
     // What others are given is as it was.
     assert size_of(file_in_client(old)) == 2_600_000_000
-    let _ = eventually("both torrents to be let go", 20) { => qbit_tags() == ["[]", "[]"] }
+    let _ = expect_eventually("both torrents to be let go", 20) { => qbit_tags() == ["[]", "[]"] }
     assert "${mock("qbittorrent").rows("torrents", "stopped")}" == "[false, false]"
     advance_clock("15d")
-    let _ = eventually("both to be shared for long enough", 20) { => qbit_torrents().is_empty() }
+    let _ = expect_eventually("both to be shared for long enough", 20) { => qbit_torrents().is_empty() }
     assert unit(id, "").text("file/resolution") == "1080p"
 } }
 
@@ -173,31 +173,31 @@ test "a torrent that nobody has is given up in good time" { provide { TestEnv.Se
     only_torrents()
     only_copperwing(["{trouble: dead, seeds: 200}", "{bytes: ${4 * QBIT_GB}}"])
     let id = ask_for("copperwing")
-    let _ = eventually("the first to be tried", 20) { => qbit_torrent("-G0") }
-    let _ = eventually("it to say why nothing moves", 20) { => said_of_film(id).contains("No sources online") }
-    never("another to be tried at once", 2) { => qbit_torrent("-G1") }
+    let _ = expect_eventually("the first to be tried", 20) { => qbit_torrent("-G0") }
+    let _ = expect_eventually("it to say why nothing moves", 20) { => said_of_film(id).contains("No sources online") }
+    assert_never("another to be tried at once", 2) { => qbit_torrent("-G1") }
     // After ten minutes another one is tried beside it, and whichever comes first is kept.
     advance_clock("11m")
     let _ = ready(id, "")
-    let _ = eventually("the dead one to go", 20) { => qbit_torrent("-G0") is .Null }
+    let _ = expect_eventually("the dead one to go", 20) { => qbit_torrent("-G0") is .Null }
 } }
 
 test "and so it is when there is no other torrent" { provide { TestEnv.Set } {
     only_torrents()
     only_copperwing(["{trouble: dead, seeds: 200}"])
     let id = ask_for("copperwing")
-    let _ = eventually("it to be tried", 20) { => qbit_torrent("-G0") }
+    let _ = expect_eventually("it to be tried", 20) { => qbit_torrent("-G0") }
     let minutes: u64 = 0
     while qbit_torrents().len() > 0 && minutes < 900 {
         // Nobody looks away for hours, so time passes in steps, as it does.
         minutes += 10
         let seen = asked("qbittorrent", "").len()
         advance_clock("10m")
-        let _ = eventually("the client to be looked at", 20) { => asked("qbittorrent", "").len() > seen + 1 }
+        let _ = expect_eventually("the client to be looked at", 20) { => asked("qbittorrent", "").len() > seen + 1 }
     }
     // Six hours, and a tired machine may miss some of its looks.
     if minutes < 360 || minutes > 670 { wrong("it was given up after $minutes minutes") }
-    let _ = eventually("it to be said", 20) { => news_with("Stalled") }
+    let _ = expect_eventually("it to be said", 20) { => news_with("Stalled") }
     assert status_of_film(id) == "wanted"
 } }
 
@@ -207,13 +207,13 @@ test "what a person added can be filed and stays theirs" { provide { TestEnv.Set
     // Somebody asked for it, and it is not to be had anywhere else.
     posts_of("slow-thunder", "{sites: []}")
     let id = ask_for("slow-thunder")
-    let _ = eventually("it to be wanted", 20) { => status_of_film(id) == "wanted" }
+    let _ = expect_eventually("it to be wanted", 20) { => status_of_film(id) == "wanted" }
     let _ = mock_set("qbittorrent/add", "{post: $theirs, site: tide, folder: mine}")
-    let s = eventually("it to be seen", 20) { => get("/api/untracked-downloads").those("untracked_downloads", "can_file=true") }
+    let s = expect_eventually("it to be seen", 20) { => get("/api/untracked-downloads").those("untracked_downloads", "can_file=true") }
     let _ = post("/api/untracked-downloads/${s[0].text("id")}", "{do: file}")
-    let _ = eventually("it to be filed", 30) { => on_disk(films()).any({ f => f.starts_with("Slow Thunder") }) }
+    let _ = expect_eventually("it to be filed", 30) { => on_disk(films()).any({ f => f.starts_with("Slow Thunder") }) }
     advance_clock("60d")
-    never("theirs to be cleared away", 3) { => qbit_torrent("Slow.Thunder") is .Null }
+    assert_never("theirs to be cleared away", 3) { => qbit_torrent("Slow.Thunder") is .Null }
     assert qbit_torrent("Slow.Thunder").show("tags | stopped") == "[] | false"
 } }
 
@@ -224,22 +224,22 @@ test "a film and a season come by magnet links and are shared and go" { provide 
     let film = ask_for("copperwing")
     let show = ask_for_with("moth-department", "{monitor: season, season: 2}")
     let _ = ready(film, "")
-    let _ = eventually("the season to be here", 60) { => how_many(show, "here") == 8 }
-    let _ = eventually("the downloads to end", 20) { => downloads().len("now") == 0 }
+    let _ = expect_eventually("the season to be here", 60) { => how_many(show, "here") == 8 }
+    let _ = expect_eventually("the downloads to end", 20) { => downloads().len("now") == 0 }
     for f in on_disk(films()) { if names_of("${films()}/$f") != 2 { wrong("$f is not the file that is shared") } }
-    let _ = eventually("the torrents to be let go", 20) { => !transmission_tags().contains("\"[") }
+    let _ = expect_eventually("the torrents to be let go", 20) { => !transmission_tags().contains("\"[") }
     let n = mock("transmission").len("torrents")
     assert n > 0
     advance_clock("7d")
-    never("one to be cleared away too soon", 2) { => mock("transmission").len("torrents") < n }
+    assert_never("one to be cleared away too soon", 2) { => mock("transmission").len("torrents") < n }
     advance_clock("8d")
-    let _ = eventually("all to be shared for long enough", 20) { => mock("transmission").len("torrents") == 0 }
+    let _ = expect_eventually("all to be shared for long enough", 20) { => mock("transmission").len("torrents") == 0 }
     assert on_disk(films()).len() == 1
     assert on_disk(tv()).len() == 8
-    no_strangers()
+    assert_no_strangers()
 } }
 /// Those of all its torrents in a line. arrtery's tag for a download is in brackets.
-fn transmission_tags() -> str needs { Effects } { std.text.join(mock("transmission").all("torrents").map({ t => t.at("tags").encode() }), " ") }
+priv fn transmission_tags() -> str needs { Effects } { std.text.join(mock("transmission").all("torrents").map({ t => t.at("tags").encode() }), " ") }
 
 test "killed when the client hears of a torrent there is still one of everything" { provide { TestEnv.Set } {
     only_torrents()
@@ -252,8 +252,8 @@ test "killed when the client hears of a torrent there is still one of everything
         let _ = Server.wait_dead()
         Server.restart()
         let _ = ready(id, "")
-        let _ = eventually("its download to end, killed $when $contains", 20) { => downloads().len("now") == 0 }
-        let _ = eventually("$n torrents that were let go, killed $when $contains", 20) { => qbit_tags() == Vec.filled(n, "[]") }
+        let _ = expect_eventually("its download to end, killed $when $contains", 20) { => downloads().len("now") == 0 }
+        let _ = expect_eventually("$n torrents that were let go, killed $when $contains", 20) { => qbit_tags() == Vec.filled(n, "[]") }
     }
     assert on_disk(films()).len() == 4
     assert "${twice_in(qbit_torrents().map({ t => t.text("hash") }))}" == "[]"
@@ -261,7 +261,7 @@ test "killed when the client hears of a torrent there is still one of everything
 
 // ---- Usenet and torrents, Usenet first because it was connected first
 
-fn both_ways() needs { Effects } {
+priv fn both_ways() needs { Effects } {
     Usenet.is("sabnzbd")
     fetching_with(Household { sites: "newznab torznab", grabbers: "sabnzbd qbittorrent" })
     qbit("{seconds: 1, days: 10}")
@@ -300,11 +300,11 @@ test "when usenet stands still a torrent is fetched beside it" { provide { TestE
     // So slow that nothing ever moves.
     Usenet.takes(10_000_000_000_000)
     let id = ask_for("copperwing")
-    let _ = eventually("it to be at SABnzbd", 20) { => Usenet.queue() == 1 && first_download().text("downloader") == "SABnzbd" }
-    never("a torrent at once", 2) { => qbit_torrents() }
+    let _ = expect_eventually("it to be at SABnzbd", 20) { => Usenet.queue() == 1 && first_download().text("downloader") == "SABnzbd" }
+    assert_never("a torrent at once", 2) { => qbit_torrents() }
     advance_clock("11m")
     let _ = ready(id, "")
-    let _ = eventually("the slow one to be let go", 20) { => Usenet.queue() == 0 }
+    let _ = expect_eventually("the slow one to be let go", 20) { => Usenet.queue() == 0 }
     assert on_disk(films()).len() == 1
 } }
 
@@ -312,7 +312,7 @@ test "while usenet cannot work torrents do" { provide { TestEnv.Set } {
     both_ways()
     only_copperwing(["{sites: [newznab]}", "{sites: [tide]}"])
     Usenet.paused(true)
-    let _ = eventually("SABnzbd to be missed", 20) { => !(problem_of(id_of("sabnzbd")) is .Null) }
+    let _ = expect_eventually("SABnzbd to be missed", 20) { => !(problem_of(id_of("sabnzbd")) is .Null) }
     let _ = ready(ask_for("copperwing"), "")
     assert qbit_torrents().len() == 1
     assert Usenet.queue() == 0

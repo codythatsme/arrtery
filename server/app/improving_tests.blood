@@ -3,7 +3,7 @@
 namespace app
 
 /// No other program puts anything into the folders.
-layer NobodyElse: FolderChecks {
+priv layer NobodyElse: FolderChecks {
     fn ask(root: str, title: u64, now: u64) -> FolderState { .Fine }
     fn next(root: str) -> Option<u64> { .None }
     fn told(root: str, title: u64, how: FolderState, room: Option<native.DiskSpace>, now: u64) {}
@@ -11,14 +11,14 @@ layer NobodyElse: FolderChecks {
     fn swept(root: str) {}
 }
 /// Hands over whatever it is asked for, and has nothing new to say.
-layer Sources.Generous: core.Sources {
+priv layer Sources.Generous: core.Sources {
     fn find(source: core.ConnectionId, query: arrtery.Query, after: str) -> arrtery.Page { arrtery.Page { offers: [] } }
     fn fetch(source: core.ConnectionId, key: str) -> arrtery.Payload { arrtery.Payload { kind: if key.starts_with("t ") { "application/x-bittorrent" } else { "application/x-nzb" }, body: [1], prints: [key.clone()], bytes: 5_000_000_000 } }
 }
-const FEW_GB: u64 = 5_000_000_000
-struct Bench { site: u64, first: u64, second: u64, film: core.TitleId }
+priv const FEW_GB: u64 = 5_000_000_000
+@derive(Copy) priv struct Bench { priv site: u64, priv first: u64, priv second: u64, priv film: core.TitleId }
 /// Everything connected and well, both folders there, and one film of 100 minutes that came out years ago.
-fn set_out() -> Bench needs { native.Db, Roots, DownloaderStates } fails { native.DbError } {
+priv fn set_out() -> Bench needs { native.Db, Roots, DownloaderStates } fails { native.DbError } {
     furnish()?
     native.write { mut tx => tx.script("UPDATE root SET swept = 5, known = path, came = 5")? }?
     for id in ["films", "tv"] { if store.root(id)? is .Some(r) { let _ = Roots.put(id, .Some(RootContent { path: r.path.clone(), there: true, free: .Some(4_000_000_000_000), total: 8_000_000_000_000 })) } }
@@ -27,49 +27,51 @@ fn set_out() -> Bench needs { native.Db, Roots, DownloaderStates } fails { nativ
     for id in [first, second] { DownloaderStates.put(PolledDownloader { id, met: true, looked: true }) }
     Bench { site, first, second, film: a_film_called("Paper Lanterns", "1")? }
 }
-fn a_film_called(name: str, number: str) -> core.TitleId needs { native.Db } fails { native.DbError } {
+priv fn a_film_called(name: str, number: str) -> core.TitleId needs { native.Db } fails { native.DbError } {
     let t = store.add_title(store.NewTitle { kind: .Film, lead: "list", name: name.clone(), ids: [arrtery.Pair { key: "list", value: number.clone() }] }, 1)?
     let _ = store.keep_facts(t, "list", arrtery.Facts { minutes: 100, ..listed(.Film, name, 2020, number) }, false, 2)?
     t
 }
-fn units_of(t: core.TitleId) -> Vec<core.UnitId> needs { native.Db } fails { native.DbError } { if store.title_record(t)? is .Some(f) { f.units.map({ u => u.id }) } else { [] } }
-fn a_copy(t: core.TitleId, path: str, resolution: core.Resolution, post: str, by: Option<core.DownloadId>) needs { native.Db } fails { native.DbError } {
+priv fn units_of(t: core.TitleId) -> Vec<core.UnitId> needs { native.Db } fails { native.DbError } { if store.title_record(t)? is .Some(f) { f.units.map({ u => u.id }) } else { [] } }
+priv fn a_copy(t: core.TitleId, path: str, resolution: core.Resolution, post: str, by: Option<core.DownloadId>) needs { native.Db } fails { native.DbError } {
     let units = units_of(t)?
     let _ = native.write { mut tx => store.put_file(mut tx, core.File { id: core.FileId { n: 0 }, title: t, units: units.clone(), place: arrtery.Place { root: "films", path: path.clone() }, bytes: 7, resolution: .Some(resolution), post: post.clone(), download: by, added: 5 })? }?
 }
 /// An upload of a film as a site lists it. `torrent`: only the second of the two downloaders takes it.
-fn an_upload(site: u64, name: str, torrent: bool) -> Offered { Offered { source: core.ConnectionId { n: site }, at: TODAY, offer: arrtery.Offer { key: if torrent { "t $name" } else { name.clone() }, title: name.clone(), kind: if torrent { "application/x-bittorrent" } else { "application/x-nzb" }, bytes: FEW_GB, posted: TODAY - 90 * A_DAY } } }
-fn improved(t: core.TitleId) needs { Seeking } fails { native.DbError, arrtery.Problem } { if store.title_record(t)? is .Some(f) { improve(f, summary_context()?, store.connections()?, TODAY)? } }
+priv fn an_upload(site: u64, name: str, torrent: bool) -> Offered { Offered { source: core.ConnectionId { n: site }, at: TODAY, offer: arrtery.Offer { key: if torrent { "t $name" } else { name.clone() }, title: name.clone(), kind: if torrent { "application/x-bittorrent" } else { "application/x-nzb" }, bytes: FEW_GB, posted: TODAY - 90 * A_DAY } } }
+priv fn improved(t: core.TitleId) needs { core.ReleaseMarks, digest.C, Seeking } fails { native.DbError, arrtery.Problem } { if store.title_record(t)? is .Some(f) { improve(f, summary_context()?, store.connections()?, TODAY)? } }
 
 test "a better copy is suggested once, and not beside one that is on its way or was picked" {
-    for (what, suggested) in [("nothing", true), ("ordered", false), ("picked", false)] {
-        provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, ChangeFeed.Silent, DryRun.No, Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Generous } { provide { SourceQueues.Kept } {
-            let b = set_out()?
-            a_copy(b.film, "a.mkv", .P720, "Paper.Lanterns.2020.720p.WEB-OLD", .None)?
-            OfferCache.add(b.film.n, [an_upload(b.site, "Paper.Lanterns.2020.1080p.WEB-NEW", false)])
-            let units = units_of(b.film)?
-            if what == "ordered" {
-                let o = core.Download { title: b.film, units: units.clone(), replaces: true, downloader: core.ConnectionId { n: b.first }, source: core.ConnectionId { n: b.site }, post: "Another", prints: ["x"], made: TODAY }
-                assert core.DownloadStore.open(o, arrtery.Payload { kind: "application/x-nzb", body: [], prints: ["x"] }, [], [])?.is_some()
-            }
-            if what == "picked" { assert store.pick(b.film, units, core.ConnectionId { n: b.site }, an_upload(b.site, "Mine", false).offer, [], TODAY)? }
-            for _ in 0..2 { improved(b.film)? }
-            assert "$what ${store.suggestions()?.len()}" == "$what ${if suggested { 1u64 } else { 0 }}"
-            // Nor is one ordered beside them by itself.
-            let before = core.DownloadStore.running(.None)?.len()
-            store.set_advanced(core.Advanced { replace_by_itself: true })?
-            for _ in 0..2 { improved(b.film)? }
-            assert core.DownloadStore.running(.None)?.len() == before + (if suggested { 1u64 } else { 0 })
-        } } }
+    provide { store.Hashed, digest.C } {
+        for (what, suggested) in [("nothing", true), ("ordered", false), ("picked", false)] {
+            provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, ChangeFeed.Silent, DryRun.No, Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Generous } { provide { SourceQueues.Kept } {
+                let b = set_out()?
+                a_copy(b.film, "a.mkv", .P720, "Paper.Lanterns.2020.720p.WEB-OLD", .None)?
+                OfferCache.add(b.film.n, [an_upload(b.site, "Paper.Lanterns.2020.1080p.WEB-NEW", false)])
+                let units = units_of(b.film)?
+                if what == "ordered" {
+                    let o = core.Download { title: b.film, units: units.clone(), replaces: true, downloader: core.ConnectionId { n: b.first }, source: core.ConnectionId { n: b.site }, post: "Another", prints: ["x"], made: TODAY }
+                    assert core.DownloadStore.open(o, arrtery.Payload { kind: "application/x-nzb", body: [], prints: ["x"] }, [], [])?.is_some()
+                }
+                if what == "picked" { assert store.pick(b.film, units, core.ConnectionId { n: b.site }, an_upload(b.site, "Mine", false).offer, [], TODAY)? }
+                for _ in 0..2 { improved(b.film)? }
+                assert "$what ${store.suggestions()?.len()}" == "$what ${if suggested { 1u64 } else { 0 }}"
+                // Nor is one ordered beside them by itself.
+                let before = core.DownloadStore.running(.None)?.len()
+                store.set_advanced(core.Advanced { replace_by_itself: true })?
+                for _ in 0..2 { improved(b.film)? }
+                assert core.DownloadStore.running(.None)?.len() == before + (if suggested { 1 } else { 0 })
+            } } }
+        }
     }
 }
 test "when too much was thrown away in a day no better copy is fetched either" {
-    provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, ChangeFeed.Silent, DryRun.No, Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Generous } { provide { SourceQueues.Kept } {
+    provide { store.Hashed, digest.C, std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, ChangeFeed.Silent, DryRun.No, Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Generous } { provide { SourceQueues.Kept } {
         let b = set_out()?
         store.set_advanced(core.Advanced { replace_by_itself: true })?
         a_copy(b.film, "a.mkv", .P720, "", .None)?
         OfferCache.add(b.film.n, [an_upload(b.site, "Paper.Lanterns.2020.1080p.WEB-NEW", false)])
-        for i in 1u64..=4 {
+        for i in 1..=4 {
             let t = a_film_called("Other $i", "${i + 1}")?
             let units = units_of(t)?
             let p = arrtery.Payload { kind: "application/x-nzb", body: [], prints: ["w$i"] }
@@ -85,14 +87,14 @@ test "when too much was thrown away in a day no better copy is fetched either" {
     } } }
 }
 test "the copy that somebody did not want does not come back when the next one is no good either" {
-    provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, ChangeFeed.Silent, DryRun.No, Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Generous } { provide { SourceQueues.Kept } {
+    provide { store.Hashed, digest.C, std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, ChangeFeed.Silent, DryRun.No, Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Generous } { provide { SourceQueues.Kept } {
         let b = set_out()?
         let units = units_of(b.film)?
         let all: Vec<Offered> = []
         for name in ["ONE", "TWO"] { all.push(an_upload(b.site, "Paper.Lanterns.2020.1080p.WEB-$name", false)) }
         OfferCache.add(b.film.n, all)
         // The first one came, and it was not what they wanted. So did the second.
-        for i in 0u64..2 {
+        for i in 0..2 {
             let post = all[i].offer.title.clone()
             let p = arrtery.Payload { kind: "application/x-nzb", body: [], prints: [all[i].offer.key.clone()] }
             let prints: Vec<str> = [core.offer_print(all[i].source, all[i].offer.key), all[i].offer.key.clone()]
@@ -113,14 +115,17 @@ test "the copy that somebody did not want does not come back when the next one i
     } } }
 }
 test "six films wait for a downloader that is paused, and the other one fetches those it can" {
-    provide { std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, ChangeFeed.Silent, DryRun.No, Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Generous } { provide { SourceQueues.Kept } {
+    provide { store.Hashed, digest.C, std.sys.Host, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, ChangeFeed.Silent, DryRun.No, Roots.Watched, Now.At(TODAY), TaskSignals.Kept, DownloaderStates.Kept, OfferCache.Kept, NobodyElse, store.DbDownloads, Sources.Generous } { provide { SourceQueues.Kept } {
         let b = set_out()?
         let films: Vec<core.TitleId> = [b.film]
-        for i in 2u64..=6 { films.push(a_film_called(["", "", "Copper Kettle", "Ember", "Moth Season", "Slow Tide", "Tin Orchard"][i], "$i")?) }
+        for i in 2..=6 { films.push(a_film_called(["", "", "Copper Kettle", "Ember", "Moth Season", "Slow Tide", "Tin Orchard"][i], "$i")?) }
         // Asked for a month ago, so none of them is for tonight.
         for t in films { assert store.monitor_title(t, .All, TODAY - 30 * A_DAY)? }
         DownloaderStates.put(PolledDownloader { id: b.first, met: true, looked: true, problem: .Some(arrtery.Problem { cause: .Setup, said: "It is paused." }) })
-        for t in films { if store.title_record(t)? is .Some(f) { OfferCache.add(t.n, [an_upload(b.site, "${f.title.name.title.replace(" ", ".")}.2020.1080p.WEB-ONE", false)]); OfferCache.freshen(t.n) } }
+        for t in films { if store.title_record(t)? is .Some(f) {
+            OfferCache.add(t.n, [an_upload(b.site, "${f.title.name.title.replace(" ", ".")}.2020.1080p.WEB-ONE", false)])
+            OfferCache.freshen(t.n)
+        } }
         let s = Seeker { tonight: false }
         // Only one of them is connected. Its line holds four, and the rest is known to be there.
         store.disconnect(b.second)?

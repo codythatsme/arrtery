@@ -2,13 +2,13 @@
 /// when it is time to try or keep the connection.
 namespace app
 
-@derive(std.Json) struct DoorSaid { url: str, ticket: str }
-@derive(std.Json) struct PassedSaid { passed: bool, settings: Option<Map<str, std.json.Value>>, choices: Vec<ChoiceSaid> }
-@derive(std.Json) struct ChoiceSaid { name: str, settings: Map<str, std.json.Value> }
-@derive(std.Json) struct WhichPart { part: str }
+@derive(std.Json) priv struct DoorSaid { priv url: str, priv ticket: str }
+@derive(std.Json) priv struct PassedSaid { priv passed: bool, priv settings: Option<Map<str, std.json.Value>>, priv choices: Vec<ChoiceSaid> }
+@derive(std.Json) priv struct ChoiceSaid { priv name: str, priv settings: Map<str, std.json.Value> }
+@derive(std.Json) priv struct WhichPart { priv part: str }
 
 /// Tickets are only in memory. Whoever is signing in while arrtery restarts begins again.
-pub shareable service PendingSignIns {
+priv shareable service PendingSignIns {
     fn begin(ticket: str, part: str, theirs: str, now: u64)
     fn find(ticket: str, now: u64) -> Option<PendingSignIn>
     fn earn(ticket: str, all: Vec<arrtery.SignInResult>)
@@ -18,10 +18,10 @@ pub shareable service PendingSignIns {
     fn earned(ticket: str, part: str, given: Map<str, std.json.Value>, now: u64) -> Option<arrtery.SignInResult>
 }
 
-pub struct PendingSignIn { ticket: str, part: str, theirs: str, at: u64, missed: u64 = 0, all: Vec<arrtery.SignInResult> = [] }
+priv struct PendingSignIn { priv ticket: str, priv part: str, priv theirs: str, priv at: u64, priv missed: u64 = 0, priv all: Vec<arrtery.SignInResult> = [] }
 
-const OPEN_S: u64 = 3_600
-const DOORS: u64 = 20
+priv const OPEN_S: u64 = 3_600
+priv const DOORS: u64 = 20
 
 pub layer PendingSignIns.Kept: PendingSignIns {
     let all: std.sync.Mutex<Vec<PendingSignIn>> = no_doors()
@@ -39,8 +39,11 @@ pub layer PendingSignIns.Kept: PendingSignIns {
     }
     fn missed(ticket: str) -> u64 {
         all.with { mut a =>
-            let n = 0u64
-            for d in mut a { if d.ticket == ticket { d.missed += 1; n = d.missed } }
+            let n: u64 = 0
+            for d in mut a { if d.ticket == ticket {
+                d.missed += 1
+                n = d.missed
+            } }
             n
         }
     }
@@ -50,12 +53,12 @@ pub layer PendingSignIns.Kept: PendingSignIns {
         pick(d.all, given)
     }
 }
-fn no_doors() -> std.sync.Mutex<Vec<PendingSignIn>> { std.sync.Mutex.new([]) }
-fn shut_doors(move all: std.sync.Mutex<Vec<PendingSignIn>>) { let _ = std.sync.Mutex.into_inner(move all) }
+priv fn no_doors() -> std.sync.Mutex<Vec<PendingSignIn>> { std.sync.Mutex.new([]) }
+priv fn shut_doors(move all: std.sync.Mutex<Vec<PendingSignIn>>) { let _ = std.sync.Mutex.into_inner(move all) }
 
 /// Never silently select the first of several servers, or carry a sign-in
 /// credential to a different address supplied by the client.
-fn pick(all: Vec<arrtery.SignInResult>, given: Map<str, std.json.Value>) -> Option<arrtery.SignInResult> {
+priv fn pick(all: Vec<arrtery.SignInResult>, given: Map<str, std.json.Value>) -> Option<arrtery.SignInResult> {
     let address = given.get_view("address")
     if address is .Some(value) {
         let matches = all.filter({ e => e.settings.any({ p => p.key == "address" && value.as_str() == .Some(p.value.clone()) }) })
@@ -66,11 +69,11 @@ fn pick(all: Vec<arrtery.SignInResult>, given: Map<str, std.json.Value>) -> Opti
 }
 
 /// A ticket issued to another session or API key is never a lookup key here.
-fn door_id(who: str, ticket: str) -> str { console.digest("$who $ticket") }
+priv fn door_id(who: str, ticket: str) -> str needs { digest.C } { console.digest("$who $ticket") }
 
-fn door_gone() -> ApiError { ApiError { status: 404, code: "door_gone", said: "Sign-in expired. Start again." } }
+priv fn door_gone() -> ApiError { ApiError { status: 404, code: "door_gone", said: "Sign-in expired. Start again." } }
 
-pub fn open_door(req: http.Request, home: str, mock: str, who: str) -> http.Response needs { native.Db, PendingSignIns, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn open_door(req: http.Request, home: str, mock: str, who: str) -> http.Response needs { digest.C, native.Db, PendingSignIns, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
     let id = body_of<WhichPart>(req)?.part
     let part = part_of(id) ?? { fail bad("part", "arrtery knows nothing called \"$id\".") }
     if !part.sign_in { fail bad("part", "${part.name} has no sign-in. Enter its settings.") }
@@ -84,7 +87,7 @@ pub fn open_door(req: http.Request, home: str, mock: str, who: str) -> http.Resp
 }
 
 /// The app asks this every other second while the other page is open.
-pub fn through_door(req: http.Request, home: str, who: str) -> http.Response needs { native.Db, PendingSignIns, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn through_door(req: http.Request, home: str, who: str) -> http.Response needs { digest.C, native.Db, PendingSignIns, Now, Outside, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
     let ticket = door_id(who,req.param(0) ?? "")
     let d = PendingSignIns.find(ticket, Now.running()) ?? { fail door_gone() }
     let part = part_of(d.part) ?? { fail door_gone() }
@@ -100,12 +103,12 @@ pub fn through_door(req: http.Request, home: str, who: str) -> http.Response nee
             d.all = e.clone()
         } else { return answer(PassedSaid { passed: false, settings: .None, choices: [] }) }
     }
-    let choices = d.all.map({ e => ChoiceSaid { name: e.name.clone(), settings: shown(part, as_settings(e)) } })
-    answer(PassedSaid { passed: true, settings: if choices.len() > 1 { .None } else { .Some(shown(part, as_settings(d.all[0]))) }, choices: if choices.len() > 1 { choices } else { [] } })
+    let choices = d.all.map({ e => ChoiceSaid { name: e.name.clone(), settings: shown(part, to_settings(e)) } })
+    answer(PassedSaid { passed: true, settings: if choices.len() > 1 { .None } else { .Some(shown(part, to_settings(d.all[0]))) }, choices: if choices.len() > 1 { choices } else { [] } })
 }
-fn as_settings(e: arrtery.SignInResult) -> Map<str, str> {
+priv fn to_settings(e: arrtery.SignInResult) -> Map<str, str> {
     let m: Map<str, str> = Map.new()
     for p in e.settings { m.insert(p.key.clone(), p.value.clone()) }
     m
 }
-fn in_trouble(s: arrtery.Problem) -> ApiError { ApiError { status: 503, code: "in_trouble", said: s.said.clone() } }
+priv fn in_trouble(s: arrtery.Problem) -> ApiError { ApiError { status: 503, code: "in_trouble", said: s.said.clone() } }

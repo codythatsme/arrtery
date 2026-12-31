@@ -1,10 +1,10 @@
-export const BLOOD = '0.0.19'
+export const BLOOD = '0.0.28'
 export const BLOOD_SHA256 = {
-  'macos-arm64': '7cbb55dae59d7224e2d1fb1c6a204a4d360105c258f7a8a0e463637ced922128',
-  'linux-x86_64': '1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8',
-  'linux-arm64': '248d179c4d42c238a05ab8508b5de2c9ee32782290532274e8056393e46d1e90',
+  'macos-arm64': '67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1',
+  'linux-x86_64': '6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b',
+  'linux-arm64': '657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce',
 }
-export const BLOOD_INSTALLER_SHA256 = '2e2c0e901fda87443130bc45e69678974c581a466e645b441b3dc0d0dfe44ab8'
+export const BLOOD_INSTALLER_SHA256 = '29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251'
 
 // What Debian and Ubuntu call the libraries we do not fetch: the compiler and libcurl for the server, a window and a
 // picture for the app's own tests, and what the headless browser is linked with. CI installs this very list.

@@ -3,10 +3,10 @@ namespace core
 
 @derive(Copy, Eq, Show) pub enum Is { Unwanted, NotOut, Wanted, Ordered, Fetching, Filing, Here, Suspect }
 @derive(Eq, Show) pub struct Status {
-    is: Is
-    said: str                             // why, for a person
-    next_try: Option<u64> = .None
-    folder_unavailable: bool = false
+    pub is: Is
+    pub said: str                             // why, for a person
+    pub next_try: Option<u64> = .None
+    pub folder_unavailable: bool = false
 }
 pub fn Is.text(i: Is) -> str {
     match i {
@@ -21,7 +21,7 @@ pub fn Is.text(i: Is) -> str {
     }
 }
 pub fn Is.from_text(s: str) -> Option<Is> {
-    for i in [Is.Unwanted, Is.NotOut, Is.Wanted, Is.Ordered, Is.Fetching, Is.Filing, Is.Here, Is.Suspect] {
+    for i in [Is.Unwanted, .NotOut, .Wanted, .Ordered, .Fetching, .Filing, .Here, .Suspect] {
         if i.text() == s { return .Some(i) }
     }
     .None
@@ -29,28 +29,28 @@ pub fn Is.from_text(s: str) -> Option<Is> {
 
 /// Everything known around one title. What belongs to other units is passed over.
 pub struct TitleState {
-    requests: Vec<Request> = []
-    files: Vec<File> = []
-    downloads: Vec<Download> = []               // the open ones
-    search_records: Vec<SearchRecord> = []
-    tried: Vec<Tried> = []                // how earlier downloads ended
-    away: Vec<str> = []                   // roots that cannot be seen now
-    filing: Vec<UnitId> = []              // in a `Filing` that is not done, of a download that is still open
-    downloader_statuses: Vec<DownloaderStatus> = []
-    names: Vec<arrtery.Pair> = []         // what each connection is called: its number and its name
-    again: Vec<UnitId> = []               // here, and the owner wants another copy
-    retry_overrides: Vec<RetryOverride> = []             // what was no good before then does not count
-    picks: Vec<Picked> = []               // copies the owner chose that nobody has ordered yet
-    nowhere: str = ""                     // why nothing can be looked for or fetched at all, if that is so
-    busy: bool = false                    // the line is full, so only what is for tonight is looked for
+    pub requests: Vec<Request> = []
+    pub files: Vec<File> = []
+    pub downloads: Vec<Download> = []               // the open ones
+    pub search_records: Vec<SearchRecord> = []
+    pub tried: Vec<Tried> = []                // how earlier downloads ended
+    pub away: Vec<str> = []                   // roots that cannot be seen now
+    pub filing: Vec<UnitId> = []              // in a `Filing` that is not done, of a download that is still open
+    pub downloader_statuses: Vec<DownloaderStatus> = []
+    pub names: Vec<arrtery.Pair> = []         // what each connection is called: its number and its name
+    pub again: Vec<UnitId> = []               // here, and the owner wants another copy
+    pub retry_overrides: Vec<RetryOverride> = []             // what was no good before then does not count
+    pub picks: Vec<Picked> = []               // copies the owner chose that nobody has ordered yet
+    pub nowhere: str = ""                     // why nothing can be looked for or fetched at all, if that is so
+    pub busy: bool = false                    // the line is full, so only what is for tonight is looked for
 }
 
 /// The owner said to go on with a unit, though so many copies of it were no good.
-@derive(Copy, Eq, Show) pub struct RetryOverride { unit: UnitId, at: u64 }
+@derive(Copy, Eq, Show) pub struct RetryOverride { pub unit: UnitId, pub at: u64 }
 /// A copy that the owner chose, until there is a download for it. `said`: why not yet, when it could not be had.
-@derive(Eq, Show) pub struct Picked { units: Vec<UnitId>, said: str, next: u64 }
-fn TitleState.picked(a: TitleState, u: UnitId) -> Option<Picked> { a.picks.find({ p => p.units.contains(u) }) }
-fn Picked.in_words(p: Picked) -> str { if p.said == "" { "Requesting the selected release" } else { "Selected release unavailable: ${p.said}" } }
+@derive(Eq, Show) pub struct Picked { pub units: Vec<UnitId>, pub said: str, pub next: u64 }
+priv fn TitleState.picked(a: TitleState, u: UnitId) -> Option<Picked> { a.picks.find({ p => p.units.contains(u) }) }
+priv fn Picked.in_words(p: Picked) -> str { if p.said == "" { "Requesting the selected release" } else { "Selected release unavailable: ${p.said}" } }
 /// Until when nothing is fetched for a unit, because the last copies of it were no good. `.None`: it is not so.
 pub fn resting(t: Title, u: Unit, a: TitleState, now: u64) -> Option<RetryPause> {
     if a.tried.is_empty() { return .None }
@@ -112,20 +112,20 @@ pub fn status(t: Title, u: Unit, a: TitleState, now: u64) -> Status {
     Status { is: .Wanted, said: h.in_words(), next_try: if due == NEVER { .None } else { .Some(due) } }
 }
 /// What becomes of looking for another copy of something that is here.
-fn said_again(t: Title, u: Unit, a: TitleState, now: u64) -> str {
+priv fn said_again(t: Title, u: Unit, a: TitleState, now: u64) -> str {
     if resting(t, u, a, now) is .Some(r) { return "In library · ${r.said()}" }
     let .Some(h) = a.search_records.find({ h => h.unit == u.id }) else { return "In library · searching for another copy" }
     if h.looked == 0 || h.said == "" { "In library · searching for another copy" } else { "In library · no matching replacement · ${h.said}" }
 }
 /// What came of the last look.
-fn SearchRecord.in_words(h: SearchRecord) -> str {
+priv fn SearchRecord.in_words(h: SearchRecord) -> str {
     if h.found == 0 { return if h.said == "" { "No releases found" } else { h.said.clone() } }
     if h.asks > 0 { return "Release needs review" }
     if h.until > h.looked { return if h.said == "" { "Waiting for a higher quality release" } else { h.said.clone() } }
     let said = if h.found == 1 { "1 release rejected" } else { "${h.found} releases found, all rejected" }
     if h.said == "" { said } else { "$said · ${h.said}" }
 }
-fn step_in(i: Is) -> u64 {
+priv fn step_in(i: Is) -> u64 {
     match i {
         .Filing => 3
         .Fetching => 2
@@ -133,7 +133,7 @@ fn step_in(i: Is) -> u64 {
         _ => 0
     }
 }
-fn said_copy(copies: Vec<File>) -> str {
+priv fn said_copy(copies: Vec<File>) -> str {
     let best: Option<Resolution> = .None
     for f in copies {
         let .Some(l) = f.resolution else { continue }
@@ -143,7 +143,7 @@ fn said_copy(copies: Vec<File>) -> str {
     if best is .Some(l) { "In library, ${l.text()}" } else { "In library" }
 }
 
-fn TitleState.name_of(a: TitleState, c: ConnectionId) -> str {
+pub fn TitleState.name_of(a: TitleState, c: ConnectionId) -> str {
     let key = "${c.n}"
     for n in a.names { if n.key == key { return n.value.clone() } }
     "The downloader"
@@ -176,12 +176,12 @@ pub fn status_of(o: Download, a: TitleState) -> Option<Status> {
     })
 }
 /// How much of `whole` is there. Both are whatever a downloader says, which may be any number at all.
-fn percent(part: u64, whole: u64) -> u64 {
+priv fn percent(part: u64, whole: u64) -> u64 {
     // Up to a hundred thousand terabytes to the byte, and beyond that near enough.
     let (p, w) = if whole > std.u64.MAX / 100 { (part / 100, whole / 100) } else { (part, whole) }
     std.num.min(p, w) * 100 / std.num.max(w, 1)
 }
-fn problem_at(c: ConnectionId, downloader_statuses: Vec<DownloaderStatus>) -> Option<arrtery.Problem> {
+priv fn problem_at(c: ConnectionId, downloader_statuses: Vec<DownloaderStatus>) -> Option<arrtery.Problem> {
     for d in downloader_statuses { if d.id == c { return d.problem.clone() } }
     .None
 }
@@ -202,16 +202,16 @@ pub fn needed(t: Title, units: Vec<Unit>, a: TitleState, now: u64) -> Vec<UnitId
 
 /// A whole title at a glance.
 @derive(Eq, Show) pub struct Summary {
-    is: Is
-    said: str
-    units: u64 = 0                        // without specials nobody has or wants
-    here: u64 = 0
-    coming: u64 = 0                       // ordered, fetching or filing
-    wanted: u64 = 0
-    not_out: u64 = 0
-    suspect: u64 = 0
-    next_try: Option<u64> = .None
-    coming_up: str = ""                   // what comes out next, in words
+    pub is: Is
+    pub said: str
+    pub units: u64 = 0                        // without specials nobody has or wants
+    pub here: u64 = 0
+    pub coming: u64 = 0                       // ordered, fetching or filing
+    pub wanted: u64 = 0
+    pub not_out: u64 = 0
+    pub suspect: u64 = 0
+    pub next_try: Option<u64> = .None
+    pub coming_up: str = ""                   // what comes out next, in words
 }
 pub fn summary(t: Title, units: Vec<Unit>, a: TitleState, now: u64) -> Summary {
     let s = Summary { is: .Unwanted, said: "" }
@@ -257,7 +257,7 @@ pub fn summary(t: Title, units: Vec<Unit>, a: TitleState, now: u64) -> Summary {
     if s.wanted > 0 && a.nowhere != "" { s.said = "${s.said} · ${a.nowhere}" }
     s
 }
-fn Summary.in_words(s: Summary) -> str {
+priv fn Summary.in_words(s: Summary) -> str {
     if s.units == 0 { return "No episodes yet" }
     let parts: Vec<str> = []
     if s.here == s.units { return "${s.here} of ${s.units} available" }

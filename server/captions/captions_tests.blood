@@ -1,7 +1,7 @@
 namespace captions
 
-fn texts(s: Sheet) -> Vec<str> { s.cues.map({ c => c.text.clone() }) }
-fn times(s: Sheet) -> str { std.text.join(s.cues.map({ c => "${c.from}-${c.to}" }), " ") }
+priv fn texts(s: Sheet) -> Vec<str> { s.cues.map({ c => c.text.clone() }) }
+priv fn times(s: Sheet) -> str { std.text.join(s.cues.map({ c => "${c.from}-${c.to}" }), " ") }
 
 test "SRT as it should be, and as it is" {
     let good = read("1\n00:00:01,000 --> 00:00:02,500\nHello.\n\n2\n00:00:03,000 --> 00:00:04,000\nTwo\nlines.\n")?
@@ -18,7 +18,10 @@ test "SRT as it should be, and as it is" {
 }
 test "what is no subtitles says so" {
     for (text, said) in [("", "No subtitles inside"), ("hello", "No subtitles inside"), ("<!DOCTYPE html><html>--> ", "Web page, not subtitles"), ("{\"message\": \"no\"}", "Web page, not subtitles"), ("1\n00:00:01,000 --> 00:00:02,000\n\n", "No subtitles inside"), ("1\n99999999:00:01,000 --> 00:00:02,000\nx", "No subtitles inside")] {
-        let why = try { let _ = read(text)?; "" } catch { u => u.said }
+        let why = try {
+            let _ = read(text)?
+            ""
+        } catch { u => u.said }
         assert why == said
     }
 }
@@ -26,7 +29,7 @@ test "WebVTT: notes, styles, settings, and signs as pages write them" {
     let s = read("WEBVTT - made up\n\nNOTE\nnobody\n\nSTYLE\n::cue { color: red }\n\nintro\n00:01.000 --> 00:02.000 align:start position:0%\n<v Maud>Salt &amp; <c.loud>smoke</c>\n\nNOTE one more\n\n00:00:03.000 --> 00:00:04.000\n1 &lt; 2\n")?
     assert s.form == .Vtt && texts(s) == ["Salt & smoke", "1 < 2"] && times(s) == "1000-2000 3000-4000"
 }
-const STUDIO: str = "[Script Info]\nTitle: made up\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, Bold, Italic\nStyle: Main,Arial,20,0,0\nStyle: Thought,Arial,20,0,-1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+priv const STUDIO: str = "[Script Info]\nTitle: made up\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, Bold, Italic\nStyle: Main,Arial,20,0,0\nStyle: Thought,Arial,20,0,-1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
 test "ASS: words with commas, commands to the player, and layers of one line" {
     let s = read("${STUDIO}Dialogue: 0,0:00:05.00,0:00:06.50,Thought,,0,0,0,,If only\nDialogue: 0,0:00:01.00,0:00:02.00,Main,Maud,0,0,0,,{\\i1}Yes{\\i0}, well\\N\\hno\nDialogue: 1,0:00:01.00,0:00:02.00,Main,Maud,0,0,0,,{\\i1}Yes{\\i0}, well\\N\\hno\nComment: 0,0:00:01.00,0:00:02.00,Main,,0,0,0,,not this\n")?
     assert !s.styled && texts(s) == ["<i>Yes</i>, well\nno", "<i>If only</i>"] && times(s) == "1000-2000 5000-6500" && s.ending() == "srt"
@@ -68,12 +71,12 @@ test "times out of order are put in order, and two halves are noticed" {
     let s = read("1\n00:00:05,000 --> 00:00:04,000\nb\n\n2\n00:00:01,000 --> 00:00:02,000\na\n")?
     assert texts(s) == ["a", "b"] && s.back == 0 && times(s) == "1000-2000 5000-7000"
     let halves = ""
-    for half in 0..2u64 { for i in 0..40u64 { halves.push("${half * 40 + i + 1}\n${said_time(i * 60_000 + 1_000, ",")} --> ${said_time(i * 60_000 + 3_000, ",")}\nx\n\n") } }
+    for half in 0..2 { for i in 0..40 { halves.push("${half * 40 + i + 1}\n${said_time(i * 60_000 + 1_000, ",")} --> ${said_time(i * 60_000 + 3_000, ",")}\nx\n\n") } }
     assert read(halves)?.facts().halves
 }
 test "one line out of its order is no second half" {
     let text = ""
-    for i in 0..40u64 { text.push("$i\n${said_time(i * 60_000 + 1_000, ",")} --> ${said_time(i * 60_000 + 3_000, ",")}\nx\n\n") }
+    for i in 0..40 { text.push("$i\n${said_time(i * 60_000 + 1_000, ",")} --> ${said_time(i * 60_000 + 3_000, ",")}\nx\n\n") }
     assert !read("${text}41\n00:00:00,100 --> 00:00:00,900\nx\n")?.facts().halves
 }
 test "a film in 25 pictures a second is over sooner" {
@@ -84,7 +87,7 @@ test "a film in 25 pictures a second is over sooner" {
     assert s.cues[0].from == 3_452_544
 }
 
-fn from_hex(text: str) -> Vec<u8> { std.text.from_hex(text) ?? [] }
+priv fn from_hex(text: str) -> Vec<u8> { std.text.from_hex(text) ?? [] }
 test "text however it was saved" {
     for (hex, language, text) in [
         ("efbbbf4a61", "en", "Ja"), ("fffe4a006100e900", "fr", "Jaé"), ("feff004a006100e9", "fr", "Jaé"), ("4a006100e9002000", "fr", "Jaé "), ("c3a9", "fr", "é")
@@ -94,7 +97,7 @@ test "text however it was saved" {
     // Read wrongly once before, and saved like that.
     assert decode(std.bytes.of_str("CafÃ© crÃ¨me"), "fr")? == "Café crème" && decode(std.bytes.of_str("Ã la carte"), "fr")? == "Ã la carte"
 }
-fn repeated(text: str) -> str { "$text\n".repeat(12) }
+priv fn repeated(text: str) -> str { "$text\n".repeat(12) }
 test "which language it is" {
     for (language, text) in [
         ("en", "Did you lock the harbour? It was open when I got here. Then somebody has the other key."), ("es", "¿Cerraste el puerto? Estaba abierto cuando llegué. Entonces alguien tiene la otra llave.")

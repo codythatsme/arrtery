@@ -1,25 +1,25 @@
 namespace newznab
 
-fn config() -> arrtery.PartConfig {
+priv fn config() -> arrtery.PartConfig {
     let settings = Map.new<str, str>()
     settings.insert("address", "https://indexer.example")
     settings.insert("key", "s3cret")
     arrtery.PartConfig { settings, roots: [], home: "" }
 }
-fn told(params: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "https://indexer.example/api?$params&apikey=s3cret", answer: std.bytes.of_str(answer) } }
+priv fn told(params: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "https://indexer.example/api?$params&apikey=s3cret", answer: std.bytes.of_str(answer) } }
 
-const CAPS: str = r#"<?xml version="1.0" encoding="UTF-8"?>
+priv const CAPS: str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <caps><server version="1.2" title="Example Index"/><limits max="3" default="3"/>
   <searching><search available="yes" supportedParams="q"/><tv-search available="yes" supportedParams="q,tvdbid,tvmazeid,season,ep"/><movie-search available="yes" supportedParams="q,imdbid"/></searching>
   <categories><category id="2000" name="Movies"><subcat id="2040" name="HD"/></category><category id="3000" name="Audio"/><category id="5000" name="TV"><subcat id="5070" name="Anime"/></category></categories>
 </caps>"#
-fn item(id: str, title: str, date: str, more: str) -> str {
+priv fn item(id: str, title: str, date: str, more: str) -> str {
     "<item><title>$title</title><guid isPermaLink=\"true\">https://indexer.example/details/$id</guid><link>https://indexer.example/api?t=get&amp;id=$id&amp;apikey=s3cret</link><pubDate>$date</pubDate><enclosure url=\"https://indexer.example/api?t=get&amp;id=$id&amp;apikey=s3cret\" length=\"1000\" type=\"application/x-nzb\"/>$more</item>"
 }
-fn feed(total: u64, items: Vec<str>) -> str { "<?xml version=\"1.0\"?><rss version=\"2.0\" xmlns:newznab=\"http://www.newznab.com/DTD/2010/feeds/attributes/\"><channel><title>x</title><newznab:response offset=\"0\" total=\"$total\"/>${std.text.join(items, "")}</channel></rss>" }
-fn at(hour: u64) -> str { "Thu, 24 Dec 2026 ${if hour < 10 { "0$hour" } else { "$hour" }}:00:00 +0000" }
-fn show(want: arrtery.QueryKind) -> arrtery.Query { arrtery.Query { want: want.clone(), names: ["Harbour Lights", "Havnelys"], ids: [arrtery.Pair { key: "tvdb", value: "501" }] } }
-fn titles(p: arrtery.Page) -> Vec<str> { p.offers.map({ o => o.title.clone() }) }
+priv fn feed(total: u64, items: Vec<str>) -> str { "<?xml version=\"1.0\"?><rss version=\"2.0\" xmlns:newznab=\"http://www.newznab.com/DTD/2010/feeds/attributes/\"><channel><title>x</title><newznab:response offset=\"0\" total=\"$total\"/>${std.text.join(items, "")}</channel></rss>" }
+priv fn at(hour: u64) -> str { "Thu, 24 Dec 2026 ${if hour < 10 { "0$hour" } else { "$hour" }}:00:00 +0000" }
+priv fn show(want: arrtery.QueryKind) -> arrtery.Query { arrtery.Query { want: want.clone(), names: ["Harbour Lights", "Havnelys"], ids: [arrtery.Pair { key: "tvdb", value: "501" }] } }
+priv fn titles(p: arrtery.Page) -> Vec<str> { p.offers.map({ o => o.title.clone() }) }
 
 // ---- the site and what it can do ----------------------------------------------------------------
 
@@ -111,10 +111,10 @@ test "what is new is what came since the last look, however many pages that take
     } }
 }
 test "after a long time away the newest are read for so long and no longer" {
-    let page = [feed(9_999, [item("x$n", "X", at(20), ""), item("y$n", "X", at(20), ""), item("z$n", "X", at(20), "")]) for n in 0..10u64]
+    let page = [feed(9_999, [item("x$n", "X", at(20), ""), item("y$n", "X", at(20), ""), item("z$n", "X", at(20), "")]) for n in 0..10]
     let all = "t=search&cat=5000,5070,2000,2040&extended=1&limit=3"
     let web: Vec<arrtery.Exchange> = [told("t=caps", CAPS), told(all, page[0])]
-    for n in 1..10u64 { web.push(told("$all&offset=${n * 3}", page[n])) }
+    for n in 1..10 { web.push(told("$all&offset=${n * 3}", page[n])) }
     // One that has a single page and shows it whatever is asked for is asked twice, and not ten times.
     web.append_cloned([told(all, page[0]), told("$all&offset=3", page[0])].to_vec())
     provide { std.sys.Clock.Test, arrtery.Web.Canned(web) } { provide { Newznab(config()) } {

@@ -2,64 +2,64 @@
 /// has a picture anybody could see.
 namespace media
 
-layer Bytes.These(data: Vec<u8>): Bytes {
+pub layer Bytes.These(data: Vec<u8>): Bytes {
     fn size() -> u64 { data.len() }
     fn piece(at: u64, n: u64) -> Vec<u8> { data.slice(std.num.min(at, data.len()), std.num.min(plus(at, n), data.len())) }
 }
-fn read(data: Vec<u8>) -> Video fails { NoVideo } {
+priv fn read(data: Vec<u8>) -> Video fails { NoVideo } {
     provide { Bytes.These(data) } { look() catch {
         Unread { said } => fail NoVideo { said: "the disk: $said" }
         _ => ?
     } }
 }
 /// Why it is none.
-fn no(data: Vec<u8>) -> str { match (try read(data)) { .Ok(v) => "a video: $v", .Err(x) => x.said.clone() } }
+priv fn no(data: Vec<u8>) -> str { match (try read(data)) { .Ok(v) => "a video: $v", .Err(x) => x.said.clone() } }
 
-fn cat(all: Vec<Vec<u8>>) -> Vec<u8> {
+priv fn cat(all: Vec<Vec<u8>>) -> Vec<u8> {
     let out: Vec<u8> = []
     for b in all { out.append_cloned(b) }
     out
 }
-fn txt(s: str) -> Vec<u8> { std.bytes.of_str(s) }
-fn big(n: u64, wide: u64) -> Vec<u8> { [(n >> ((wide - 1 - i) * 8) & 255).to_u8() for i in 0..wide] }
-fn little(n: u64, wide: u64) -> Vec<u8> { [(n >> (i * 8) & 255).to_u8() for i in 0..wide] }
-fn nothing(n: u64) -> Vec<u8> { Vec.filled(n, 0) }
+priv fn txt(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+priv fn big(n: u64, wide: u64) -> Vec<u8> { [(n >> ((wide - 1 - i) * 8) & 255).to_u8() for i in 0..wide] }
+priv fn little(n: u64, wide: u64) -> Vec<u8> { [(n >> (i * 8) & 255).to_u8() for i in 0..wide] }
+priv fn nothing(n: u64) -> Vec<u8> { Vec.filled(n, 0) }
 
 // ---- Matroska
 
-fn idb(id: u64) -> Vec<u8> { big(id, if id > 0xFFFFFF { 4 } else if id > 0xFFFF { 3 } else if id > 0xFF { 2 } else { 1 }) }
+priv fn idb(id: u64) -> Vec<u8> { big(id, if id > 0xFFFFFF { 4 } else if id > 0xFFFF { 3 } else if id > 0xFF { 2 } else { 1 }) }
 /// The shortest length there is for it, as most programs write it.
-fn el(id: u64, move body: Vec<u8>) -> Vec<u8> {
+priv fn el(id: u64, move body: Vec<u8>) -> Vec<u8> {
     let wide: u64 = 1
-    while body.len() >= (1u64 << (wide * 7)) - 1 { wide += 1 }
-    cat([idb(id), big(1u64 << (wide * 7) | body.len(), wide), body])
+    while body.len() >= (1 << (wide * 7)) - 1 { wide += 1 }
+    cat([idb(id), big(1 << (wide * 7) | body.len(), wide), body])
 }
-fn un(id: u64, n: u64) -> Vec<u8> {
+priv fn un(id: u64, n: u64) -> Vec<u8> {
     let wide: u64 = 1
     while n >> (wide * 8) > 0 { wide += 1 }
     el(id, big(n, wide))
 }
-fn real(id: u64, x: f64) -> Vec<u8> { el(id, big(x.to_bits(), 8)) }
-fn word(id: u64, s: str) -> Vec<u8> { el(id, txt(s)) }
+priv fn real(id: u64, x: f64) -> Vec<u8> { el(id, big(x.to_bits(), 8)) }
+priv fn word(id: u64, s: str) -> Vec<u8> { el(id, txt(s)) }
 /// The front of every one of them.
-fn ebml() -> Vec<u8> { el(0x1A45DFA3, cat([un(0x4286, 1), word(0x4282, "matroska")])) }
+priv fn ebml() -> Vec<u8> { el(0x1A45DFA3, cat([un(0x4286, 1), word(0x4282, "matroska")])) }
 
-fn film_track(width: u64, height: u64, move more: Vec<Vec<u8>>) -> Vec<u8> {
+priv fn film_track(width: u64, height: u64, move more: Vec<Vec<u8>>) -> Vec<u8> {
     el(0xAE, cat([un(0xD7, 1), un(0x83, 1), word(0x86, "V_MPEGH/ISO/HEVC"), un(0x23E383, 41_708_333), el(0xE0, cat([un(0xB0, width), un(0xBA, height)])), cat(more)]))
 }
-fn sound_track(codec: str, channels: u64, move more: Vec<Vec<u8>>) -> Vec<u8> { el(0xAE, cat([un(0x83, 2), word(0x86, codec), el(0xE1, un(0x9F, channels)), cat(more)])) }
-fn word_track(codec: str, move more: Vec<Vec<u8>>) -> Vec<u8> { el(0xAE, cat([un(0x83, 17), word(0x86, codec), cat(more)])) }
-fn info(ms: f64) -> Vec<u8> { el(INFO, cat([un(0x2AD7B1, 1_000_000), real(0x4489, ms), word(0x7BA9, "Salt and Satellites"), word(0x5741, "a test")])) }
-fn cluster(at: u64) -> Vec<u8> { el(CLUSTER, cat([un(0xE7, at), el(0xA3, Vec.filled(3_000, 0x55))])) }
-fn segment(move body: Vec<u8>) -> Vec<u8> { cat([ebml(), el(SEGMENT, body)]) }
+priv fn sound_track(codec: str, channels: u64, move more: Vec<Vec<u8>>) -> Vec<u8> { el(0xAE, cat([un(0x83, 2), word(0x86, codec), el(0xE1, un(0x9F, channels)), cat(more)])) }
+priv fn word_track(codec: str, move more: Vec<Vec<u8>>) -> Vec<u8> { el(0xAE, cat([un(0x83, 17), word(0x86, codec), cat(more)])) }
+priv fn info(ms: f64) -> Vec<u8> { el(INFO, cat([un(0x2AD7B1, 1_000_000), real(0x4489, ms), word(0x7BA9, "Salt and Satellites"), word(0x5741, "a test")])) }
+priv fn cluster(at: u64) -> Vec<u8> { el(CLUSTER, cat([un(0xE7, at), el(0xA3, Vec.filled(3_000, 0x55))])) }
+priv fn segment(move body: Vec<u8>) -> Vec<u8> { cat([ebml(), el(SEGMENT, body)]) }
 
 // ---- MP4
 
-fn part(kind: str, move body: Vec<u8>) -> Vec<u8> { cat([big(body.len() + 8, 4), txt(kind), body]) }
-fn mvhd(scale: u64, ticks: u64) -> Vec<u8> { part("mvhd", cat([nothing(12), big(scale, 4), big(ticks, 4), nothing(80)])) }
+priv fn part(kind: str, move body: Vec<u8>) -> Vec<u8> { cat([big(body.len() + 8, 4), txt(kind), body]) }
+priv fn mvhd(scale: u64, ticks: u64) -> Vec<u8> { part("mvhd", cat([nothing(12), big(scale, 4), big(ticks, 4), nothing(80)])) }
 /// "nld" in fifteen bits.
-fn packed(l: str) -> u64 { (l.byte(0).to_u64() - 0x60) << 10 | (l.byte(1).to_u64() - 0x60) << 5 | (l.byte(2).to_u64() - 0x60) }
-fn trak(number: u64, kind: str, language: str, move entry: Vec<u8>, move stts: Vec<u8>, move more: Vec<Vec<u8>>) -> Vec<u8> {
+priv fn packed(l: str) -> u64 { (l.byte(0).to_u64() - 0x60) << 10 | (l.byte(1).to_u64() - 0x60) << 5 | (l.byte(2).to_u64() - 0x60) }
+priv fn trak(number: u64, kind: str, language: str, move entry: Vec<u8>, move stts: Vec<u8>, move more: Vec<Vec<u8>>) -> Vec<u8> {
     part("trak", cat([
         part("tkhd", cat([nothing(12), big(number, 4), nothing(68)]))
         cat(more)
@@ -70,28 +70,28 @@ fn trak(number: u64, kind: str, language: str, move entry: Vec<u8>, move stts: V
         ]))
     ]))
 }
-fn film_entry(tag: str, width: u64, height: u64, move more: Vec<Vec<u8>>) -> Vec<u8> { part(tag, cat([nothing(24), big(width, 2), big(height, 2), nothing(50), cat(more)])) }
-fn sound_entry(tag: str, channels: u64, move more: Vec<Vec<u8>>) -> Vec<u8> { part(tag, cat([nothing(16), big(channels, 2), nothing(10), cat(more)])) }
+priv fn film_entry(tag: str, width: u64, height: u64, move more: Vec<Vec<u8>>) -> Vec<u8> { part(tag, cat([nothing(24), big(width, 2), big(height, 2), nothing(50), cat(more)])) }
+priv fn sound_entry(tag: str, channels: u64, move more: Vec<Vec<u8>>) -> Vec<u8> { part(tag, cat([nothing(16), big(channels, 2), nothing(10), cat(more)])) }
 /// 1440 pictures of 1001 ticks each: 23.976 in a second.
-fn pace() -> Vec<u8> { cat([big(1_440, 4), big(1_001, 4)]) }
+priv fn pace() -> Vec<u8> { cat([big(1_440, 4), big(1_001, 4)]) }
 
 // ---- AVI
 
-fn chunk(kind: str, move body: Vec<u8>) -> Vec<u8> { cat([txt(kind), little(body.len(), 4), body, nothing(body.len() % 2)]) }
-fn list(kind: str, move body: Vec<u8>) -> Vec<u8> { chunk("LIST", cat([txt(kind), body])) }
+priv fn chunk(kind: str, move body: Vec<u8>) -> Vec<u8> { cat([txt(kind), little(body.len(), 4), body, nothing(body.len() % 2)]) }
+priv fn list(kind: str, move body: Vec<u8>) -> Vec<u8> { chunk("LIST", cat([txt(kind), body])) }
 
 // ---- pictures that say what they are
 
-struct Pen { bits: Vec<u8> = [] }
-fn Pen.put(mut p: Pen, x: u64, n: u64) -> () { for i in 0..n { p.bits.push(if n - 1 - i > 63 { 0u8 } else { (x >> (n - 1 - i) & 1).to_u8() }) } }
-fn Pen.any(mut p: Pen, x: u64) -> () {
+priv struct Pen { priv bits: Vec<u8> = [] }
+priv fn Pen.put(mut p: Pen, x: u64, n: u64) -> () { for i in 0..n { p.bits.push(if n - 1 - i > 63 { 0 } else { (x >> (n - 1 - i) & 1).to_u8() }) } }
+priv fn Pen.any(mut p: Pen, x: u64) -> () {
     let n: u64 = 0
     while (x + 1) >> (n + 1) > 0 { n += 1 }
     p.put(0, n)
     p.put(x + 1, n + 1)
 }
 /// The bytes of it, with a 3 slipped in wherever it is needed.
-fn Pen.nal(p: Pen, front: Vec<u8>) -> Vec<u8> {
+priv fn Pen.nal(p: Pen, front: Vec<u8>) -> Vec<u8> {
     let bits = p.bits.clone()
     bits.push(1)
     while bits.len() % 8 != 0 { bits.push(0) }
@@ -99,7 +99,7 @@ fn Pen.nal(p: Pen, front: Vec<u8>) -> Vec<u8> {
     let noughts: u64 = 0
     for i in 0..bits.len() / 8 {
         let x: u8 = 0
-        for k in 0..8u64 { x = x << 1 | bits[i * 8 + k] }
+        for k in 0..8 { x = x << 1 | bits[i * 8 + k] }
         if noughts >= 2 && x <= 3 {
             out.push(3)
             noughts = 0
@@ -110,7 +110,7 @@ fn Pen.nal(p: Pen, front: Vec<u8>) -> Vec<u8> {
     out
 }
 /// `curve`: 16 for HDR10. The picture is made in blocks, so what is too much is cut off at the bottom.
-fn hints(mut p: Pen, tick: u64, scale: u64, curve: u64, hevc: bool) -> () {
+priv fn hints(mut p: Pen, tick: u64, scale: u64, curve: u64, hevc: bool) -> () {
     p.put(0, 2)
     p.put(1, 1)
     p.put(5, 3)
@@ -125,7 +125,7 @@ fn hints(mut p: Pen, tick: u64, scale: u64, curve: u64, hevc: bool) -> () {
     p.put(tick, 32)
     p.put(scale, 32)
 }
-fn h264_header(width: u64, height: u64, curve: u64) -> Vec<u8> {
+priv fn h264_header(width: u64, height: u64, curve: u64) -> Vec<u8> {
     let p = Pen {}
     p.put(100, 8)
     p.put(40, 16)
@@ -136,7 +136,7 @@ fn h264_header(width: u64, height: u64, curve: u64) -> Vec<u8> {
     p.put(0, 1)
     p.put(1, 1)                 // a list of scales, of which only the second is there
     p.put(0b01, 2)
-    for _ in 0..16u64 { p.any(1) }
+    for _ in 0..16 { p.any(1) }
     p.put(0, 6)
     p.any(0)
     p.any(0)
@@ -157,7 +157,7 @@ fn h264_header(width: u64, height: u64, curve: u64) -> Vec<u8> {
     p.put(1, 1)
     p.nal([0x67])
 }
-fn hevc_header(width: u64, height: u64, curve: u64) -> Vec<u8> {
+priv fn hevc_header(width: u64, height: u64, curve: u64) -> Vec<u8> {
     let p = Pen {}
     p.put(0, 4)
     p.put(1, 3)                 // two layers, and the first has a profile of its own
@@ -181,15 +181,15 @@ fn hevc_header(width: u64, height: u64, curve: u64) -> Vec<u8> {
     p.any(2)
     p.any(4)
     p.put(1, 1)
-    for _ in 0..6u64 { p.any(1) }
-    for _ in 0..6u64 { p.any(1) }
+    for _ in 0..6 { p.any(1) }
+    for _ in 0..6 { p.any(1) }
     p.put(0, 1)
     p.put(0b11, 2)
     p.put(0, 1)
     p.any(2)                    // two lists of what a picture is made from, the second told by its difference
     p.any(1)
     p.any(1)
-    for _ in 0..2u64 {
+    for _ in 0..2 {
         p.any(0)
         p.put(1, 1)
     }
@@ -210,14 +210,14 @@ fn hevc_header(width: u64, height: u64, curve: u64) -> Vec<u8> {
 // ---- streams
 
 /// One packet, filled up in front of what is in it.
-fn packet(pid: u64, begins: bool, move body: Vec<u8>) -> Vec<u8> {
+priv fn packet(pid: u64, begins: bool, move body: Vec<u8>) -> Vec<u8> {
     let n = std.num.min(body.len(), 184)
     let room = 184 - n
-    let front = cat([[0x47], big((if begins { 0x4000u64 } else { 0 }) | pid, 2)])
+    let front = cat([[0x47], big((if begins { 0x4000 } else { 0 }) | pid, 2)])
     if room == 0 { return cat([front, [0x10], body.slice(0, n)]) }
     cat([front, [0x30], big(room - 1, 1), if room > 1 { cat([[0], Vec.filled(room - 2, 0xFF)]) } else { [] }, body.slice(0, n)])
 }
-fn packets(pid: u64, move body: Vec<u8>) -> Vec<u8> {
+priv fn packets(pid: u64, move body: Vec<u8>) -> Vec<u8> {
     let out: Vec<u8> = []
     let at: u64 = 0
     while at < body.len() {
@@ -226,11 +226,11 @@ fn packets(pid: u64, move body: Vec<u8>) -> Vec<u8> {
     }
     out
 }
-fn table(id: u64, move body: Vec<u8>) -> Vec<u8> { cat([[0], big(id, 1), big(0xB000 | (body.len() + 4), 2), body, nothing(4)]) }
-fn voice(kind: u64, pid: u64, move notes: Vec<u8>) -> Vec<u8> { cat([big(kind, 1), big(0xE000 | pid, 2), big(0xF000 | notes.len(), 2), notes]) }
-fn clock(front: u64, t: u64) -> Vec<u8> { cat([big(front << 4 | (t >> 30 & 7) << 1 | 1, 1), big((t >> 15 & 0x7FFF) << 1 | 1, 2), big((t & 0x7FFF) << 1 | 1, 2)]) }
-fn shown_at(t: u64, move body: Vec<u8>) -> Vec<u8> { cat([big(0x1E0, 4), nothing(2), [0x80, 0x80, 5], clock(2, t), body]) }
-fn recording(move header: Vec<u8>, kind: u64, first: u64, last: u64) -> Vec<u8> {
+priv fn table(id: u64, move body: Vec<u8>) -> Vec<u8> { cat([[0], big(id, 1), big(0xB000 | (body.len() + 4), 2), body, nothing(4)]) }
+priv fn voice(kind: u64, pid: u64, move notes: Vec<u8>) -> Vec<u8> { cat([big(kind, 1), big(0xE000 | pid, 2), big(0xF000 | notes.len(), 2), notes]) }
+priv fn clock(front: u64, t: u64) -> Vec<u8> { cat([big(front << 4 | (t >> 30 & 7) << 1 | 1, 1), big((t >> 15 & 0x7FFF) << 1 | 1, 2), big((t & 0x7FFF) << 1 | 1, 2)]) }
+priv fn shown_at(t: u64, move body: Vec<u8>) -> Vec<u8> { cat([big(0x1E0, 4), nothing(2), [0x80, 0x80, 5], clock(2, t), body]) }
+priv fn recording(move header: Vec<u8>, kind: u64, first: u64, last: u64) -> Vec<u8> {
     let program = table(2, cat([big(1, 2), [0xC1, 0, 0], big(0xE100, 2), big(0xF000, 2)
         voice(kind, 0x101, [])
         voice(0x0F, 0x102, cat([[0x0A, 4], txt("nld"), [0]]))

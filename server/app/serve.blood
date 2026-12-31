@@ -6,14 +6,14 @@
 namespace app
 
 // Numbers say which lane a request goes to: see `lanes`.
-const STATE: u32 = 1
-const EVENTS: u32 = 2
-const DEV_ASK: u32 = 3
-const DEV_ASKED: u32 = 4
-const ANYTHING: u32 = 45    // and four more: everything under /api that nobody else answers, for each method
-const FILES: u32 = 1000      // one per static file, then one per browser route
+priv const STATE: u32 = 1
+priv const EVENTS: u32 = 2
+priv const DEV_ASK: u32 = 3
+priv const DEV_ASKED: u32 = 4
+priv const ANYTHING: u32 = 45    // and four more: everything under /api that nobody else answers, for each method
+priv const FILES: u32 = 1000      // one per static file, then one per browser route
 
-pub layer PublicPages(site: Site, development: bool): http.Exchange needs { Pages } {
+priv layer PublicPages(site: Site, development: bool): http.Exchange needs { Pages } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Get, "/api/state", STATE, .Worker {})?
         b.add_with_plan(.Get, "/api/events", EVENTS, .Worker {})?
@@ -70,7 +70,7 @@ pub layer PublicPages(site: Site, development: bool): http.Exchange needs { Page
 }
 
 /// Said with every answer. HTTPS is somebody else's work, in front of us, and so is telling browsers to insist on it.
-const SAFE: [(str, str); 5] = [
+priv const SAFE: [(str, str); 5] = [
     ("X-Content-Type-Options", "nosniff")
     ("X-Frame-Options", "DENY")
     ("Referrer-Policy", "same-origin")
@@ -79,7 +79,7 @@ const SAFE: [(str, str); 5] = [
 ]
 
 /// Another site can make a browser send a form here, but not with a header of ours, and browsers say where it is from.
-fn forged(req: http.Request) -> Option<http.Response> {
+priv fn forged(req: http.Request) -> Option<http.Response> {
     if req.method() is .Get | .Head | .Options {
         // Nothing is changed by asking. But a page from another program on this machine has no business asking in the
         // owner's name either, and a browser sends the cookie along to it: for a cookie another port is the same site.
@@ -90,7 +90,7 @@ fn forged(req: http.Request) -> Option<http.Response> {
         return .None
     }
     if req.path() == std.bytes.of_str(PLAIN_AT) { return if is_from_our_page(req) { .None } else { .Some(refuse(403, "from_elsewhere", "Request from another site")) } }
-    if req.header("X-Arrtery") != Option.Some("1") {
+    if req.header("X-Arrtery") != .Some("1") {
         return .Some(refuse(403, "no_header", "Missing header X-Arrtery: 1"))
     }
     if from_elsewhere(req.header("Sec-Fetch-Site"), req.header("Origin"), req.header("Host") ?? "", req.header("X-Forwarded-Host") ?? "") {
@@ -101,9 +101,9 @@ fn forged(req: http.Request) -> Option<http.Response> {
 
 /// What anybody may ask: how things stand, and to be let in. The app itself is no secret either, and a development
 /// build is a workbench.
-fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
+priv fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
 
-pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost, imports: std.sync.Channel<ImportJob>): http.WorkerHandler needs { Edits, RemovalGate, Imports, CallTraces, native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+priv layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost, imports: std.sync.Channel<ImportJob>): http.WorkerHandler needs { core.ReleaseMarks, digest.C, crypto.Crypto, Edits, RemovalGate, Imports, CallTraces, native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         try {
             let route = meta.route_id
@@ -135,7 +135,7 @@ pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev
                     else { save_test(req,target,c)? }
                 }
                 STATE => {
-                    if caller is .Some(c) && c.session.is_some() && (asked_in(req)?.get("observe") ?? "") != "true" { note_address(req)? }
+                    if caller is .Some(c) && c.session.is_some() && (asked_in(req)?.get_cloned("observe") ?? "") != "true" { note_address(req)? }
                     state(caller, here.build)?
                 }
                 HISTORY => if caller is .Some(c) && c.session.is_some() { event_page(req)? } else { refuse(403, "owner", "Sign in to see activity.") }
@@ -181,8 +181,8 @@ pub layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev
 
 /// What a key that may only look opens: what a screen on the wall would show, and nothing about how arrtery is set up,
 /// where on the disk anything is, or what makes it ask somebody outside. A new address is closed to it until it is named here.
-const LOOKS_AT: [str; 11] = ["state", "now", "plays", "people", "overview", "titles", "posters", "downloads", "news", "health", "events"]
-fn is_read_only(req: http.Request) -> bool {
+priv const LOOKS_AT: [str; 11] = ["state", "now", "plays", "people", "overview", "titles", "posters", "downloads", "news", "health", "events"]
+priv fn is_read_only(req: http.Request) -> bool {
     if !(req.method() is .Get | .Head) { return false }
     let bits = std.text.from_utf8_lossy(req.path()).split("/")
     if bits.len() < 3 { return false }
@@ -192,7 +192,7 @@ fn is_read_only(req: http.Request) -> bool {
 
 /// The line on which a page hears what changed. It is looked at once more after `Pages` knows of it, because somebody
 /// may have signed out in between.
-fn listen(conn: http.ConnId, caller: Caller, req: http.Request) -> http.Outcome needs { native.Db, Now, Pages } fails { native.DbError } {
+priv fn listen(conn: http.ConnId, caller: Caller, req: http.Request) -> http.Outcome needs { digest.C, native.Db, Now, Pages } fails { native.DbError } {
     Pages.expect(conn, caller.who)
     if let_in(req)? is .None {
         Pages.gone(conn)
@@ -202,10 +202,10 @@ fn listen(conn: http.ConnId, caller: Caller, req: http.Request) -> http.Outcome 
     .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 20_000, write_timeout_ms: 30_000 } }
 }
 
-fn app_file(site: Site, req: http.Request, index: u32) -> http.Response needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+priv fn app_file(site: Site, req: http.Request, index: u32) -> http.Response needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let path = if index.to_u64() < site.files.len() { std.text.from_utf8_lossy(req.path()) } else { "/" }
     site.answer(path, req.header("Accept-Encoding") ?? "", req.header("If-None-Match") ?? "")
-        ?? page(503, http.SafeHtml.raw_trusted("<h1>Web interface unavailable</h1><p>arrtery couldn’t find the web files. Check the server log for the expected path.</p><p><a href=\"plain\">Open basic mode</a> to check server health.</p>"))
+        ?? page(503, html.Html.raw_trusted("<h1>Web interface unavailable</h1><p>arrtery couldn’t find the web files. Check the server log for the expected path.</p><p><a href=\"plain\">Open basic mode</a> to check server health.</p>"))
 }
 
 /// Tells every open page what to fetch again: the words in docs/api.md.
@@ -215,7 +215,7 @@ pub shareable service ChangeFeed {
     fn playing(now: str)
 }
 
-@derive(std.Json) struct Changed { what: Vec<str> }
+@derive(std.Json) priv struct Changed { priv what: Vec<str> }
 
 pub layer ChangeFeed.At(server: http.ServerHandle): ChangeFeed needs { native.Db, Now, Pages, http.SseHub, TaskSignals } {
     fn changed(what: [str]) {

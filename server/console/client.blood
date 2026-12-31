@@ -2,7 +2,7 @@
 /// the context even when a later stage fails.
 namespace console
 
-fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>> {
+priv fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>> {
     let path = c.leaf.check.clone()
     let arg = ""
     match c.leaf.path {
@@ -20,12 +20,18 @@ fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>> {
             if count(data,"id") != 0 { arg = value_text(at(data,"id")) }
             else { path = "titles list" }
         }
-        "connections sign-in" => if text(data,"ref") != "" { path = "connections poll"; arg = text(data,"ref") }
+        "connections sign-in" => if text(data,"ref") != "" {
+            path = "connections poll"
+            arg = text(data,"ref")
+        }
         "connections poll" => if !yes(data,"passed") { path = "connections poll" }
         "search" | "downloads offers" | "subtitles list" | "recognition show" | "settings updates show" => {
             if (c.on("wait") && data.is_null()) || yes(data,"looking") { path = c.leaf.path.clone() }
         }
-        "setup import find" | "setup import read" | "setup import show" => if text(data, "ref") != "" { path = "setup import show"; arg = text(data, "ref") }
+        "setup import find" | "setup import read" | "setup import show" => if text(data, "ref") != "" {
+            path = "setup import show"
+            arg = text(data, "ref")
+        }
         _ => {}
     }
     if path == "" { return [] }
@@ -50,7 +56,7 @@ fn following(c: Call, client: Client, data: std.json.Value) -> Vec<Vec<str>> {
     [words]
 }
 
-pub fn remote(c: Call, env: std.sys.EnvMap, development: bool, mut ctx: Context) -> u8 needs { std.sys.Host, native.C } fails { Failure } {
+pub fn remote(c: Call, env: std.sys.EnvMap, development: bool, mut ctx: Context) -> u8 needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let client = open_client(c, env, development, mut ctx)?
     if c.leaf.path == "events" { return events(c,client)? }
     ctx.next = following(c, client, .Null)
@@ -65,7 +71,7 @@ pub fn remote(c: Call, env: std.sys.EnvMap, development: bool, mut ctx: Context)
     success(ctx, data, if ctx.machine { "" } else { summary(c, ctx, data) })
 }
 
-fn perform(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn perform(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let path = c.leaf.path
     if path is "licences" | "titles poster" { return read_file(c, client)? }
     if path is "login" | "setup owner" {

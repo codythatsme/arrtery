@@ -6,19 +6,19 @@ namespace core
 @derive(Copy, Eq, Ord, Hash, Show) pub enum Size { Small, Standard, Best }
 
 /// What the owner picked: for a kind of title, or for one title.
-@derive(Copy, Eq, Show) pub struct Choice { resolution: Resolution, size: Size }
-@derive(Copy, Eq, Show) pub struct Quality { shows: Choice, films: Choice }
+@derive(Copy, Eq, Show) pub struct Choice { pub resolution: Resolution, pub size: Size }
+@derive(Copy, Eq, Show) pub struct Quality { pub shows: Choice, pub films: Choice }
 
 /// Release types identified in a name, or the ones the owner excludes.
-@derive(Copy, Eq, Show) pub struct Formats { full_disc: bool = false, remux: bool = false, three_d: bool = false }
+@derive(Copy, Eq, Show) pub struct Formats { pub full_disc: bool = false, pub remux: bool = false, pub three_d: bool = false }
 
 /// Off to one side for people who want it.
 @derive(Eq, Show) pub struct Advanced {
-    avoid: Vec<str> = []                    // words in a post's name that rule it out
-    prefer: Vec<str> = []                   // words that put it first among equals
-    most_mb_per_hour: Option<u64> = .None
-    replace_by_itself: bool = false         // trade a copy for a better one without asking
-    sound: str = ""                         // the language people must be able to hear, as "en". Empty: the one it was made in
+    pub avoid: Vec<str> = []                    // words in a post's name that rule it out
+    pub prefer: Vec<str> = []                   // words that put it first among equals
+    pub most_mb_per_hour: Option<u64> = .None
+    pub replace_by_itself: bool = false         // trade a copy for a better one without asking
+    pub sound: str = ""                         // the language people must be able to hear, as "en". Empty: the one it was made in
 }
 
 pub fn Resolution.text(l: Resolution) -> str {
@@ -54,7 +54,7 @@ pub fn Size.text(s: Size) -> str {
     }
 }
 /// As the app calls it.
-fn Size.named(s: Size) -> str {
+pub fn Size.named(s: Size) -> str {
     match s {
         .Small => "Small"
         .Standard => "Standard"
@@ -99,7 +99,7 @@ pub fn Choice.said(c: Choice) -> str {
 }
 
 /// How long something runs. Two numbers, because it is often only roughly known.
-@derive(Copy, Eq, Show) pub struct Minutes { least: u64, most: u64 }
+@derive(Copy, Eq, Show) pub struct Minutes { pub least: u64, pub most: u64 }
 
 pub fn Minutes.exactly(n: u64) -> Minutes { Minutes { least: n, most: n } }
 /// What to believe when nobody says how long it is.
@@ -114,13 +114,13 @@ pub fn Minutes.plus(a: Minutes, b: Minutes) -> Minutes { Minutes { least: a.leas
 /// The sizes worth having, in bytes. From `least` to `most` is what was asked for. Down to `floor` and up to `top` a copy will
 /// do when there is nothing nearer. Beyond that it is something else: a clip under the name of a film, or a disc as it is.
 /// `most` and `top` are `.None` for Best, which has no upper end.
-@derive(Copy, Eq, Show) pub struct SizeRange { floor: u64, least: u64, aim: u64, most: Option<u64>, top: Option<u64> }
+@derive(Copy, Eq, Show) pub struct SizeRange { pub floor: u64, pub least: u64, pub aim: u64, pub most: Option<u64>, pub top: Option<u64> }
 
 /// A third under to a half over what the table says is what was asked for, and half and twice as much as that will do. Twice is
 /// also what the double episode comes to that a list now and then has for a single one. The owner's own limit is the end.
 /// `thrifty`: it says x265 or AV1, which need about half the room for the same picture. So less of it is enough, but whatever
 /// it is made with, nothing is under half of the least that Small asks for.
-pub fn window(resolution: Resolution, size: Size, long: Minutes, most_mb_per_hour: Option<u64>, thrifty: bool = false) -> SizeRange {
+priv fn window(resolution: Resolution, size: Size, long: Minutes, most_mb_per_hour: Option<u64>, thrifty: bool = false) -> SizeRange {
     let rate = mb_per_hour(resolution, size)
     let limit = most_mb_per_hour
     if limit is .Some(l) && l < rate { rate = l }
@@ -142,13 +142,13 @@ pub fn window(resolution: Resolution, size: Size, long: Minutes, most_mb_per_hou
 }
 /// The same without what is only near it.
 pub fn SizeRange.strictly(w: SizeRange) -> SizeRange { SizeRange { floor: w.least, top: w.most, ..w } }
-fn bytes_at(mb_per_hour: u64, minutes: u64) -> u64 {
+priv fn bytes_at(mb_per_hour: u64, minutes: u64) -> u64 {
     // An hour is 60 minutes and a megabyte a million bytes. Both limits keep the product far from the end of a u64.
     std.num.min(mb_per_hour, 1_000_000) * std.num.min(minutes, 1_000_000) * 1_000_000 / 60
 }
 
 /// `Small` and `Big` will do when there is nothing nearer. What is `TooSmall` or `TooBig` will not.
-@derive(Copy, Eq, Show) pub enum Weighed { Right, Small, Big, TooSmall, TooBig, Unknown }
+@derive(Copy, Eq, Show) priv enum Weighed { Right, Small, Big, TooSmall, TooBig, Unknown }
 pub fn SizeRange.weigh(w: SizeRange, bytes: u64) -> Weighed {
     if bytes == 0 { return .Unknown }
     if bytes < w.floor { return .TooSmall }
@@ -162,7 +162,7 @@ pub fn SizeRange.off_by(w: SizeRange, bytes: u64) -> u64 {
     if bytes == 0 || w.aim == 0 { return 100 }
     let (large, small) = if bytes > w.aim { (bytes, w.aim) } else { (w.aim, bytes) }
     let times = large / std.num.max(small / 10, 1)
-    let tenths = times - std.num.min(times, 10)
+    let tenths = times.saturating_sub(10)
     if w.most is .None && bytes > w.aim { return tenths / 10 }
     std.num.min(tenths, 100)
 }

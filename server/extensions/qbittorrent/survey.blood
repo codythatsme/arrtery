@@ -2,35 +2,35 @@
 namespace qbittorrent
 
 /// One torrent, whoever added it. `word`: its state, as qBittorrent calls it.
-struct Torrent {
-    hash: str
-    name: str = ""
-    word: str = ""
-    tags: Vec<str> = []
-    folder: str = ""                      // where its files go in the end
-    until_whole: str = ""                 // and where they are before that, when it is somewhere else
-    got: u64 = 0
-    bytes: u64 = 0                        // of what is wanted of it
-    left: u64 = 0
-    all: u64 = 0                          // with what is not
-    ratio: u64 = 0                        // in thousandths
-    shared: Option<u64> = .None           // for so many seconds. Older ones do not say
-    most_ratio: Option<u64> = .None       // when it stops by itself, going by what counts for it
-    most_seconds: Option<u64> = .None
-    both: bool = false
-    said: str = ""                        // why it stopped, where it says so
+pub struct Torrent {
+    pub hash: str
+    pub name: str = ""
+    pub word: str = ""
+    pub tags: Vec<str> = []
+    pub folder: str = ""                      // where its files go in the end
+    pub until_whole: str = ""                 // and where they are before that, when it is somewhere else
+    pub got: u64 = 0
+    pub bytes: u64 = 0                        // of what is wanted of it
+    pub left: u64 = 0
+    pub all: u64 = 0                          // with what is not
+    pub ratio: u64 = 0                        // in thousandths
+    pub shared: Option<u64> = .None           // for so many seconds. Older ones do not say
+    pub most_ratio: Option<u64> = .None       // when it stops by itself, going by what counts for it
+    pub most_seconds: Option<u64> = .None
+    pub both: bool = false
+    pub said: str = ""                        // why it stopped, where it says so
 }
 
 /// A minus is how it says "none" and "not known".
-fn number_in(n: std.json.DocNode, key: str) -> Option<f64> {
+priv fn number_in(n: std.json.DocNode, key: str) -> Option<f64> {
     let x = std.num.parse_f64(arrtery.text(n, key).trim()) ?? return .None
     if x >= 0.0 && x < 1_000_000_000_000_000.0 { .Some(x) } else { .None }
 }
-fn whole_in(n: std.json.DocNode, key: str) -> Option<u64> { if number_in(n, key) is .Some(x) { .Some(x.to_u64()) } else { .None } }
-fn thousandths_in(n: std.json.DocNode, key: str) -> Option<u64> { if number_in(n, key) is .Some(x) && x < 1_000_000.0 { .Some((x * 1_000.0 + 0.5).to_u64()) } else { .None } }
+priv fn whole_in(n: std.json.DocNode, key: str) -> Option<u64> { if number_in(n, key) is .Some(x) { .Some(x.to_u64()) } else { .None } }
+priv fn thousandths_in(n: std.json.DocNode, key: str) -> Option<u64> { if number_in(n, key) is .Some(x) && x < 1_000_000.0 { .Some((x * 1_000.0 + 0.5).to_u64()) } else { .None } }
 
 /// Takes in what is said of it, and leaves alone what is not mentioned.
-fn Torrent.hear(mut t: Torrent, n: std.json.DocNode) {
+priv fn Torrent.hear(mut t: Torrent, n: std.json.DocNode) {
     if n.get("name") is .Some(_) { t.name = arrtery.text(n, "name") }
     if n.get("state") is .Some(_) { t.word = arrtery.text(n, "state") }
     if n.get("tags") is .Some(_) { t.tags = arrtery.text(n, "tags").split(",").map({ x => x.trim() }).filter({ x => x != "" }) }
@@ -50,38 +50,76 @@ fn Torrent.hear(mut t: Torrent, n: std.json.DocNode) {
 }
 
 /// Asks what is new. A list that is not all there is no list.
-fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn listen(c: Client, memory: std.sync.Mutex<Memory>) needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let rid = memory.with { mut m => m.rid }
     let body = get(c, memory, "sync/maindata?rid=$rid")?
     let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => fail c.stranger() }
     if doc.root().get("rid") is .None { fail arrtery.Problem { cause: .Unclear, said: "qBittorrent returned no list" } }
     let now = std.sys.Clock.now()
-    memory.with { mut m =>
-        m.hear(doc.root())
-        m.seen_at = now
-    }
+    let accepted = memory.with { mut m => {
+        let fits = accepts_list(m, doc.root())
+        if fits {
+            m.hear(doc.root())
+            m.seen_at = now
+        }
+        fits
+    } }
+    if !accepted { fail c.stranger() }
 }
-fn Memory.hear(mut m: Memory, n: std.json.DocNode) {
+/// Bound the accumulated index, including incremental replies. Check both
+/// dictionaries before changing the revision or forgetting a full snapshot.
+priv fn accepts_list(m: Memory, n: std.json.DocNode) -> bool {
+    let full = arrtery.yes(n, "full_update")
+    for field in ["torrents", "categories"] {
+        let .Some(all) = n.get(field) else { continue }
+        let torrents = field == "torrents"
+        let count = if full { 0 } else if torrents { m.all.len() } else { m.categories.len() }
+        let seen: std.BTreeSet<str> = std.BTreeSet.new()
+        let fields = all.fields()
+        while fields.next(all) is .Some(f) {
+            let raw = f.key_str()
+            if raw.len() > (if torrents { 128 } else { 1024 }) { return false }
+            let key = if torrents { std.text.lower(raw) } else { raw }
+            if seen.contains(key) { return false }
+            if full || !(if torrents { m.all.contains(key) } else { m.categories.contains(key) }) { count += 1 }
+            if count > (if torrents { 100_000 } else { 10_000 }) { return false }
+            seen.insert(key)
+        }
+    }
+    true
+}
+pub fn Memory.hear(mut m: Memory, n: std.json.DocNode) {
     m.rid = arrtery.number(n, "rid")
     if arrtery.yes(n, "full_update") {
-        m.all = Map.new()
-        m.categories = Map.new()
+        m.order.clear()
+        m.all = std.BTreeMap.new()
+        m.categories = std.BTreeMap.new()
     }
     if n.get("torrents") is .Some(all) {
         let i = all.fields()
         while i.next(all) is .Some(f) {
             let hash = std.text.lower(f.key_str())
-            let t = m.all.get_cloned(hash) ?? Torrent { hash: hash.clone() }
+            let t = m.all.remove(hash) ?? {
+                m.order.push(hash.clone())
+                Torrent { hash: hash.clone() }
+            }
             t.hear(f.value)
             m.all.insert(hash, t)
         }
     }
-    if arrtery.yes(n, "full_update") { m.notes.keep(m.all.keys()) }
+    if arrtery.yes(n, "full_update") { m.notes.keep(m.order) }
     if n.get("categories") is .Some(all) {
         let i = all.fields()
         while i.next(all) is .Some(f) { m.categories.insert(f.key_str(), arrtery.text(f.value, "savePath")) }
     }
-    arrtery.each(n, "torrents_removed", { x => if x.as_str() is .Some(hash) { m.forget(std.text.lower(hash)) } })
+    // Compact once even if a reply drops the whole list.
+    let removed = false
+    arrtery.each(n, "torrents_removed", { x => if x.as_str() is .Some(raw) {
+        let hash = std.text.lower(raw)
+        if m.all.remove(hash) is .Some(_) { removed = true }
+        m.notes.forget(hash)
+    } })
+    if removed { m.order.retain({ hash => m.all.contains(hash) }) }
     arrtery.each(n, "categories_removed", { x => if x.as_str() is .Some(name) { let _ = m.categories.remove(name) } })
     if n.get("server_state") is .Some(s) {
         if s.get("free_space_on_disk") is .Some(_) { m.free = whole_in(s, "free_space_on_disk") }
@@ -91,21 +129,21 @@ fn Memory.hear(mut m: Memory, n: std.json.DocNode) {
 }
 
 /// With less than this it cannot go on. It has no word for it: each torrent stops with an error when its turn comes.
-const NO_ROOM: u64 = 100_000_000
-fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
-fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: problem(cause, said) } }
-fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
-fn full() -> arrtery.Problem { problem(.Storage, "qBittorrent's disk is full.") }
-fn cut_off() -> arrtery.Problem { problem(.Offline, "qBittorrent has no connections. Check its VPN.") }
+priv const NO_ROOM: u64 = 100_000_000
+priv fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+priv fn waits(cause: arrtery.Cause, said: str) -> arrtery.State { .Waiting { on: problem(cause, said) } }
+priv fn works(doing: str) -> arrtery.State { .Working { doing: doing.clone() } }
+priv fn full() -> arrtery.Problem { problem(.Storage, "qBittorrent's disk is full.") }
+priv fn cut_off() -> arrtery.Problem { problem(.Offline, "qBittorrent has no connections. Check its VPN.") }
 
 /// Why nothing at all moves there.
-fn Memory.stands_still(m: Memory, s: Setup) -> Option<arrtery.Problem> {
+pub fn Memory.stands_still(m: Memory, s: Setup) -> Option<arrtery.Problem> {
     if m.free is .Some(n) && n < NO_ROOM { return .Some(full()) }
     if m.alone && s.finds_others { .Some(cut_off()) } else { .None }
 }
 
 /// What is going on with it, in words. They change only when something does.
-fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Problem>) -> arrtery.State {
+priv fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Problem>) -> arrtery.State {
     match t.word {
         "uploading" | "stalledUP" | "forcedUP" | "queuedUP" | "pausedUP" | "stoppedUP" => .Done
         "pausedDL" | "stoppedDL" => waits(.Paused, "Stopped in qBittorrent")
@@ -125,15 +163,15 @@ fn state_of(t: Torrent, nowhere: bool, stands: Option<arrtery.Problem>) -> arrte
         _ => waits(.Unclear, "Unknown qBittorrent state “${t.word}”")
     }
 }
-fn Torrent.is_resting(t: Torrent) -> bool { t.word is "pausedUP" | "stoppedUP" | "error" | "missingFiles" }
+priv fn Torrent.is_resting(t: Torrent) -> bool { t.word is "pausedUP" | "stoppedUP" | "error" | "missingFiles" }
 /// Whether it was shared for as long as its limits say. A half of a percent and a minute are how it rounds.
-fn Torrent.has_enough(t: Torrent) -> bool {
+priv fn Torrent.has_enough(t: Torrent) -> bool {
     let u = torrents.Until { ratio: t.most_ratio, seconds: t.most_seconds, both: t.both }
     // An old one stops by itself and does not say for how long it shared.
     u.is_over(t.ratio + 5, if t.shared is .Some(s) { s + 60 } else if t.is_resting() { std.u64.MAX } else { 0 })
 }
 
-fn held_of(t: Torrent, state: arrtery.State, stands: bool) -> torrents.Held {
+priv fn held_of(t: Torrent, state: arrtery.State, stands: bool) -> torrents.Held {
     // While it only knows a name and a hash there is nothing left to fetch either.
     let whole = t.left == 0 && t.bytes > 0 && !(t.word.ends_with("DL") || t.word is "downloading" | "allocating" | "checkingResumeData" | "unknown")
     torrents.Held {
@@ -141,10 +179,11 @@ fn held_of(t: Torrent, state: arrtery.State, stands: bool) -> torrents.Held {
         state: state.clone(), whole, enough: whole && t.has_enough(), stopped: t.is_resting(), may_go_on: t.word == "error" && !stands
     }
 }
-fn Memory.held(mut m: Memory, s: Setup) -> Vec<torrents.Held> {
+pub fn Memory.held(mut m: Memory, s: Setup) -> Vec<torrents.Held> {
     let stands = m.stands_still(s)
     let out: Vec<torrents.Held> = []
-    for t in m.all.values() {
+    for hash in m.order {
+        let t = m.all.get_view(hash) ?? continue
         let silent = t.word is "stalledDL" | "metaDL" | "forcedMetaDL"
         let nowhere = (silent || t.word is "downloading" | "forcedDL") && m.notes.gets_nowhere(t.hash, t.got, silent)
         out.push(held_of(t, m.notes.judge(t.hash, state_of(t, nowhere, stands)), stands is .Some(_)))

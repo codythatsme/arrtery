@@ -1,10 +1,10 @@
 /// A share where open files cannot be removed and a broken connection invalidates open handles.
 namespace tests
 
-fn share_line() -> str needs { Effects } { "${folder()}/share.line" }
-fn share_downloads() -> str needs { Effects } { "${films()}/.arrtery-downloads" }
-fn share_files() -> Vec<str> needs { Effects } { on_disk(share_downloads()) }
-fn on_share() needs { Effects } {
+priv fn share_line() -> str needs { Effects } { "${folder()}/share.line" }
+priv fn share_downloads() -> str needs { Effects } { "${films()}/.arrtery-downloads" }
+priv fn share_files() -> Vec<str> needs { Effects } { on_disk(share_downloads()) }
+priv fn on_share() needs { Effects } {
     fetching_by_itself(2)
     let form = Usenet.settings()
     let settings = form.names("").filter({ k => k != "folder" }).map({ k => "$k: ${quoted(form.text(k))}" })
@@ -14,18 +14,18 @@ fn on_share() needs { Effects } {
     Server.behind("share")
     Server.restart_gently()
 }
-fn tell_share(suffix: str, value: str) needs { Effects } {
+priv fn tell_share(suffix: str, value: str) needs { Effects } {
     let path = "${share_line()}$suffix"
     write_text("$path.new", value)
     rename("$path.new", path)
 }
-fn share_refused(why: str) -> Vec<str> needs { Effects } {
+priv fn share_refused(why: str) -> Vec<str> needs { Effects } {
     let log = "${share_line()}.busy"
     if exists(log) { read_text(log).lines().filter({ line => line.starts_with("$why ") }) } else { [] }
 }
-fn closed_before_deletion() needs { Effects } { assert share_refused("ours").is_empty() }
+priv fn closed_before_deletion() needs { Effects } { assert share_refused("ours").is_empty() }
 
-fn whole_on_share(id: i64, upload: str) needs { Effects } {
+priv fn whole_on_share(id: i64, upload: str) needs { Effects } {
     comes_as_posted(id, upload)
     let given = given_of(upload)
     assert given.num("articles") == given.num("of")
@@ -33,19 +33,19 @@ fn whole_on_share(id: i64, upload: str) needs { Effects } {
     assert uploads_blamed().is_empty()
     closed_before_deletion()
 }
-fn film_interrupted(disconnect: bool) needs { Effects } {
+priv fn film_interrupted(disconnect: bool) needs { Effects } {
     on_share()
     Usenet.takes(10)
     let upload = only_upload("copperwing", ONLY_COPPERWING, "")
     let id = ask_for("copperwing")
-    let _ = eventually("a third of the film", 30) { => mock("news").is("given") && articles_out() * 3 >= given_of(upload).num("of") }
+    let _ = expect_eventually("a third of the film", 30) { => mock("news").is("given") && articles_out() * 3 >= given_of(upload).num("of") }
     if disconnect {
         tell_share("", "1")
         rest(1000)
         tell_share("", "2")
-        let trouble = eventually("a lost connection", 20) { => engine_problem() }
+        let trouble = expect_eventually("a lost connection", 20) { => engine_problem() }
         assert trouble.text("said").contains("Reconnect it to resume")
-        let _ = eventually("the connection to return", 30) { => engine_problem() == .Null }
+        let _ = expect_eventually("the connection to return", 30) { => engine_problem() == .Null }
     } else { Server.restart() }
     whole_on_share(id, upload)
 }
@@ -53,32 +53,32 @@ test "a share disconnects in the middle of a download" { provide { TestEnv.Set }
 test "arrtery ends while downloading to a share" { provide { TestEnv.Set } { film_interrupted(false) } }
 
 /// An episode in a dozen archives that belongs on another disk.
-fn episode_on_share(slow: bool) -> i64 needs { Effects } {
+priv fn episode_on_share(slow: bool) -> i64 needs { Effects } {
     if slow { Server.inject(["apart", "slow 2000"]) } else { Server.inject(["apart"]) }
     let _ = put("/api/quality", "{tv: {resolution: '720p', size: small}, films: {resolution: '1080p', size: standard}}")
     posts_of("kettle-and-co", "{sites: []}")
     let upload = new_post("kettle-and-co", "Kettle.and.Co.S01E01.720p.WEB-DL.H.264-SMALL", "{group: SMALL, units: ['kettle-and-co/s01e01'], resolution: 720, bytes: 230000000, box: rar}")
     let id = ask_for_with("kettle-and-co", "{monitor: none}")
-    let _ = eventually("the list of episodes", 20) { => !units(id).is_empty() }
+    let _ = expect_eventually("the list of episodes", 20) { => !units(id).is_empty() }
     monitor(id, "{monitor: unit, unit: ${unit(id, "1x01").text("id")}}")
     if !slow {
         is_as_posted(ready(id, "1x01").text("file/path"), upload)
-        let _ = eventually("the download to end", 20) { => downloads().len("now") == 0 }
+        let _ = expect_eventually("the download to end", 20) { => downloads().len("now") == 0 }
     }
     id
 }
-fn share_hints() -> Vec<Json> needs { Effects } { get("/api/connections").all("connections/[id=${engine_id()}]/hints") }
-fn one_held_file() -> str needs { Effects } {
+priv fn share_hints() -> Vec<Json> needs { Effects } { get("/api/connections").all("connections/[id=${engine_id()}]/hints") }
+priv fn one_held_file() -> str needs { Effects } {
     tell_share(".held", "part04")
     let _ = episode_on_share(false)
-    let path = eventually("all but one to go", 30) { =>
+    let path = expect_eventually("all but one to go", 30) { =>
         let all = share_files()
         if all.len() == 1 { all[0].clone() } else { "" }
     }
     assert path.ends_with(".part04.rar")
     path
 }
-fn other_film() -> i64 needs { Effects } {
+priv fn other_film() -> i64 needs { Effects } {
     Usenet.takes(600)
     let _ = left_of("copperwing", "HARBR", "")
     ask_for("copperwing")
@@ -86,13 +86,13 @@ fn other_film() -> i64 needs { Effects } {
 test "nothing stays of the archives of a filed episode" { provide { TestEnv.Set } {
     on_share()
     let _ = episode_on_share(false)
-    let _ = eventually("the archives to go", 30) { => share_files().is_empty() }
+    let _ = expect_eventually("the archives to go", 30) { => share_files().is_empty() }
     assert !share_refused("just").is_empty()
     posts_of("slow-thunder", "{sites: []}")
     posts_of("slow-thunder", "{group: MOSSY, sites: [newznab]}")
     let _ = ready(ask_for("slow-thunder"), "")
     let _ = other_film()
-    let _ = eventually("the rest to go during another download", 30) { => news_server("news").is("open") && share_files().all({ f => f.contains("Copperwing") }) }
+    let _ = expect_eventually("the rest to go during another download", 30) { => news_server("news").is("open") && share_files().all({ f => f.contains("Copperwing") }) }
     closed_before_deletion()
 } }
 test "one busy archive holds up no other file on the share" { provide { TestEnv.Set } {
@@ -100,25 +100,25 @@ test "one busy archive holds up no other file on the share" { provide { TestEnv.
     let path = one_held_file()
     let before = news_with("Kettle")
     let film = other_film()
-    let _ = eventually("another download", 30) { => status_of_film(film) == "fetching" && news_server("news").is("open") }
-    never("a warning or a deletion", 3) { => !share_hints().is_empty() || engine_problem() != .Null || !share_files().contains(path) }
+    let _ = expect_eventually("another download", 30) { => status_of_film(film) == "fetching" && news_server("news").is("open") }
+    assert_never("a warning or a deletion", 3) { => !share_hints().is_empty() || engine_problem() != .Null || !share_files().contains(path) }
     tell_share(".held", "")
-    let _ = eventually("the last archive to go", 30) { => !share_files().contains(path) }
+    let _ = expect_eventually("the last archive to go", 30) { => !share_files().contains(path) }
     assert status_of_film(film) == "fetching"
     assert news_with("Kettle") == before
     closed_before_deletion()
 } }
-fn share_disk_full() -> bool needs { Effects } { downloads().all("now").any({ o => o.is("problem") && o.text("problem/said").contains("full") }) }
+priv fn share_disk_full() -> bool needs { Effects } { downloads().all("now").any({ o => o.is("problem") && o.text("problem/said").contains("full") }) }
 test "a partial copy is closed before deletion" { provide { TestEnv.Set } {
     on_share()
     let id = episode_on_share(true)
-    let _ = eventually("the copy to begin", 60) { => Server.passed().contains("before disk.copy") }
+    let _ = expect_eventually("the copy to begin", 60) { => Server.passed().contains("before disk.copy") }
     Server.inject(["apart", "full"])
-    let _ = eventually("the disk to fill", 30) { => share_disk_full() }
+    let _ = expect_eventually("the disk to fill", 30) { => share_disk_full() }
     closed_before_deletion()
     Server.inject(["apart"])
     let _ = ready(id, "1x01")
-    let _ = eventually("all the parts to go", 30) { => !everything_in(tv()).any({ f => f.ends_with(".part") }) && share_files().is_empty() }
+    let _ = expect_eventually("all the parts to go", 30) { => !everything_in(tv()).any({ f => f.ends_with(".part") }) && share_files().is_empty() }
     closed_before_deletion()
 } }
 test "cleanup after a restart waits for the share and leaves other files alone" { provide { TestEnv.Set } {
@@ -128,7 +128,10 @@ test "cleanup after a restart waits for the share and leaves other files alone" 
     let parts = path.split("/")
     let coming = "${share_downloads()}/${parts[0]}/${parts[1]}"
     let theirs = ["0123456789-1/in/theirs.rar", "notes/film.rar"]
-    for name in theirs { mkdir(folder_of("$coming/$name")); write_text("$coming/$name", "theirs") }
+    for name in theirs {
+        mkdir(folder_of("$coming/$name"))
+        write_text("$coming/$name", "theirs")
+    }
     tell_share(".held", "")
     let away = "${films()}.away"
     rename(films(), away)
@@ -144,7 +147,7 @@ test "cleanup after a restart waits for the share and leaves other files alone" 
     let own = "${home()}/parts/usenet/${name_of(coming)}"
     assert exists(own)
     let _ = delete("/api/connections/${engine_id()}")
-    let _ = eventually("the downloader's folder to go", 30) { => !exists(own) }
+    let _ = expect_eventually("the downloader's folder to go", 30) { => !exists(own) }
     assert on_disk(coming) == theirs
     closed_before_deletion()
 } }

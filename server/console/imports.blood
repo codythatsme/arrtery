@@ -2,22 +2,25 @@
 /// this login. Drafts and terminal results contain only the reference.
 namespace console
 
-fn import_request(client: Client, body: std.json.Value) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn import_request(client: Client, body: std.json.Value) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let reply = exchange(client,Wire { method:"POST",path:"setup/import",body:body.clone(),observing:text(body,"action") == "poll" })?
     reply.data
 }
 
-fn local_imports(client: Client) -> Vec<std.json.Value> needs { std.sys.Host, native.C } fails { Failure } {
+priv fn local_imports(client: Client) -> Vec<std.json.Value> needs { std.sys.Host, native.C } fails { Failure } {
     let items: Vec<std.json.Value> = []
     for id in client.store.ids("im")? {
-        let item = client.store.pending("im",id) catch { e => { if e.code == "gone" { continue }; fail e } }
+        let item = client.store.pending("im",id) catch { e => {
+            if e.code == "gone" { continue }
+            fail e
+        } }
         items.push(object([("app",at(item,"app")),("ref",string(id))]))
     }
     items.sort_by({ (a:std.json.Value,b:std.json.Value) -> Ordering => text(a,"app").cmp(text(b,"app")) })
     items
 }
 
-fn consult(client: Client, id: str, saved: std.json.Value) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn consult(client: Client, id: str, saved: std.json.Value) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let preview = import_request(client, object([("action",string("poll")),("ticket",at(saved,"ticket"))])) catch { e => {
         if e.field == "ticket" {
             let _ = client.store.consume(id)
@@ -29,13 +32,13 @@ fn consult(client: Client, id: str, saved: std.json.Value) -> std.json.Value nee
     public_preview(preview,id)
 }
 
-fn available_import(preview: std.json.Value) fails { Failure } {
+priv fn available_import(preview: std.json.Value) fails { Failure } {
     if text(preview,"state") == "failed" {
         fail Failure { code:"import_failed",said:text(preview,"message"),details:preview.clone() }
     }
 }
 
-fn read_import(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn read_import(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let id = c.word("ref")
     let last = std.json.Value.Null
     if c.leaf.action != "poll" {
@@ -60,13 +63,17 @@ fn read_import(c: Call, client: Client, mut ctx: Context) -> std.json.Value need
     let saved = client.store.pending("im",id)?
     if last.is_null() { last = consult(client,id,saved)? }
     ctx.next = following(c,client,last)
-    let delay = 200u64
+    let retry_delays = retries(200, 2_000)
+    let delay = next_wait(mut retry_delays, 2_000)
     while keep_waiting(c,last)? {
         pause(client,delay,last)?
-        delay = std.num.min(2_000,delay*2)
+        delay = next_wait(mut retry_delays, 2_000)
         last = consult(client,id,saved) catch { e => {
             if !delayed(e) { fail e }
-            if e.retry is .Some(s) { delay = std.num.max(delay,std.num.min(s,86_400)*1000) }
+            if e.retry is .Some(s) && std.num.min(s, 86_400) * 1000 > delay {
+                delay = std.num.min(s, 86_400) * 1000
+                retry_delays = retries(delay * 2, 2_000)
+            }
             continue
         } }
     }
@@ -74,7 +81,7 @@ fn read_import(c: Call, client: Client, mut ctx: Context) -> std.json.Value need
     import_section(c,last)?
 }
 
-fn checked_preview(client: Client, id: str, mut apps: Vec<str>) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn checked_preview(client: Client, id: str, mut apps: Vec<str>) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let item = client.store.pending("im",id)?
     let app = text(item,"app")
     if apps.contains(app) { fail invalid("ref","Choose just one preview per app.") }
@@ -85,7 +92,7 @@ fn checked_preview(client: Client, id: str, mut apps: Vec<str>) -> std.json.Valu
     put(preview,"ticket",at(item,"ticket"))
 }
 
-fn draft_imports(c: Call, client: Client) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn draft_imports(c: Call, client: Client) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let choices: Vec<std.json.Value> = []
     let apps: Vec<str> = []
     for arg in rows(c.get("ref")) {
@@ -98,7 +105,7 @@ fn draft_imports(c: Call, client: Client) -> std.json.Value needs { std.sys.Host
 
 /// Keep descriptors unread through review. The fingerprint binds the choice
 /// and source link, never the secret itself or the descriptor number.
-fn import_body(c: Call, client: Client) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn import_body(c: Call, client: Client) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     let apps: Vec<str> = []
     let choices: Vec<std.json.Value> = []
     let names: Vec<str> = []
@@ -129,7 +136,7 @@ fn import_body(c: Call, client: Client) -> std.json.Value needs { std.sys.Host, 
     object([("action",string("apply")),("choices",array(choices))])
 }
 
-fn with_credentials(c: Call, body: std.json.Value) -> std.json.Value needs { native.C } fails { Failure } {
+priv fn with_credentials(c: Call, body: std.json.Value) -> std.json.Value needs { native.C } fails { Failure } {
     let secrets: Map<str,str> = Map.new()
     for item in rows(c.get("secret-fd")) {
         let (name,fd) = binding_for(item)?
@@ -148,7 +155,7 @@ fn with_credentials(c: Call, body: std.json.Value) -> std.json.Value needs { nat
     put(body,"choices",array(choices))
 }
 
-fn imports(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { std.sys.Host, native.C } fails { Failure } {
+priv fn imports(c: Call, client: Client, mut ctx: Context) -> std.json.Value needs { digest.C, std.sys.Host, native.C } fails { Failure } {
     if c.leaf.path == "setup import list" {
         let state = exchange(client,Wire { path:"state?observe=true" })?.data
         if text(state,"access") != "owner" { fail problem("signed_out","Sign in to list setup imports.") }

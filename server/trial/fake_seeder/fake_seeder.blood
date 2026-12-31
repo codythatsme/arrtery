@@ -2,7 +2,7 @@ namespace fake_seeder
 
 pub const KIND: str = "x-scheme-handler/magnet"
 
-pub fn parts() -> Vec<arrtery.Part> {
+priv fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
         id: "swarm", name: "Mock torrents", role: .Downloader { accepts: ["application/x-bittorrent", KIND.clone()] },
         settings: [arrtery.Setting { key: "share", label: "Share for this long", help: "In ticks", input: .Number }],
@@ -11,33 +11,39 @@ pub fn parts() -> Vec<arrtery.Part> {
 
 /// One per hash, however many downloads want it. `users` are the download ids that still do.
 pub struct Upload {
-    hash: str, title: str, have: Vec<bool>, users: Vec<str> = [], skip: Vec<str> = [], by_hand: bool = false, shared: u64 = 0
+    pub hash: str, pub title: str, pub have: Vec<bool>, pub users: Vec<str> = [], pub skip: Vec<str> = [], pub by_hand: bool = false, pub shared: u64 = 0
 }
 pub struct Engine {
-    uploads: Vec<Upload> = []
-    share: u64 = 4                // ticks to go on sharing once nobody here needs it
-    adds: u64 = 0
-    hidden: bool = false
-    jammed: bool = false
-    erased: Vec<str> = []
+    pub uploads: Vec<Upload> = []
+    pub share: u64 = 4                // ticks to go on sharing once nobody here needs it
+    pub adds: u64 = 0
+    pub hidden: bool = false
+    pub jammed: bool = false
+    pub erased: Vec<str> = []
 }
 
-fn name(t: Upload, i: u64) -> str { "${t.title}.E${i + 1}.mkv" }
-fn wanted(t: Upload, i: u64) -> bool { !t.skip.contains(name(t, i)) }
-fn left(t: Upload) -> u64 {
+priv fn name(t: Upload, i: u64) -> str { "${t.title}.E${i + 1}.mkv" }
+priv fn wanted(t: Upload, i: u64) -> bool { !t.skip.contains(name(t, i)) }
+priv fn left(t: Upload) -> u64 {
     let n: u64 = 0
     for i in 0..t.have.len() { if wanted(t, i) && !t.have[i] { n += 1 } }
     n
 }
-fn seedless(t: Upload) -> bool { t.hash.contains("dead") }
-fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+priv fn seedless(t: Upload) -> bool { t.hash.contains("dead") }
+priv fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
 
 pub fn Engine.tick(mut e: Engine) -> () {
     if e.jammed { return }
     for t in mut e.uploads {
-        if left(t) == 0 { t.shared += 1; continue }
+        if left(t) == 0 {
+            t.shared += 1
+            continue
+        }
         if seedless(t) { continue }
-        for i in 0..t.have.len() { if wanted(t, i) && !t.have[i] { t.have[i] = true; break } }
+        for i in 0..t.have.len() { if wanted(t, i) && !t.have[i] {
+            t.have[i] = true
+            break
+        } }
     }
     let share = e.share
     let kept: Vec<Upload> = []
@@ -46,13 +52,13 @@ pub fn Engine.tick(mut e: Engine) -> () {
     }
     e.uploads = move kept
 }
-fn state(e: Engine, t: Upload) -> arrtery.State {
+priv fn state(e: Engine, t: Upload) -> arrtery.State {
     if left(t) == 0 { return .Done }
     if e.jammed { return .Waiting { on: problem(.Storage, "the disk is not there") } }
     if seedless(t) { return .Waiting { on: problem(.Supply, "nobody has it right now") } }
     .Working { doing: "Fetching" }
 }
-fn view(e: Engine) -> arrtery.DownloaderView {
+priv fn view(e: Engine) -> arrtery.DownloaderView {
     let jobs: Vec<arrtery.Job> = []
     for t in e.uploads {
         let got: u64 = 0
@@ -63,7 +69,7 @@ fn view(e: Engine) -> arrtery.DownloaderView {
     }
     arrtery.DownloaderView { jobs, room: 20, problem: if e.jammed { .Some(problem(.Storage, "the disk is not there")) } else { .None } }
 }
-fn files(e: Engine, id: str) -> Vec<arrtery.File> {
+priv fn files(e: Engine, id: str) -> Vec<arrtery.File> {
     let out: Vec<arrtery.File> = []
     for t in e.uploads { if t.users.contains(id) || t.hash == id {
         for i in 0..t.have.len() {
@@ -73,7 +79,7 @@ fn files(e: Engine, id: str) -> Vec<arrtery.File> {
     } }
     out
 }
-fn add(mut e: Engine, o: arrtery.Download) -> () {
+priv fn add(mut e: Engine, o: arrtery.Download) -> () {
     for t in mut e.uploads { if o.payload.prints.contains(t.hash) {
         if !t.users.contains(o.id) { t.users.push(o.id.clone()) }
         // Alone with it we may narrow it; with others in it, more may come but never less.
@@ -81,11 +87,10 @@ fn add(mut e: Engine, o: arrtery.Download) -> () {
         return
     } }
     e.adds += 1
-    let have: Vec<bool> = []
-    for _ in 0..o.payload.body.len() { have.push(false) }
+    let have = Vec.filled(o.payload.body.len(), false)
     e.uploads.push(Upload { hash: o.payload.prints[0].clone(), title: o.title.clone(), have, users: [o.id.clone()], skip: o.skip.clone() })
 }
-fn leave(mut e: Engine, id: str, when: arrtery.When) -> () {
+priv fn leave(mut e: Engine, id: str, when: arrtery.When) -> () {
     let kept: Vec<Upload> = []
     for t in std.mem.take(mut e.uploads) {
         let u = t.clone()

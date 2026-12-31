@@ -6,24 +6,24 @@ namespace core
 
 /// Owners choose which parts to include. No setting supplies a path, extension or literal text.
 @derive(std.Json, Eq, Show) pub struct FilmNames {
-    folder: str = "year"
-    year: bool = true
-    resolution: bool = true
-    separator: str = "dash"
+    pub folder: str = "year"
+    pub year: bool = true
+    pub resolution: bool = true
+    pub separator: str = "dash"
 }
 @derive(std.Json, Eq, Show) pub struct SeriesNames {
-    folder: str = "year"
-    season: str = "padded"
-    specials: bool = false
-    prefix: str = "year"
-    episode_title: bool = true
-    resolution: bool = false
-    separator: str = "dash"
-    multi: str = "range"
+    pub folder: str = "year"
+    pub season: str = "padded"
+    pub specials: bool = false
+    pub prefix: str = "year"
+    pub episode_title: bool = true
+    pub resolution: bool = false
+    pub separator: str = "dash"
+    pub multi: str = "range"
 }
 @derive(std.Json, Eq, Show) pub struct FileNaming {
-    films: FilmNames = FilmNames {}
-    series: SeriesNames = SeriesNames {}
+    pub films: FilmNames = FilmNames {}
+    pub series: SeriesNames = SeriesNames {}
 }
 
 pub fn FileNaming.invalid(n: FileNaming) -> str {
@@ -40,13 +40,13 @@ pub fn FileNaming.invalid(n: FileNaming) -> str {
 
 /// Most filesystems stop at 255 bytes for one name. The rest is kept for an ending such as ".en.forced.srt" and
 /// for whatever a half-written copy is called.
-const LONGEST: u64 = 200
-const LONGEST_TITLE: u64 = 120
+priv const LONGEST: u64 = 200
+priv const LONGEST_TITLE: u64 = 120
 
 /// Text as one part of a path: composed, without anything that some system refuses or hides.
-pub fn safe_name(text: str) -> str { safe_within(text, LONGEST) }
+priv fn safe_name(text: str) -> str { safe_within(text, LONGEST) }
 
-fn safe_within(text: str, most: u64) -> str {
+priv fn safe_within(text: str, most: u64) -> str {
     let out = ""
     let space = false                              // one is owed before the next letter
     let s = nfc(text)
@@ -80,24 +80,24 @@ fn safe_within(text: str, most: u64) -> str {
         out.push(put)
     }
     // A dot in front hides a file, and Windows drops dots and spaces at the end.
-    let (from, to) = (0u64, out.len())
+    let (from, to): (u64, u64) = (0, out.len())
     while from < to && (out.byte(from) == 46 || out.byte(from) == 32) { from += 1 }
     while to > from && (out.byte(to - 1) == 46 || out.byte(to - 1) == 32) { to -= 1 }
     let name = nfc(out[from..to].clone())
     if name == "" { return "Untitled" }
     protect_device(name)
 }
-fn protect_device(name: str) -> str {
+priv fn protect_device(name: str) -> str {
     if !is_device(name) { return name.clone() }
     let stem = std.text.split(name, ".")[0].clone()
     "${stem}_${name[stem.len()..]}"
 }
 /// Characters nobody sees and that make two names look like one.
-fn is_hidden(c: u32) -> bool {
+priv fn is_hidden(c: u32) -> bool {
     c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0xAD || c == 0xFEFF || (c >= 0x200B && c <= 0x200F) || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F)
 }
 /// Names Windows keeps for itself, whatever follows the first dot.
-fn is_device(name: str) -> bool {
+priv fn is_device(name: str) -> bool {
     let stem = std.text.upper(std.text.split(name, ".")[0].trim())
     let known: Vec<str> = ["CON", "PRN", "AUX", "NUL"]
     if known.contains(stem) { return true }
@@ -106,7 +106,7 @@ fn is_device(name: str) -> bool {
 }
 
 /// "Paper Lanterns (2024)". Reserve room for the year even when the title is long.
-pub fn titled(t: Title, year: bool = true) -> str {
+priv fn titled(t: Title, year: bool = true) -> str {
     let name = safe_within(t.name.title, LONGEST_TITLE)
     if !year { return name }
     let .Some(y) = t.name.year else { return name }
@@ -126,7 +126,7 @@ pub fn home_for(t: Title, root: str, within: str, taken: Vec<str>, naming: FileN
         }
     }
     if within != "" { name = "$within/$name" }
-    let others: Set<str> = Set.new()
+    let others: std.BTreeSet<str> = std.BTreeSet.new()
     for x in taken { let _ = others.insert(std.text.lower(nfc(x))) }
     let path = name.clone()
     let n: u64 = 2
@@ -144,7 +144,10 @@ pub fn home_among(now: str, own: Vec<str>, files: Vec<str>) -> str {
     let (best, most): (str, u64) = ("", 0)
     for h in own {
         let n = files.count({ f => f.starts_with("$h/") })
-        if n > most { best = h.clone(); most = n }
+        if n > most {
+            best = h.clone()
+            most = n
+        }
     }
     let here = if now == "" { 0 } else { files.count({ f => f.starts_with("$now/") }) }
     if here == 0 { return if most > 0 { best } else { now.clone() } }
@@ -156,12 +159,12 @@ pub fn may_be_home(c: TitleNames, folder: str) -> bool {
     if folder == "" { return false }
     if c.kind == .Film || c.name(folder) { return true }
     let name = name_of(folder)
-    season_in_front(name) is .None && !(parse.read(name).says is .Seasons { .. } | .Episodes { .. } | .Days(_))
+    season_in_front(name) is .None && !(parse.read(name).says is .Seasons | .Episodes | .Days(_))
 }
 /// Where in the folder of a show the next episode of a season goes: to the others of that season, or else by preference.
 /// Some people have "Season 1" or "Book 1 - Water" and some have none, and nobody wants one season in two folders. `files`:
 /// those that can be seen.
-pub fn season_folder(home: str, season: u32, files: Vec<File>, units: Vec<Unit>, names: SeriesNames = SeriesNames {}) -> str {
+priv fn season_folder(home: str, season: u32, files: Vec<File>, units: Vec<Unit>, names: SeriesNames = SeriesNames {}) -> str {
     let halls: Vec<(str, u64)> = []
     for f in files {
         let folder = folder_of(f.place.path)
@@ -178,22 +181,25 @@ pub fn season_folder(home: str, season: u32, files: Vec<File>, units: Vec<Unit>,
             _ => "$home/Season ${two(season)}"
         } }
     let (best, most): (str, u64) = (fresh, 0)
-    for h in halls { if h.1 > most && (h.0 == home || holds_season(name_of(h.0), season, h.1)) { best = h.0.clone(); most = h.1 } }
+    for h in halls { if h.1 > most && (h.0 == home || holds_season(name_of(h.0), season, h.1)) {
+        best = h.0.clone()
+        most = h.1
+    } }
     best
 }
 /// Whether more of a season goes where so many of its episodes are, going by what that folder is called. Not into one that some
 /// episode has for itself.
-fn holds_season(folder: str, season: u32, many: u64) -> bool {
+priv fn holds_season(folder: str, season: u32, many: u64) -> bool {
     if season_above([folder.clone()]) is .Some(s) { return s == season }
     let says = parse.read(folder).says
-    if is_sidecar(folder) || is_subs(folder) || says is .Episodes { .. } | .Days(_) { return false }
+    if is_sidecar(folder) || is_subs(folder) || says is .Episodes | .Days(_) { return false }
     // "01", "Volume 2" and "Book 1 - Water" may be the number of the season, and of an episode as well.
     let number = if says is .Numbers { season: .None, numbers, .. } && numbers.len() == 1 { numbers[0].to_u64() } else { std.num.parse_u64(folder) ?? std.u64.MAX }
     many > 1 || number == season.to_u64()
 }
 
 /// What a file holding these units is called, without its ending. `copy`: 2 for a second file of the same name.
-pub fn stem_for(t: Title, units: Vec<Unit>, resolution: Option<Resolution>, copy: u64, naming: FileNaming = FileNaming {}) -> str {
+priv fn stem_for(t: Title, units: Vec<Unit>, resolution: Option<Resolution>, copy: u64, naming: FileNaming = FileNaming {}) -> str {
     let film = t.name.kind == .Film
     let f = naming.films
     let s = naming.series
@@ -208,7 +214,7 @@ pub fn stem_for(t: Title, units: Vec<Unit>, resolution: Option<Resolution>, copy
         else { "${titled(t, s.prefix == "year")}$gap$numbers" }
     }
     // Never shorten the numbers, the measured resolution or the collision suffix to fit a long episode title.
-    let room = LONGEST - std.num.min(LONGEST, name.len() + sharp.len() + again.len() + gap.len())
+    let room = LONGEST.saturating_sub(name.len() + sharp.len() + again.len() + gap.len())
     if !film && s.episode_title && room > 12 {
         let words = ""
         for u in units {
@@ -226,7 +232,7 @@ pub fn stem_for(t: Title, units: Vec<Unit>, resolution: Option<Resolution>, copy
 }
 
 /// A range never implies episodes the file lacks. An exceptionally long list keeps its first number and count.
-fn labels(units: Vec<Unit>, repeat: bool = false) -> str {
+priv fn labels(units: Vec<Unit>, repeat: bool = false) -> str {
     if units.len() == 1 { return units[0].label() }
     let numbers: Vec<Number> = []
     for x in units { if x.number(.Aired) is .Some(n) { numbers.push(n.clone()) } }
@@ -238,7 +244,7 @@ fn labels(units: Vec<Unit>, repeat: bool = false) -> str {
         } })
         let run = true
         for i in 1..numbers.len() {
-            if numbers[i].season != numbers[0].season || numbers[i].episode - std.num.min(numbers[i].episode, numbers[i - 1].episode) != 1 { run = false }
+            if numbers[i].season != numbers[0].season || numbers[i].episode.saturating_sub(numbers[i - 1].episode) != 1 { run = false }
         }
         if run {
             let start = "S${two(numbers[0].season)}"
@@ -263,7 +269,7 @@ pub fn ending(path: str) -> str {
     for i in at + 1..name.len() { if !std.text.is_ascii_alnum(name.byte(i)) { return "" } }
     std.text.lower(name[at + 1..])
 }
-fn without_ending(path: str) -> str {
+priv fn without_ending(path: str) -> str {
     let e = ending(path)
     if e == "" { path.clone() } else { path[0..path.len() - e.len() - 1].clone() }
 }

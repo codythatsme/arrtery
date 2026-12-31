@@ -3,39 +3,42 @@
 namespace tests
 
 /// Files for all that has come out of one title, each named as `name` says: docs/mock-server.md has the words for that.
-fn lay(folder: str, title: str, name: str) -> Vec<str> needs { Effects } { lay_seasons(folder, title, name, "null") }
-fn lay_seasons(folder: str, title: str, name: str, seasons: str) -> Vec<str> needs { Effects } {
+priv fn lay(folder: str, title: str, name: str) -> Vec<str> needs { Effects } { lay_seasons(folder, title, name, "null") }
+priv fn lay_seasons(folder: str, title: str, name: str, seasons: str) -> Vec<str> needs { Effects } {
     mock_set("files", "{folder: ${quoted(folder)}, title: '$title', as: ${quoted(name)}, seasons: $seasons}").rows("made", "")
 }
 /// The usual names below a folder, whatever that is called.
-fn usual_names(folder: str) -> str {
+priv fn usual_names(folder: str) -> str {
     let own = folder.split(" (")[0]
     "$folder/Season {s:02d}/$own - S{s:02d}E{e:02d} - {q} WEBDL-1080p.mkv"
 }
 /// "Larder: Larder (2024) x8" of each folder at the top and each title that arrtery put its videos to, with how many.
-fn put_to_titles() -> Vec<str> needs { Effects } {
+priv fn put_to_titles() -> Vec<str> needs { Effects } {
     let out = db_texts(sql"SELECT top || ': ' || name || ' (' || year || ') x' || count(*) FROM (SELECT substr(f.path, 1, instr(f.path || '/', '/') - 1) AS top, x.name AS name, x.year AS year FROM file f JOIN title t ON t.id = f.title JOIN facts x ON x.title = t.id AND x.catalogue = t.lead WHERE f.absent_since IS NULL) GROUP BY top, name, year")
     out.sort()
     out
 }
 /// "Larder: There are 2 shows …" of each that only the owner can name.
-fn asked_and_why() -> Vec<str> needs { Effects } {
+priv fn asked_and_why() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for u in recognition().all("unclear") { out.push("${u.text("name")}: ${u.text("said")}") }
     out.sort()
     out
 }
-fn in_order(all: [str]) -> Vec<str> {
+priv fn in_order(all: [str]) -> Vec<str> {
     let out = all.to_vec()
     out.sort()
     out
 }
-fn nothing_asked() -> bool needs { Effects } { recognition().show("unclear | episodes") == "[] | []" }
+priv fn nothing_asked() -> bool needs { Effects } { recognition().show("unclear | episodes") == "[] | []" }
 /// A file that says it is so large and takes no room.
-fn put_large(folder: str, path: str, bytes: u64) -> str needs { Effects } {
+priv fn put_large(folder: str, path: str, bytes: u64) -> str needs { Effects } {
     let at = put_file(folder, path, 0)
-    let fd = std.sys.Fs.open(at, .WriteOnly) catch { _ => { wrong("cannot open $at"); return at } }
-    std.sys.Fs.truncate(fd, bytes) catch { _ => wrong("cannot make $at $bytes bytes long") }
+    let fd = std.sys.Fs.open(at, .WriteOnly) catch { std.sys.IoError { .. } => {
+        wrong("cannot open $at")
+        return at
+    } }
+    std.sys.Fs.truncate(fd, bytes) catch { std.sys.IoError { .. } => wrong("cannot make $at $bytes bytes long") }
     std.sys.Fs.close_quiet(move fd)
     at
 }
@@ -96,7 +99,7 @@ test "every folder is what it is and nobody is asked" { provide { TestEnv.Set } 
     assert same(here("The Tin: Where Ida Moor Kept Her Buttons"), ["1x01", "1x02", "1x03", "1x04", "1x05"])
     // A few questions for each.
     assert asked("tvmaze", "/search/shows").len() <= 3 * (shows.len() + 2)
-    no_strangers()
+    assert_no_strangers()
 } }
 
 /// Two shows by the same makers lie in one folder, a season each, under a name that a third one has.
@@ -184,12 +187,12 @@ test "a foreign edition is a show of its own" { provide { TestEnv.Set } {
 } }
 
 /// How many of these files are still there.
-fn still_there(paths: Vec<str>) -> u64 needs { Effects } {
+priv fn still_there(paths: Vec<str>) -> u64 needs { Effects } {
     let n: u64 = 0
     for p in paths { if exists(p) { n += 1 } }
     n
 }
-fn asserts_two_editions(home: Vec<str>, other: Vec<str>) needs { Effects } {
+priv fn asserts_two_editions(home: Vec<str>, other: Vec<str>) needs { Effects } {
     assert home.len() == 8 && other.len() == 9
     assert same(asked_and_why(), [])
     assert same(put_to_titles(), ["Larder: Larder (2024) x8", "Larder: Larder: USA (2025) x9"])
@@ -248,28 +251,28 @@ test "ten minutes do not fill eight gigabytes" { provide { TestEnv.Set } {
 // ---- what arrtery took for the wrong title, and only its owner can say so
 
 /// "This is not it", of what lies there. Answers the number of the question that comes of it.
-fn not_it(title: Json, path: str) -> str needs { Effects } { post("/api/titles/${title.text("id")}/not-it", "{path: ${quoted(path)}}").text("id") }
-fn number_in(key: str, by: str) -> str needs { Effects } { mock("titles/$key").text(by) }
+priv fn not_it(title: Json, path: str) -> str needs { Effects } { post("/api/titles/${title.text("id")}/not-it", "{path: ${quoted(path)}}").text("id") }
+priv fn number_in(key: str, by: str) -> str needs { Effects } { mock("titles/$key").text(by) }
 /// The title that the owner names: `{kind, ids}`.
-fn is_really(kind: str, key: str) -> str needs { Effects } {
+priv fn is_really(kind: str, key: str) -> str needs { Effects } {
     let by = if kind == "film" { "tmdb" } else { "tvmaze" }
     "{kind: $kind, ids: [{key: $by, value: '${number_in(key, by)}'}]}"
 }
-fn say_it_is(question: str, kind: str, key: str) needs { Effects } { let _ = post("/api/recognition/$question", is_really(kind, key)) }
+priv fn say_it_is(question: str, kind: str, key: str) needs { Effects } { let _ = post("/api/recognition/$question", is_really(kind, key)) }
 /// "tmdb 9000123" of everything that is offered in all questions.
-fn offered_there() -> Vec<str> needs { Effects } {
+priv fn offered_there() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for u in recognition().all("unclear") { for g in u.all("guesses") { out.push("${g.text("ids/0/key")} ${g.text("ids/0/value")}") } }
     out
 }
 /// How long the one film of that name is, or "" while there is none.
-fn keeper_minutes() -> str needs { Effects } {
+priv fn keeper_minutes() -> str needs { Effects } {
     let t = title("The Lodge Keeper")
     if t is .Null { "" } else { t.text("minutes") }
 }
-const KEEPER: str = "The Lodge Keeper (2014)"
+priv const KEEPER: str = "The Lodge Keeper (2014)"
 /// The film that everybody knows, taken for that by its name.
-fn lodge_keeper(path: str) -> str needs { Effects } {
+priv fn lodge_keeper(path: str) -> str needs { Effects } {
     library()
     let at = put_file(films(), path, 70_000)
     let _ = choose_folders()
@@ -277,36 +280,36 @@ fn lodge_keeper(path: str) -> str needs { Effects } {
     assert keeper_minutes() == "100"
     at
 }
-fn with_the_lesser_number() -> str needs { Effects } { "${films()}/$KEEPER {tmdb-${number_in("lodge-keeper-lesser", "tmdb")}}" }
+priv fn with_the_lesser_number() -> str needs { Effects } { "${films()}/$KEEPER {tmdb-${number_in("lodge-keeper-lesser", "tmdb")}}" }
 
 test "a film that is another one of its name" { provide { TestEnv.Set } {
     let path = lodge_keeper("$KEEPER/$KEEPER.mkv")
     let wrong_one = title("The Lodge Keeper")
     assert same(wrong_one.rows("folders", "path | videos"), ["${folder_of(path)} | 1"])
-    let _ = refused(409, "POST", "/api/titles/${wrong_one.text("id")}/not-it", "{path: ${quoted(films())}}")
+    let _ = expect_refusal(409, "POST", "/api/titles/${wrong_one.text("id")}/not-it", "{path: ${quoted(films())}}")
     let q = not_it(wrong_one, folder_of(path))
     // A question at once, and the other one is offered as soon as the list has said something. It is never decided without them.
     assert recognition().at("unclear/[id=$q]").show("path | said") == "${folder_of(path)} | Marked as not $KEEPER"
     let lesser = number_in("lodge-keeper-lesser", "tmdb")
-    let _ = eventually("the other film to be offered", 20) { => offered_there() == ["tmdb $lesser"] }
+    let _ = expect_eventually("the other film to be offered", 20) { => offered_there() == ["tmdb $lesser"] }
     assert title("The Lodge Keeper") == .Null
     // Another look, a new video beside it and a restart change nothing about that.
     let _ = put_file(films(), "$KEEPER/$KEEPER - 720p.mkv", 70_000)
     let _ = look_again()
     assert same(recognition().rows("unclear", "id | videos"), ["$q | 2"])
     Server.restart_gently()
-    never("it to be decided without them", 2) { => title("The Lodge Keeper") }
+    assert_never("it to be decided without them", 2) { => title("The Lodge Keeper") }
     say_it_is(q, "film", "lodge-keeper-lesser")
-    let _ = eventually("the film to be what they said", 20) { => keeper_minutes() == "92" && same(put_to_titles(), ["$KEEPER: $KEEPER x2"]) }
+    let _ = expect_eventually("the film to be what they said", 20) { => keeper_minutes() == "92" && same(put_to_titles(), ["$KEEPER: $KEEPER x2"]) }
     assert same(asked_and_why(), [])
     assert same(put_to_titles(), ["$KEEPER: $KEEPER x2"])
     // And the one that everybody knows can be asked for.
     let _ = post("/api/titles", json(is_really("film", "lodge-keeper")).with("{monitor: none}").encode())
-    let _ = eventually("both to be known", 20) { => keepers_here() == ["0", "1"] }
-    no_strangers()
+    let _ = expect_eventually("both to be known", 20) { => keepers_here() == ["0", "1"] }
+    assert_no_strangers()
 } }
 /// Of each film of that name, how much of it is here.
-fn keepers_here() -> Vec<str> needs { Effects } {
+priv fn keepers_here() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for t in titles("") { if t.text("title") == "The Lodge Keeper" { out.push(t.text("here")) } }
     out.sort()
@@ -314,7 +317,7 @@ fn keepers_here() -> Vec<str> needs { Effects } {
 }
 
 /// It has the older one's episodes in two seasons, and its owner first says that it is the newer one.
-fn wrong_gull() needs { Effects } {
+priv fn wrong_gull() needs { Effects } {
     library()
     assert lay(tv(), "captain-gull-1998", "Captain Gull/Season {s}/{e:02d}.mkv").len() == 26
     let _ = choose_folders()
@@ -322,16 +325,16 @@ fn wrong_gull() needs { Effects } {
     assert r.len("unclear") == 1
     say_it_is(r.text("unclear/0/id"), "show", "captain-gull-2019")
     // The folder is visible while the reader is still assigning its videos to episodes.
-    let _ = eventually("all videos to be assigned to the newer show", 20) { => put_to_titles() == ["Captain Gull: Captain Gull (2019) x26"] }
+    let _ = expect_eventually("all videos to be assigned to the newer show", 20) { => put_to_titles() == ["Captain Gull: Captain Gull (2019) x26"] }
 }
 
 test "a show is one question, and what the owner said before does not hold it" { provide { TestEnv.Set } {
     wrong_gull()
     let n = not_it(title("Captain Gull"), "${tv()}/Captain Gull")
     assert same(recognition().rows("unclear", "id | videos"), ["$n | 26"])
-    let _ = eventually("the older one to be offered", 20) { => offered_there() == ["tvmaze ${number_in("captain-gull-1998", "tvmaze")}"] }
+    let _ = expect_eventually("the older one to be offered", 20) { => offered_there() == ["tvmaze ${number_in("captain-gull-1998", "tvmaze")}"] }
     say_it_is(n, "show", "captain-gull-1998")
-    let _ = eventually("the show to be what they said", 20) { => put_to_titles() == ["Captain Gull: Captain Gull (1998) x26"] }
+    let _ = expect_eventually("the show to be what they said", 20) { => put_to_titles() == ["Captain Gull: Captain Gull (1998) x26"] }
     assert nothing_asked()
     assert titles("").len() == 1
 } }
@@ -339,9 +342,9 @@ test "a show is one question, and what the owner said before does not hold it" {
 test "what was taken out and is wanted again is one question" { provide { TestEnv.Set } {
     wrong_gull()
     let _ = delete("/api/titles/${title("Captain Gull").text("id")}?files=keep")
-    let _ = eventually("somebody to have looked", 20) { => !get("/api/find?words=captain%20gull&kind=show").is("looking") }
+    let _ = expect_eventually("somebody to have looked", 20) { => !get("/api/find?words=captain%20gull&kind=show").is("looking") }
     let _ = post("/api/titles", json(is_really("show", "captain-gull-1998")).with("{monitor: all}").encode())
-    let _ = eventually("the question", 20) { => recognition().is("unclear") }
+    let _ = expect_eventually("the question", 20) { => recognition().is("unclear") }
     assert same(settled().rows("unclear", "name | videos"), ["Captain Gull | 26"])
 } }
 
@@ -349,7 +352,7 @@ test "a number that somebody writes into the name later" { provide { TestEnv.Set
     let _ = lodge_keeper("$KEEPER/film.mkv")
     rename("${films()}/$KEEPER", with_the_lesser_number())
     look_now()
-    let _ = eventually("the number to count", 20) { => keeper_minutes() == "92" }
+    let _ = expect_eventually("the number to count", 20) { => keeper_minutes() == "92" }
     assert news_with("is no longer $KEEPER, checking again").len() == 1
 } }
 
@@ -380,11 +383,11 @@ test "a folder that gets a better name before the answer" { provide { TestEnv.Se
     rename(folder_of(path), "${films()}/$better")
     let _ = look_again()
     assert same(recognition().rows("unclear", "name"), ["$better"])
-    never("it to be decided without them", 2) { => title("The Lodge Keeper") }
+    assert_never("it to be decided without them", 2) { => title("The Lodge Keeper") }
     // With the number in it nobody has to be asked any more.
     rename("${films()}/$better", with_the_lesser_number())
     look_now()
-    let _ = eventually("the number to count", 20) { => keeper_minutes() == "92" && nothing_asked() }
+    let _ = expect_eventually("the number to count", 20) { => keeper_minutes() == "92" && nothing_asked() }
 } }
 
 /// The second season there is another show, and that is what they say something about. The first one stays what it is, also
@@ -404,7 +407,7 @@ test "what is said of one of two shows in a folder" { provide { TestEnv.Set } {
     let q = not_it(marsh, marsh.text("folders/0/path"))
     assert same(recognition().rows("unclear", "id | videos"), ["$q | 6"])
     say_it_is(q, "show", "harrow-lane")
-    let _ = eventually("it to be what they said", 20) { => title("Harrow Lane").num("here") == 6 }
+    let _ = expect_eventually("it to be what they said", 20) { => title("Harrow Lane").num("here") == 6 }
     rename("${folder()}/late.mkv", late)
     let _ = look_again()
     assert same(put_to_titles(), ["The Night Ferry: Harrow Lane (2025) x6", "The Night Ferry: The Night Ferry (2016) x6"])
@@ -436,7 +439,7 @@ test "what lies loose goes together" { provide { TestEnv.Set } {
 // ---- what a media server knows
 
 /// What its owner has put right there: the path below a folder of ours, and what it is.
-fn put_right_there(takes: [(str, str)], more: str) needs { Effects } {
+priv fn put_right_there(takes: [(str, str)], more: str) needs { Effects } {
     let all: Vec<str> = []
     for (path, is) in takes { all.push("${quoted(path)}: ${quoted(is)}") }
     let _ = mock_set("library", json("{films: ${quoted(films())}, tv: ${quoted(tv())}, takes: {${std.text.join(all, ", ")}}}").with(more).encode())
@@ -454,8 +457,8 @@ test "half an answer is not lost when the other half fails once" { provide { Tes
     assert asked_and_why().len() == 2
     trouble("plex", "how: error, times: 1, only: '/library/sections/2/all'")
     let _ = connect("plex", "{}")
-    let _ = eventually("it to be asked for the shows", 20) { => asked("plex", "/library/sections/2/all") }
-    let _ = eventually("both to be known", 30) { => put_to_titles() == ["Lamp Street: Lamp Street (2012) x$street", "The Quiet Ferry (2011): The Quiet Ferry (2011) x1"] }
+    let _ = expect_eventually("it to be asked for the shows", 20) { => asked("plex", "/library/sections/2/all") }
+    let _ = expect_eventually("both to be known", 30) { => put_to_titles() == ["Lamp Street: Lamp Street (2012) x$street", "The Quiet Ferry (2011): The Quiet Ferry (2011) x1"] }
     assert same(asked_and_why(), [])
 } }
 
@@ -472,12 +475,12 @@ test "what was only likely is asked when somebody knows better later" { provide 
     assert title("The Glass Orchard").num("minutes") == 116
     put_right_there([("${tv()}/Isle of Hearts", "isle-of-hearts-2019"), (folder_of(orchard), "glass-orchard-short"), (folder_of(bay), "winter-crossing"), ("${tv()}/Moor", "moor")], "{}")
     let _ = connect("plex", "{}")
-    let _ = eventually("the questions", 30) { => recognition().len("unclear") == 2 }
+    let _ = expect_eventually("the questions", 30) { => recognition().len("unclear") == 2 }
     let r = settled()
     assert same(in_order(r.rows("unclear", "name | guesses/0/title | guesses/0/year")), ["Gannet Bay (2016) | The Winter Crossing | 2016", "Isle of Hearts | Isle of Hearts | 2019"])
     for said in r.rows("unclear", "said") { if !said.contains("media server") { wrong("the question does not say who knows better: $said") } }
     // Of two films with one name and one year it knows which file this is. And where both say the same nothing happens.
-    let _ = eventually("the other film of that name", 20) { => title("The Glass Orchard").num("minutes") == 9 }
+    let _ = expect_eventually("the other film of that name", 20) { => title("The Glass Orchard").num("minutes") == 9 }
     assert put_to_titles().contains("Moor: Moor (2017) x$moor")
     // Three came to something, and each is said with what it came to.
     let came_to = news_with(", says Plex").map({ n => n.split(", says Plex").get_cloned(1) ?? n })
@@ -494,9 +497,9 @@ test "one that is wrong about a film changes nothing and nothing is said" { prov
     assert before.ends_with(" | 116")
     put_right_there([(folder_of(path), "glass-orchard-short")], "{}")
     let _ = connect("plex", "{}")
-    let _ = eventually("it to be weighed", 30) { => db_number(sql"SELECT count(*) FROM server_state WHERE held > 0") > 0 && db_number(sql"SELECT count(*) FROM doubt") == 0 }
+    let _ = expect_eventually("it to be weighed", 30) { => db_number(sql"SELECT count(*) FROM server_state WHERE held > 0") > 0 && db_number(sql"SELECT count(*) FROM doubt") == 0 }
     assert read_text(Server.log()).contains("Plex knows something about 1 question")
-    never("the film to be put in question", 2) { => recognition().is("unclear") || title("The Glass Orchard").show("id | minutes") != before }
+    assert_never("the film to be put in question", 2) { => recognition().is("unclear") || title("The Glass Orchard").show("id | minutes") != before }
     assert same(news_with("Plex"), [])
     assert same(news_with("looks again"), [])
 } }
@@ -510,10 +513,10 @@ test "a media server that guesses is a guess" { provide { TestEnv.Set } {
     let _ = connect("plex", "{}")
     let _ = choose_folders()
     let _ = settled()
-    let _ = eventually("what it says to be the first guess", 30) { => first_guesses() == ["Cobble (2016): Cobble Nights", "Slate Runner 2 (2015): Slate Runner", "Tante Hilde kocht: Hildegard"] }
+    let _ = expect_eventually("what it says to be the first guess", 30) { => first_guesses() == ["Cobble (2016): Cobble Nights", "Slate Runner 2 (2015): Slate Runner", "Tante Hilde kocht: Hildegard"] }
     assert same(put_to_titles(), [])
 } }
-fn first_guesses() -> Vec<str> needs { Effects } {
+priv fn first_guesses() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for u in recognition().all("unclear") { if u.is("guesses") { out.push("${u.text("name")}: ${u.text("guesses/0/title")}") } }
     in_order(out)
@@ -533,7 +536,7 @@ test "what it calls just as the folder is called" { provide { TestEnv.Set } {
     assert same(in_order(r.rows("unclear", "name")), ["Quiet Boxer", "The Tin", "Whistles"])
     assert same(put_to_titles(), [])
     let _ = connect("plex", "{}")
-    let _ = eventually("what it says to count", 30) { => put_to_titles().len() == 2 && recognition().text("unclear/[name=Whistles]/said").contains("Plex") }
+    let _ = expect_eventually("what it says to count", 30) { => put_to_titles().len() == 2 && recognition().text("unclear/[name=Whistles]/said").contains("Plex") }
     let tin = "The Tin: The Tin: Where Ida Moor Kept Her Buttons (2012) x5"
     assert same(put_to_titles(), ["Quiet Boxer: Quiet Boxer: Round 1 (2019) x7", "$tin"])
     // One that it calls otherwise than the folder stays a guess, and the question says whose. What is left of the other is one question.
@@ -546,14 +549,14 @@ test "what it calls just as the folder is called" { provide { TestEnv.Set } {
     assert boxer.show("said | videos | path") == "No season 2 in the episode list | 7 | ${tv()}/Quiet Boxer"
     assert boxer.show("guesses/0/title | guesses/1/title") == "Quiet Boxer: Round 2 | Quiet Boxer: Round 1"
     let _ = post("/api/recognition/${boxer.text("id")}", "{kind: show, ids: ${boxer.text("guesses/0/ids")}}")
-    let _ = eventually("the second season to be what they said", 20) { => put_to_titles() == ["Quiet Boxer: Quiet Boxer: Round 1 (2019) x7", "Quiet Boxer: Quiet Boxer: Round 2 (2023) x7", "$tin"] }
+    let _ = expect_eventually("the second season to be what they said", 20) { => put_to_titles() == ["Quiet Boxer: Quiet Boxer: Round 1 (2019) x7", "Quiet Boxer: Quiet Boxer: Round 2 (2023) x7", "$tin"] }
     assert same(here("Quiet Boxer: Round 2"), ["2x01", "2x02", "2x03", "2x04", "2x05", "2x06", "2x07"])
     assert recognition().text("episodes") == "[]"
-    no_strangers()
+    assert_no_strangers()
 } }
 
 /// Three that only a media server can answer, with what its owner put right there. It has other names for the folders.
-fn three_questions() needs { Effects } {
+priv fn three_questions() needs { Effects } {
     library()
     assert lay(tv(), "riksby", usual_names("The Ward (1994)")).len() == 8
     assert lay(tv(), "lamp-street-il", "Lamp Street/Season {s}/{e:02d}.mkv").len() == 10
@@ -561,16 +564,16 @@ fn three_questions() needs { Effects } {
     put_right_there([("${tv()}/The Ward (1994)", "riksby"), ("${tv()}/Lamp Street", "lamp-street-il"), ("${films()}/The Quiet Ferry (2011)", "quiet-ferry-two")], "{films_as: '/data/films', tv_as: '/data/tv'}")
 }
 /// Nobody does anything but connect it.
-fn it_answers_them(service: str) needs { Effects } {
+priv fn it_answers_them(service: str) needs { Effects } {
     three_questions()
     let _ = choose_folders()
     let _ = settled()
     assert asked_and_why().len() == 3
     assert same(put_to_titles(), [])
     let _ = connect(service, "{films_there: '/data/films', tv_there: '/data/tv'}")
-    let _ = eventually("the questions to be answered", 30) { => put_to_titles() == ["Lamp Street: Lamp Street (2012) x10", "The Quiet Ferry (2011): The Quiet Ferry (2011) x1", "The Ward (1994): Riksby (1994) x8"] && nothing_asked() }
+    let _ = expect_eventually("the questions to be answered", 30) { => put_to_titles() == ["Lamp Street: Lamp Street (2012) x10", "The Quiet Ferry (2011): The Quiet Ferry (2011) x1", "The Ward (1994): Riksby (1994) x8"] && nothing_asked() }
     assert title("The Quiet Ferry").num("minutes") == 88
-    no_strangers()
+    assert_no_strangers()
 }
 test "plex knows, and its owner need not say it twice" { provide { TestEnv.Set } {
     it_answers_them("plex")
@@ -578,7 +581,7 @@ test "plex knows, and its owner need not say it twice" { provide { TestEnv.Set }
     let n = asked("plex", "/library/sections/2/all").len()
     assert n > 0
     advance_clock("2d")
-    never("it to be asked again", 3) { => asked("plex", "/library/sections/2/all").len() > n }
+    assert_never("it to be asked again", 3) { => asked("plex", "/library/sections/2/all").len() > n }
 } }
 test "jellyfin knows as much" { provide { TestEnv.Set } { it_answers_them("jellyfin") } }
 
@@ -592,7 +595,7 @@ test "a media server knows which episode a video is as well" { provide { TestEnv
     let _ = choose_folders()
     assert same(settled().rows("episodes", "season | videos"), ["2 | 2"])
     let _ = connect("plex", "{}")
-    let _ = eventually("the episode to be known", 30) { => here_of("Boatyard", "2012").contains("2x11") }
+    let _ = expect_eventually("the episode to be known", 30) { => here_of("Boatyard", "2012").contains("2x11") }
     // What nobody knows is still asked about, and that is all.
     assert same(recognition().rows("episodes", "season | videos"), ["2 | 1"])
     let t = title_of("Boatyard", "2012")
@@ -611,10 +614,10 @@ test "what the owner says and what the episodes are called weigh more" { provide
     assert same(put_to_titles(), ["Lamp Street: Lamp Street (2019) x16"])
     let _ = post("/api/recognition/${q.text("id")}", "{kind: show, ids: ${q.text("guesses/[year=2005]/ids")}}")
     let right = ["Isle of Hearts: Isle of Hearts (2005) x6", "Lamp Street: Lamp Street (2019) x16"]
-    let _ = eventually("the show to be what they said", 20) { => put_to_titles() == right }
+    let _ = expect_eventually("the show to be what they said", 20) { => put_to_titles() == right }
     let _ = connect("plex", "{}")
-    let _ = eventually("it to be asked for the shows", 20) { => asked("plex", "/library/sections/2/all") }
-    never("either to be taken for something else", 3) { => put_to_titles() != right }
+    let _ = expect_eventually("it to be asked for the shows", 20) { => asked("plex", "/library/sections/2/all") }
+    assert_never("either to be taken for something else", 3) { => put_to_titles() != right }
 } }
 
 test "a small file beside the videos counts too" { provide { TestEnv.Set } {

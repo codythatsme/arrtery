@@ -16,13 +16,13 @@ pub fn set_naming(names: core.FileNaming) needs { native.Db } fails { native.DbE
 }
 
 pub struct ImportedNames {
-    films: Option<core.FilmNames> = .None
-    series: Option<core.SeriesNames> = .None
+    pub films: Option<core.FilmNames> = .None
+    pub series: Option<core.SeriesNames> = .None
 }
 
 /// Never overwrite a local choice, even if it arrived after the preview. Applying the same choice is harmless.
-fn import_names(mut tx: native.Tx, names: ImportedNames) -> u64 needs { native.Db } fails { native.DbError } {
-    let skipped = 0u64
+priv fn import_names(mut tx: native.Tx, names: ImportedNames) -> u64 needs { native.Db } fails { native.DbError } {
+    let skipped: u64 = 0
     if names.films is .Some(f) {
         if (core.FileNaming { films: f.clone() }).invalid() != "" { fail garbled("film names") }
         skipped += accept_names(mut tx, "film names", std.json.encode(f))?
@@ -33,8 +33,11 @@ fn import_names(mut tx: native.Tx, names: ImportedNames) -> u64 needs { native.D
     }
     skipped
 }
-fn accept_names(mut tx: native.Tx, key: str, value: str) -> u64 needs { native.Db } fails { native.DbError } {
+priv fn accept_names(mut tx: native.Tx, key: str, value: str) -> u64 needs { native.Db } fails { native.DbError } {
     let rows = tx.column<str>(sql"SELECT value FROM setting WHERE name = $key")?
-    if rows.is_empty() { set_within(mut tx, key, value)?; return 0 }
+    if rows.is_empty() {
+        set_within(mut tx, key, value)?
+        return 0
+    }
     if rows[0] == value { 0 } else { 1 }
 }

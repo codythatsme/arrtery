@@ -5,13 +5,13 @@
 /// some of them say the same thing twice, though rarely. Then another recovery block is taken.
 namespace par2
 
-struct Recipe {
-    takes: Vec<u64>                            // which of the recovery blocks, by where they stand in what was given
-    parts: Vec<Vec<u16>>                       // for each missing block, how much of each of those
+priv struct Recipe {
+    priv takes: Vec<u64>                            // which of the recovery blocks, by where they stand in what was given
+    priv parts: Vec<Vec<u16>>                       // for each missing block, how much of each of those
 }
 
 /// `missing`: the constants of the missing blocks. None when these recovery blocks do not say enough.
-fn solve(f: Field, missing: Vec<u16>, exponents: Vec<u16>, hands: u64) -> Option<Recipe> needs { std.tasks.Tasks } {
+priv fn solve(f: Field, missing: Vec<u16>, exponents: Vec<u16>, hands: u64) -> Option<Recipe> needs { std.tasks.Tasks } {
     let n = missing.len()
     if exponents.len() < n { return .None }
     let p = Picker.new()
@@ -55,18 +55,18 @@ fn solve(f: Field, missing: Vec<u16>, exponents: Vec<u16>, hands: u64) -> Option
     .Some(Recipe { takes, parts })
 }
 /// What one recovery block says about the missing ones, turned.
-fn shares(f: Field, missing: Vec<u16>, exponent: u16) -> Vec<u8> {
+priv fn shares(f: Field, missing: Vec<u16>, exponent: u16) -> Vec<u8> {
     let out: Vec<u8> = Vec.filled(strips(missing.len()) * STRIP, 0)
     for i in 0..missing.len() { std.bytes.store_u16_le_slice(mut out, i * 2, f.share(missing[i], exponent)) }
     for i in 0..strips(missing.len()) { turn(mut out[i * STRIP..(i + 1) * STRIP]) }
     out
 }
-fn first_open(row: [u8], settled: Vec<bool>) -> Option<u64> {
+priv fn first_open(row: [u8], settled: Vec<bool>) -> Option<u64> {
     for i in 0..settled.len() { if !settled[i] && word_in(row, i) != 0 { return .Some(i) } }
     .None
 }
 /// Takes what a row has in this column out of it, with as much as that is of the row that `sums` are of.
-fn clear_column(p: Picker, sums: [u8], column: u64, mut row: Vec<u8>) -> () {
+priv fn clear_column(p: Picker, sums: [u8], column: u64, mut row: Vec<u8>) -> () {
     if row.is_empty() { return }
     let by = word_in(row, column)
     if by == 0 { return }
@@ -75,7 +75,7 @@ fn clear_column(p: Picker, sums: [u8], column: u64, mut row: Vec<u8>) -> () {
     p.pick(0, by, mut picks)
     for i in 0..row.len() / STRIP { add_one(sums[i * SUMS..(i + 1) * SUMS], picks, mut row[i * STRIP..(i + 1) * STRIP]) }
 }
-fn add_times(p: Picker, row: [u8], by: u16, mut out: Vec<u8>) -> () {
+priv fn add_times(p: Picker, row: [u8], by: u16, mut out: Vec<u8>) -> () {
     let picks: [u16; 256] = [0; 256]
     p.pick(0, by, mut picks)
     let sums: Vec<u8> = Vec.filled(SUMS, 0)
@@ -85,7 +85,7 @@ fn add_times(p: Picker, row: [u8], by: u16, mut out: Vec<u8>) -> () {
     }
 }
 /// A row that comes later, brought to where the others are.
-fn without(p: Picker, move row: Vec<u8>, rows: Vec<Vec<u8>>, pivots: Vec<u64>) -> Vec<u8> {
+priv fn without(p: Picker, move row: Vec<u8>, rows: Vec<Vec<u8>>, pivots: Vec<u64>) -> Vec<u8> {
     let by = [word_in(row, c) for c in pivots]
     for c in pivots { put_word(mut row, c, 0) }
     for k in 0..pivots.len() { if by[k] != 0 { add_times(p, rows[k], by[k], mut row) } }

@@ -6,9 +6,9 @@
 ///     ARRTERY_LONG=1 ./dev e2e -k "at any moment"        ten times as many of them
 namespace tests
 
-fn from_everywhere() -> Household { Household { seconds: 4, sites: "newznab torznab", grabbers: "sabnzbd qbittorrent" } }
+priv fn from_everywhere() -> Household { Household { seconds: 4, sites: "newznab torznab", grabbers: "sabnzbd qbittorrent" } }
 /// Every other film is to be had as a torrent only.
-fn on_usenet_and_torrents(all: [str]) needs { Effects } {
+priv fn on_usenet_and_torrents(all: [str]) needs { Effects } {
     // The clients count submissions by release name. Offer one upload per
     // name so trying a different upload cannot look like fetching one twice.
     let names: Vec<str> = []
@@ -22,7 +22,7 @@ fn on_usenet_and_torrents(all: [str]) needs { Effects } {
     }
 }
 /// All that come when they are asked for.
-fn every_film_that_comes() -> Vec<str> needs { Effects } {
+priv fn every_film_that_comes() -> Vec<str> needs { Effects } {
     mock("titles").those("", "kind=film").map({ t => t.text("key") }).filter({ k => !(k is "tomorrows-bread" | "paper-astronaut" | "o" | "harbour-nine-2017") })
 }
 
@@ -41,7 +41,7 @@ test "killed at every place that has a name" { provide { TestEnv.Set } {
         want.push("after $p")
     }
     // The last of them is tidying up, a moment after the film is here.
-    let _ = eventually("each place to be passed: $want", 20) { => places_not_among(want, places_passed()).is_empty() }
+    let _ = expect_eventually("each place to be passed: $want", 20) { => places_not_among(want, places_passed()).is_empty() }
     // Each of them lives through many of the places that come after it.
     let known = places_passed()
     for place in known { l.die(place, 40) }
@@ -49,7 +49,7 @@ test "killed at every place that has a name" { provide { TestEnv.Set } {
     assert "${places_not_among(l.deaths, known)}" == "[]"
     l.ends_well(90)
 } }
-fn places_not_among(some: [str], all: [str]) -> Vec<str> { some.to_vec().filter({ p => !all.to_vec().contains(p) }) }
+priv fn places_not_among(some: [str], all: [str]) -> Vec<str> { some.to_vec().filter({ p => !all.to_vec().contains(p) }) }
 
 /// Episodes that have to be copied, so that there is something half done.
 test "killed at every place of a copy" { provide { TestEnv.Set } {
@@ -65,7 +65,7 @@ test "killed at every place of a copy" { provide { TestEnv.Set } {
         }
     }
     let show = l.request("kettle-and-co", 0, "{monitor: none}")
-    let _ = eventually("its episodes", 20) { => units(show) }
+    let _ = expect_eventually("its episodes", 20) { => units(show) }
     for _ in 0..2 { l.request_more() }
     l.arrives(20)
     for place in ["before disk.copy", "during disk.copy", "after disk.copy", "before disk.rename", "after disk.rename", "before filing.finish", "after filing.finish", "before disk.remove", "after disk.remove", "during disk.copy 2"] {
@@ -115,6 +115,6 @@ test "killed at any moment" { provide { TestEnv.Set } {
         }
     }
     l.ends_well(120)
-    let _ = eventually_every(1000, "the media server to have all of it${l.died_at()}", 60) { => not_at_media_server(l.videos()).is_empty() }
+    let _ = expect_eventually_every(1000, "the media server to have all of it${l.died_at()}", 60) { => not_at_media_server(l.videos()).is_empty() }
 } }
-fn not_at_media_server(videos: [str]) -> Vec<str> needs { Effects } { places_not_among(videos, mock("library").rows("plex/files", "path")) }
+priv fn not_at_media_server(videos: [str]) -> Vec<str> needs { Effects } { places_not_among(videos, mock("library").rows("plex/files", "path")) }

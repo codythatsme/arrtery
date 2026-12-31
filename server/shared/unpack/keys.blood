@@ -3,38 +3,36 @@
 namespace unpack
 
 /// Two bytes to a letter, the smaller first, as RAR 4 and 7z want a password.
-fn wide(s: str) -> Vec<u8> {
-    let out: Vec<u8> = []
-    for c in s.chars() {
-        if c < 0x10000 {
-            out.push_u16_le(c.to_u16())
-        } else {
-            out.push_u16_le((0xD800 + (c - 0x10000 >> 10)).to_u16())
-            out.push_u16_le((0xDC00 + (c - 0x10000 & 0x3FF)).to_u16())
-        }
-    }
+priv fn wide(s: str) -> Vec<u8> {
+    let units = std.utf16.utf8_to_utf16(s)
+    defer std.mem.volatile_zero_slice(mut units)
+    let out: Vec<u8> = Vec.with_capacity(units.len() * 2)
+    for u in units { out.push_u16_le(u) }
     out
 }
 
 /// What a password comes to. `check` tells a right password from a wrong one, where the format has that.
-@derive(Eq) struct Secret { key: Vec<u8>, first: Vec<u8> = [], tag: Vec<u8> = [], check: Vec<u8> = [] }
+@derive(Eq) pub struct Secret { pub key: Vec<u8>, pub first: Vec<u8> = [], pub tag: Vec<u8> = [], pub check: Vec<u8> = [] }
 
 // ---- RAR 4
 
-const ROUNDS: u64 = 0x4000
+priv const ROUNDS: u64 = 0x4000
 
 /// SHA-1 of the password, the salt and a counter, over and over: 262,144 times. The first block of the chain comes from
 /// what it was on the way.
-fn secret_of_rar4(password: str, salt: [u8]) -> Secret {
+priv fn secret_of_rar4(password: str, salt: [u8]) -> Secret needs { digest.C } {
     let seed = wide(password)
+    defer seed.zeroize()
     seed.append_copy(salt.to_vec())
     // RAR's own SHA-1 worked in place, so it spoiled what it was given wherever a whole block came in one piece. Only
     // passwords of more than 28 letters are long enough for that. After rarfile by Marko Kreen (see LICENSE.rarfile).
     let long = seed.len() > 64
-    let h = std.crypto.Sha1.new()
+    let h = digest.Sha1.new()
+    defer h.wipe()
     let (first, done): (Vec<u8>, u64) = ([], 0)
     let some = std.bytes.Bytes.with_capacity(ROUNDS * (seed.len() + 3))
-    for i in 0..16u64 {
+    defer some.zeroize()
+    for i in 0..16 {
         for j in 0..ROUNDS {
             let n = i * ROUNDS + j
             some.push_bytes(seed)
@@ -45,8 +43,7 @@ fn secret_of_rar4(password: str, salt: [u8]) -> Secret {
             if j == 0 {
                 h.update(some)
                 some.clear()
-                let so_far: [u8; 20] = [0; 20]
-                h.finish_into(mut so_far)
+                let so_far = h.finish()
                 first.push(so_far[19])
             }
         }
@@ -55,18 +52,18 @@ fn secret_of_rar4(password: str, salt: [u8]) -> Secret {
     }
     let out = h.finish()
     // Each word of it the other way round.
-    Secret { key: [out[i ^ 3] for i in 0..16u64], first }
+    Secret { key: [out[i ^ 3] for i in 0..16], first }
 }
-@overflow(wrap) fn spoil(mut b: Vec<u8>, done: u64) -> () {
+@overflow(wrap) priv fn spoil(mut b: Vec<u8>, done: u64) -> () {
     let at = 64 - (done & 63)
     while at + 64 <= b.len() {
         let w: [u32; 16] = [0; 16]
-        for i in 0..16u64 { w[i] = std.bytes.load_u32_be(b, at + i * 4) }
-        for t in 16..80u64 {
+        for i in 0..16 { w[i] = std.bytes.load_u32_be(b, at + i * 4) }
+        for t in 16..80 {
             let x = w[(t - 3) & 15] ^ w[(t - 8) & 15] ^ w[(t - 14) & 15] ^ w[t & 15]
             w[t & 15] = x << 1 | x >> 31
         }
-        for i in 0..16u64 { std.bytes.store_u32_le_slice(mut b, at + i * 4, w[i]) }
+        for i in 0..16 { std.bytes.store_u32_le_slice(mut b, at + i * 4, w[i]) }
         at += 64
     }
 }
@@ -74,53 +71,62 @@ fn secret_of_rar4(password: str, salt: [u8]) -> Secret {
 // ---- RAR 5
 
 /// More than this many rounds, as a power of two, no program asks for: RAR takes 15, 7-Zip 19.
-const MOST_ROUNDS: u64 = 20
+priv const MOST_ROUNDS: u64 = 20
 
 /// PBKDF2 with SHA-256. What it is after 16 rounds more makes checksums secret, and after 16 more again it is the check.
-fn secret_of_rar5(password: str, salt: [u8], rounds: u64) -> Secret {
-    let keyed = std.crypto.HmacSha256.new(password)
-    let m = keyed.fork()
-    m.update(salt)
-    m.update(b"\x00\x00\x00\x01")
-    let u: [u8; 32] = m.finish()
-    let t = u
+priv fn secret_of_rar5(password: str, salt: [u8], rounds: u64) -> Secret needs { digest.C } fails { Trouble } {
+    let input = salt.to_vec()
+    input.push_u32_be(1)
+    let u: [u8; 32] = [0; 32]
+    defer std.mem.volatile_zero(mut u)
+    if !digest.mac(password, input, mut u) { fail cipher_error() }
+    let total = u
+    defer std.mem.volatile_zero(mut total)
+    let next: [u8; 32] = [0; 32]
+    defer std.mem.volatile_zero(mut next)
     let found: Vec<Vec<u8>> = []
-    for more in [(1u64 << rounds) - 1, 16, 16] {
+    let one: u64 = 1
+    for more in [(one << rounds) - 1, 16, 16] {
         for _ in 0..more {
-            let m = keyed.fork()
-            m.update(u)
-            u = m.finish()
-            for i in 0..32u64 { t[i] = t[i] ^ u[i] }
+            if !digest.mac(password, u, mut next) { fail cipher_error() }
+            u = next
+            for i in 0..32 { total[i] = total[i] ^ u[i] }
         }
-        found.push(t[0..32].to_vec())
+        found.push(total[..].to_vec())
     }
     let check: Vec<u8> = Vec.filled(8, 0)
-    for i in 0..32u64 { check[i % 8] = check[i % 8] ^ found[2][i] }
-    Secret { key: found[0].clone(), tag: found[1].clone(), check }
+    for i in 0..32 { check[i % 8] = check[i % 8] ^ found[2][i] }
+    found[2].zeroize()
+    Secret { key: std.mem.take(mut found[0]), tag: std.mem.take(mut found[1]), check }
 }
 /// A checksum that was made secret, so that nobody can guess by it what is inside.
-fn hidden_crc(tag: [u8], sum: u32) -> u32 {
+priv fn hidden_crc(tag: [u8], sum: u32) -> u32 needs { digest.C } fails { Trouble } {
     let b: [u8; 4] = [0; 4]
     std.bytes.store_u32_le_slice(mut b, 0, sum)
-    let h = std.crypto.hmac_sha256(tag, b)
+    let h = archive_mac(tag, b)?
     let out: u32 = 0
-    for i in 0..8u64 { out = out ^ std.bytes.load_u32_le(h, i * 4) }
+    for i in 0..8 { out = out ^ std.bytes.load_u32_le(h, i * 4) }
     out
 }
 
 // ---- 7z
 
 /// SHA-256 of the salt, the password and a counter, as one long text.
-fn secret_of_7z(password: str, salt: [u8], rounds: u64) -> Secret {
+priv fn secret_of_7z(password: str, salt: [u8], rounds: u64) -> Secret needs { digest.C } {
     let seed = salt.to_vec()
-    seed.append_copy(wide(password))
+    let word = wide(password)
+    defer word.zeroize()
+    seed.append_copy(word)
     if rounds == 0x3F {
         fit(mut seed, 32)
         return Secret { key: seed }
     }
-    let h = std.crypto.Sha256.new()
+    defer seed.zeroize()
+    let h = digest.Sha256.new()
+    defer h.wipe()
     let some = std.bytes.Bytes.with_capacity(1024 * (seed.len() + 8))
-    for n in 0..1u64 << rounds {
+    defer some.zeroize()
+    for n in 0..1 << rounds {
         some.push_bytes(seed)
         some.push_u64_le(n)
         if n & 1023 == 1023 {
@@ -137,73 +143,22 @@ fn secret_of_7z(password: str, salt: [u8], rounds: u64) -> Secret {
 
 /// AE-1 and AE-2, as WinZip describes them: a key to open it, one to check that nothing was changed, and two bytes that a
 /// wrong password seldom has.
-fn secret_of_zip(password: str, salt: [u8], size: u64) -> Secret {
-    let all: Vec<u8> = []
-    let (block, end) = (1u64, size * 2 + 2)
-    // PBKDF2 with SHA-1, 1,000 rounds for each 20 bytes.
-    while all.len() < end {
-        let first = salt.to_vec()
-        first.push_u32_be(block.to_u32())
-        let u = std.crypto.hmac_sha1(password, first)
-        let t = u
-        for _ in 1..1_000 {
-            u = std.crypto.hmac_sha1(password, u)
-            for i in 0..20u64 { t[i] = t[i] ^ u[i] }
-        }
-        all.append_copy(t[0..20].to_vec())
-        block += 1
-    }
-    Secret { key: all.slice(0, size), tag: all.slice(size, size * 2), check: all.slice(size * 2, size * 2 + 2) }
+priv fn secret_of_zip(password: str, salt: [u8], size: u64) -> Secret needs { digest.C } fails { Trouble } {
+    let all = Vec.zeroed_u8(size * 2 + 2)
+    defer all.zeroize()
+    if !digest.zip_keys(password, salt, mut all) { fail cipher_error() }
+    Secret { key: all.slice(0, size), tag: all.slice(size, size * 2), check: all.slice(size * 2, all.len()) }
 }
 
-fn steps_of_crc() -> [u32; 256] {
-    let out: [u32; 256] = [0; 256]
-    for i in 0..256u64 {
-        let x = i.to_u32()
-        for _ in 0..8 { x = if x & 1 != 0 { x >> 1 ^ 0xEDB8_8320 } else { x >> 1 } }
-        out[i] = x
-    }
+priv fn archive_mac(tag: [u8], data: [u8]) -> [u8; 32] needs { digest.C } fails { Trouble } {
+    let out: [u8; 32] = [0; 32]
+    if !digest.mac(tag, data, mut out) { fail cipher_error() }
     out
 }
-const STEPS_OF_CRC: [u32; 256] = steps_of_crc()
 
-/// zip's first lock, from 1990 (APPNOTE 6.1). It keeps nobody out, and people use it still.
-@derive(Copy) struct Old { a: u32 = 0x12345678, b: u32 = 0x23456789, c: u32 = 0x34567890 }
-@overflow(wrap) fn Old.stir(mut o: Old, x: u8) -> () {
-    o.a = STEPS_OF_CRC[((o.a ^ x.to_u32()) & 255).to_u64()] ^ o.a >> 8
-    o.b = (o.b + (o.a & 255)) * 134_775_813 + 1
-    o.c = STEPS_OF_CRC[((o.c ^ o.b >> 24) & 255).to_u64()] ^ o.c >> 8
-}
-fn Old.new(password: str) -> Old {
-    let o = Old {}
-    for x in std.bytes.of_str(password) { o.stir(x) }
-    o
-}
-@overflow(wrap) fn Old.open(mut o: Old, mut b: [u8]) -> () {
-    for x in mut b {
-        let t = o.c | 2
-        x = x ^ ((t & 0xFFFF) * (t & 0xFFFF ^ 1) >> 8 & 255).to_u8()
-        o.stir(x)
-    }
-}
-
-/// HMAC with SHA-1 (RFC 2104), over more than fits in memory. The key is no longer than a block.
-struct Seal { sum: std.crypto.Sha1, key: Vec<u8> }
-fn Seal.new(key: [u8]) -> Seal {
-    let k = key.to_vec()
-    fit(mut k, 64)
-    let inner: Vec<u8> = [x ^ 0x36 for x in k]
-    let s = Seal { sum: std.crypto.Sha1.new(), key: k }
-    s.sum.update(inner)
-    s
-}
-/// The ten bytes of it that zip keeps.
-fn Seal.says(s: Seal) -> Vec<u8> {
-    let inner: [u8; 20] = [0; 20]
-    s.sum.finish_into(mut inner)
-    let outer: Vec<u8> = [x ^ 0x5C for x in s.key]
-    let h = std.crypto.Sha1.new()
-    h.update(outer)
-    h.update(inner)
-    h.finish()[0..10].to_vec()
+pub fn Secret.wipe(mut s: Secret) {
+    s.key.zeroize()
+    s.first.zeroize()
+    s.tag.zeroize()
+    s.check.zeroize()
 }

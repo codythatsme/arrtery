@@ -2,7 +2,7 @@
 /// No coercion. A string containing "false" is never a boolean.
 namespace console
 
-fn right_type(v: std.json.Value, kind: str) -> bool {
+priv fn right_type(v: std.json.Value, kind: str) -> bool {
     match kind {
         "object" => v.is_object()
         "array" => v.is_array()
@@ -15,11 +15,10 @@ fn right_type(v: std.json.Value, kind: str) -> bool {
     }
 }
 
-fn shape(v: std.json.Value, schema: std.json.Value) -> bool {
+priv fn shape(v: std.json.Value, schema: std.json.Value) -> bool {
     if schema.get_view("type") is .Some(kind) {
         if kind is .List { items } {
-            let ok = false
-            for i in 0..items.len() { if right_type(v,items.get(i).as_str() ?? "") { ok = true; break } }
+            let ok = for i in 0..items.len() { if right_type(v, items.get(i).as_str() ?? "") { break true } } else { false }
             if !ok { return false }
         } else if !right_type(v,kind.as_str() ?? "") { return false }
     }
@@ -53,7 +52,7 @@ fn shape(v: std.json.Value, schema: std.json.Value) -> bool {
         .Str { value } => {
             if value.len() < count(schema, "minLength") { return false }
         }
-        .Number { .. } => {
+        .Number => {
             let n = v.as_f64() ?? { return false }
             if !std.f64.is_finite(n) || n < (at(schema, "minimum").as_f64() ?? -1.0e300) || n > (at(schema, "maximum").as_f64() ?? 1.0e300) { return false }
         }
@@ -62,7 +61,7 @@ fn shape(v: std.json.Value, schema: std.json.Value) -> bool {
     true
 }
 
-fn from_field(mut c: Call, f: Field, doc: std.json.Value) fails { Failure } {
+priv fn from_field(mut c: Call, f: Field, doc: std.json.Value) fails { Failure } {
     if f.control { return }
     let v = doc.clone()
     for key in f.key.split(".") { v = v.get(key) ?? { return } }
@@ -71,7 +70,7 @@ fn from_field(mut c: Call, f: Field, doc: std.json.Value) fails { Failure } {
     } else { add(mut c, f, value_text(v))? }
 }
 
-pub fn with_input(c: Call, bytes: [u8]) -> Call fails { Failure } {
+priv fn with_input(c: Call, bytes: [u8]) -> Call fails { Failure } {
     if bytes.len() > 1_048_576 { fail usage("JSON input exceeds 1 MiB.") }
     let source = std.json.Doc.parse_bytes_with(bytes, .{ max_depth: 20, surrogates: .Reject }) ?? { fail usage("Expected one UTF-8 JSON object, at most 20 levels deep.") }
     let v = source.to_value()

@@ -2,7 +2,7 @@
 /// is told twice; and for each messenger how far it got.
 namespace store
 
-fn topic_word(t: core.Topic) -> str {
+priv fn topic_word(t: core.Topic) -> str {
     match t {
         // A `Word` is told to the same people, and `extent` says that it is one.
         .Activity | .Needs | .Word => "needs"
@@ -10,18 +10,15 @@ fn topic_word(t: core.Topic) -> str {
         .Ready => "ready"
     }
 }
-fn extent_word(n: core.Notice) -> str { if n.worth == .Word { "word" } else { match n.extent { .One => "", .First => "first", .All => "all" } } }
-fn topic_of(s: str) -> core.Topic {
+priv fn extent_word(n: core.Notice) -> str { if n.worth == .Word { "word" } else { match n.extent { .One => "", .First => "first", .All => "all" } } }
+priv fn topic_of(s: str) -> core.Topic {
     match s {
         "asked" => .Asked
         "ready" => .Ready
         _ => .Needs
     }
 }
-fn add_notice(mut tx: native.Tx, key: str, topic: core.Topic, what: str, part: str, who: str, place: str, at: u64) needs { native.Db } fails { native.DbError } {
-    put_notice(mut tx, key, core.Notice { worth: topic, what: what.clone(), part: part.clone(), who: who.clone(), at, place: place.clone() })?
-}
-fn put_notice(mut tx: native.Tx, key: str, n: core.Notice) needs { native.Db } fails { native.DbError } {
+priv fn put_notice(mut tx: native.Tx, key: str, n: core.Notice) needs { native.Db } fails { native.DbError } {
     if tx.value<u64>(sql"SELECT count(*) FROM notice WHERE key = $key")? > 0 { return }
     let id = if n.worth == .Asked {
         let job = key.replace(" ", ":")
@@ -40,24 +37,27 @@ fn put_notice(mut tx: native.Tx, key: str, n: core.Notice) needs { native.Db } f
 /// arrtery needs the owner, about `key`, or `.Word`: there is something to know, and nothing to do.
 pub fn note_need(key: str, worth: core.Topic, said: str, place: str, now: u64) needs { native.Db } fails { native.DbError } {
     if native.value<u64>(sql"SELECT count(*) FROM notice WHERE key = $key")? > 0 { return }
-    native.write { mut tx => add_notice(mut tx, key, worth, said, "", "", place, now)? }?
+    native.write { mut tx => put_notice(mut tx, key, core.Notice { worth, what: said.clone(), place: place.clone(), at: now })? }?
 }
 
 /// What came out so long ago is new, and not part of a back catalogue.
-const RECENTLY: u64 = 14 * 86_400
+priv const RECENTLY: u64 = 14 * 86_400
 
-@derive(sql.Row) struct NewFileRow { file: u64, title: u64, added: u64 }
-const FILES_TOLD: str = "notices.file"
-const QUESTIONS_TOLD: str = "notices.question"
+@derive(Copy, sql.Row) priv struct NewFileRow { priv file: u64, priv title: u64, priv added: u64 }
+priv const FILES_TOLD: str = "notices.file"
+priv const QUESTIONS_TOLD: str = "notices.question"
 
 /// Looks through the files that came since the last time for what somebody had asked for. True: there may be more.
 pub fn note_ready(now: u64) -> bool needs { native.Db } fails { native.DbError } {
     let last = native.value<u64>(sql"SELECT coalesce(max(id), 0) FROM file")?
-    let upto = std.num.parse_u64(setting(FILES_TOLD)? ?? "") ?? { set(FILES_TOLD, "$last")?; return false }
+    let upto = std.num.parse_u64(setting(FILES_TOLD)? ?? "") ?? {
+        set(FILES_TOLD, "$last")?
+        return false
+    }
     if last <= upto { return false }
     native.write { mut tx => ready_in(mut tx, upto, last, now)? }?
 }
-fn ready_in(mut tx: native.Tx, upto: u64, last: u64, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+priv fn ready_in(mut tx: native.Tx, upto: u64, last: u64, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     // What was in the folder before arrtery came was not brought by anybody.
     let some = tx.rows<NewFileRow>(sql"SELECT f.id AS file, f.title, f.added FROM file f LEFT JOIN root r ON r.id = f.root WHERE f.id > $upto AND (f.brought_by IS NOT NULL OR (r.known = r.path AND f.added > r.came)) AND EXISTS (SELECT 1 FROM request w WHERE w.title = f.title AND w.answer = 'approved') ORDER BY f.id LIMIT 200")?
     let titles: Vec<u64> = []
@@ -80,7 +80,7 @@ fn ready_in(mut tx: native.Tx, upto: u64, last: u64, now: u64) -> bool needs { n
                 let newest = mine[0].clone()
                 for w in mine { if w.at > newest.at { newest = w.clone() } }
                 let recent = core.out_at(f.title, u) is .Some(at) && at + RECENTLY > now
-                if f.title.name.kind == .Film || recent || newest.of is .One { .. } {
+                if f.title.name.kind == .Film || recent || newest.of is .One {
                     put_notice(mut tx, key, n)?
                     continue
                 }
@@ -99,7 +99,10 @@ fn ready_in(mut tx: native.Tx, upto: u64, last: u64, now: u64) -> bool needs { n
 /// Questions only the owner can answer, once the first day is over and there are few of them.
 pub fn note_questions(first_day: bool, now: u64) needs { native.Db } fails { native.DbError } {
     let last = native.value<u64>(sql"SELECT coalesce(max(id), 0) FROM news")?
-    let upto = std.num.parse_u64(setting(QUESTIONS_TOLD)? ?? "") ?? { set(QUESTIONS_TOLD, "$last")?; return }
+    let upto = std.num.parse_u64(setting(QUESTIONS_TOLD)? ?? "") ?? {
+        set(QUESTIONS_TOLD, "$last")?
+        return
+    }
     if last <= upto { return }
     native.write { mut tx =>
         let end = last
@@ -108,7 +111,7 @@ pub fn note_questions(first_day: bool, now: u64) needs { native.Db } fails { nat
             for l in rows {
                 // The full question can contain a release name or local path. Keep it in the app.
                 let text = if l.title is .Some(t) && card_in(mut tx, t)? is .Some(c) { "Review ${c.name} under Questions" } else { "Open Questions to review a file" }
-                add_notice(mut tx, "question ${l.id}", .Needs, text, "", "", "questions", now)?
+                put_notice(mut tx, "question ${l.id}", core.Notice { worth: .Needs, what: text, place: "questions", at: now })?
             }
             if rows.len() == 50 { end = rows[49].id }
         }

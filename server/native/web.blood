@@ -15,8 +15,11 @@ namespace native
 pub fn Reach.of(development: bool, allowed: str) -> Reach { if development && allowed != "1" { .OnlyThisMachine } else { .Anywhere } }
 
 /// `trust` is a file of certificates to believe instead of the system's; empty means the system's.
-pub layer Curl(reach: Reach, trust: str): arrtery.Web needs { C, std.sys.Poll, std.sys.Clock } {
-    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } { let sent = false; transfer(reach, trust, ask, false, mut sent)? }
+pub layer Curl(reach: Reach, trust: str): arrtery.Web needs { digest.C, C, std.sys.Poll, std.sys.Clock } {
+    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } {
+        let sent = false
+        transfer(reach, trust, ask, false, mut sent)?
+    }
 }
 
 /// Ends every call within a second or so, and fails those that come after. For when arrtery is told to stop.
@@ -48,13 +51,13 @@ pub fn send_some(fd: i32, bytes: [u8]) -> u64 needs { C, std.sys.Clock } fails {
 }
 
 /// An interrupted mutation must be reconciled if any of it left this machine.
-pub fn send_tracked(reach: Reach, trust: str, ask: arrtery.WebRequest, mut sent: bool) -> arrtery.WebResponse needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+pub fn send_tracked(reach: Reach, trust: str, ask: arrtery.WebRequest, mut sent: bool) -> arrtery.WebResponse needs { digest.C, C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
     // Only the terminal asks for this guarantee. The general Web layer uses
     // changes for dry-run policy and defaults it to true, even for reads.
     transfer(reach, trust, ask, true, mut sent)?
 }
 
-priv fn transfer(reach: Reach, trust: str, ask: arrtery.WebRequest, tracked: bool, mut sent: bool) -> arrtery.WebResponse needs { C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
+priv fn transfer(reach: Reach, trust: str, ask: arrtery.WebRequest, tracked: bool, mut sent: bool) -> arrtery.WebResponse needs { digest.C, C, std.sys.Poll, std.sys.Clock } fails { arrtery.Problem } {
     sent = false
     let call = begin_web(reach,trust,ask,3_600_000,tracked)?
     defer C.web_free(call)
@@ -82,7 +85,7 @@ priv fn begin_web(reach: Reach, trust: str, ask: arrtery.WebRequest, limit: u64,
         .Own => ("", 1)
         .Key { print } => (print.clone(), 1)
     }
-    if ask.trust is .Key { .. } && !is_print(pin) { fail unusable("Enter a fingerprint, from sha256// to =") }
+    if ask.trust is .Key && !is_print(pin) { fail unusable("Enter a fingerprint, from sha256// to =") }
     let call = provide { std.mem.Arena } {
         let method = std.ffi.CStr.from_str(ask.method) catch { _ => fail unusable("Invalid request method") }
         let url = std.ffi.CStr.from_str(ask.url) catch { _ => fail unusable(NO_ADDRESS) }
@@ -96,7 +99,7 @@ priv fn begin_web(reach: Reach, trust: str, ask: arrtery.WebRequest, limit: u64,
     call
 }
 
-priv fn web_result(call: u64, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { C } fails { arrtery.Problem } {
+priv fn web_result(call: u64, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { digest.C, C } fails { arrtery.Problem } {
     let why = C.web_why(call)
     if why != 0 {
         let s = web_problem(why, C.web_code(call), std.text.from_utf8_lossy(part(call, 2)), ask)
@@ -159,7 +162,10 @@ priv fn read_headers(head: str) -> Vec<arrtery.Pair> {
         if line.starts_with("HTTP/") { continue }
         let at = line.find(":") catch { std.NotFound { .. } => continue }
         let key = line[..at].trim()
-        if std.text.eq_ignore_ascii_case(key, "content-encoding") { packed = true; continue }
+        if std.text.eq_ignore_ascii_case(key, "content-encoding") {
+            packed = true
+            continue
+        }
         all.push(arrtery.Pair { key, value: line[at + 1..].trim() })
     }
     if packed { all.retain { h => !std.text.eq_ignore_ascii_case(h.key, "content-length") } }
@@ -179,7 +185,7 @@ priv fn web_problem(why: i32, code: i32, at: str, ask: arrtery.WebRequest) -> ar
 pub const STOPPING: str = "arrtery is stopping"
 
 /// What went wrong with a connection, whatever is spoken on it. The numbers are the list in web.h.
-fn trouble_with(why: i32, code: i32, at: str, wait_ms: u64) -> arrtery.Problem needs { C } {
+priv fn trouble_with(why: i32, code: i32, at: str, wait_ms: u64) -> arrtery.Problem needs { C } {
     let (cause, said): (arrtery.Cause, str) = match why {
         1 => (.Setup, "$at redirects to an invalid address")
         2 => (.Setup, "Development build: $at is not on this machine. Set ARRTERY_ALLOW_REAL=1 to allow it.")

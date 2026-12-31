@@ -1,24 +1,24 @@
 namespace opensubtitles
 
-const API: str = "https://api.opensubtitles.com/api/v1"
-fn pair(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
-fn config() -> arrtery.PartConfig {
+priv const API: str = "https://api.opensubtitles.com/api/v1"
+priv fn pair(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
+priv fn config() -> arrtery.PartConfig {
     let all: Map<str, str> = Map.new()
     all.insert("name", "robin ")
     all.insert("password", "pa\"ss")
     arrtery.PartConfig { settings: all, home: "", roots: [] }
 }
-fn login(answer: str, status: u32) -> arrtery.Exchange {
+priv fn login(answer: str, status: u32) -> arrtery.Exchange {
     arrtery.Exchange { method: "POST", url: "$API/login", sends: [pair("Api-Key", "k3y"), pair("User-Agent", "arrtery v${arrtery.VERSION}"), pair("Content-Type", "application/json")], body: .Some(b"{\"username\":\"robin\",\"password\":\"pa\\\"ss\"}"), status, answer: std.bytes.of_str(answer) }
 }
-fn let_in(host: str, token: str) -> arrtery.Exchange { login("{\"token\": \"$token\", \"base_url\": \"$host\", \"user\": {\"allowed_downloads\": 20}}", 200) }
-fn asked(url: str, token: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: url.clone(), sends: [pair("Api-Key", "k3y"), pair("Authorization", "Bearer $token")], answer: std.bytes.of_str(answer) } }
-fn row(id: u64, more: str) -> str { "{\"attributes\": {\"language\": \"en\", \"release\": \"R$id\", \"files\": [{\"file_id\": $id}]$more}}" }
-fn page(total: u64, rows: Vec<str>) -> str { "{\"total_pages\": $total, \"data\": [${std.text.join(rows, ",")}]}" }
-const FILM: str = "Paper Lanterns"
-fn film() -> arrtery.VideoFile { arrtery.VideoFile { name: arrtery.Name { kind: .Film, title: FILM, year: .Some(2024), ids: [pair("tmdb", "9000001"), pair("imdb", "tt0990001")] }, file: "a.mkv", print: "00ff00ff00ff00ff" } }
-fn show() -> arrtery.VideoFile { arrtery.VideoFile { name: arrtery.Name { kind: .Show, title: "Harbour Lights", ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), file: "b.mkv" } }
-fn caption(id: u64) -> arrtery.Caption { arrtery.Caption { key: "$id", language: "en", title: "R$id" } }
+priv fn let_in(host: str, token: str) -> arrtery.Exchange { login("{\"token\": \"$token\", \"base_url\": \"$host\", \"user\": {\"allowed_downloads\": 20}}", 200) }
+priv fn asked(url: str, token: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: url.clone(), sends: [pair("Api-Key", "k3y"), pair("Authorization", "Bearer $token")], answer: std.bytes.of_str(answer) } }
+priv fn row(id: u64, more: str) -> str { "{\"attributes\": {\"language\": \"en\", \"release\": \"R$id\", \"files\": [{\"file_id\": $id}]$more}}" }
+priv fn page(total: u64, rows: Vec<str>) -> str { "{\"total_pages\": $total, \"data\": [${std.text.join(rows, ",")}]}" }
+priv const FILM: str = "Paper Lanterns"
+priv fn film() -> arrtery.VideoFile { arrtery.VideoFile { name: arrtery.Name { kind: .Film, title: FILM, year: .Some(2024), ids: [pair("tmdb", "9000001"), pair("imdb", "tt0990001")] }, file: "a.mkv", print: "00ff00ff00ff00ff" } }
+priv fn show() -> arrtery.VideoFile { arrtery.VideoFile { name: arrtery.Name { kind: .Show, title: "Harbour Lights", ids: [pair("tvdb", "8900001")] }, season: .Some(1), episode: .Some(2), file: "b.mkv" } }
+priv fn caption(id: u64) -> arrtery.Caption { arrtery.Caption { key: "$id", language: "en", title: "R$id" } }
 
 test "a film is asked for by its number and the file's own print, on the host that signing in gave" {
     let vip = "https://vip-api.opensubtitles.com/api/v1/subtitles?ai_translated=exclude&imdb_id=990001&languages=en%2Cpt-br%2Cpt-pt&moviehash=00ff00ff00ff00ff"
@@ -83,11 +83,11 @@ test "nothing under its number is looked for once more by name, and a page that 
     } }
 }
 
-fn download_of(token: str, status: u32, answer: str) -> arrtery.Exchange { arrtery.Exchange { method: "POST", body: .Some(b"{\"file_id\":77}"), status, ..asked("$API/download", token, answer) } }
-const SRT: str = "1\n00:00:20,000 --> 00:00:23,000\nHello\n"
+priv fn download_of(token: str, status: u32, answer: str) -> arrtery.Exchange { arrtery.Exchange { method: "POST", body: .Some(b"{\"file_id\":77}"), status, ..asked("$API/download", token, answer) } }
+priv const SRT: str = "1\n00:00:20,000 --> 00:00:23,000\nHello\n"
 /// What fetching came to, in words: the text, "fault: …" or "problem: …".
-fn fetched(all: Vec<arrtery.Exchange>) -> (str, u64) needs { std.sys.Clock } {
-    let out = ("", 0u64)
+priv fn fetched(all: Vec<arrtery.Exchange>) -> (str, u64) needs { std.sys.Clock } {
+    let out = ("", 0)
     provide { arrtery.Web.Canned(all), Desk.Shared("k3y") } { provide { Opensubtitles(config()) } {
         out = try { (std.text.from_utf8_lossy(arrtery.Subtitles.fetch("77")?), 0) } catch {
             arrtery.Fault { fault_kind, said } => ("fault $fault_kind: $said", 0)

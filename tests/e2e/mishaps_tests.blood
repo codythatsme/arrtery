@@ -18,7 +18,7 @@ test "killed at the worst moments nothing is lost or fetched twice" { provide { 
         if new > (if when == "before" { 2 } else { 1 }) { wrong("killed $when it asked $at for $words, it was fetched $new times: ${Usenet.given()}") }
     }
     assert on_disk(films()).len() == 4
-    let _ = eventually("what came along to be tidied up", 20) { => on_disk(Usenet.folder()).is_empty() }
+    let _ = expect_eventually("what came along to be tidied up", 20) { => on_disk(Usenet.folder()).is_empty() }
 } }
 
 @tag("program") test "a slow first look after restarting does not send a download twice" { provide { TestEnv.Set } {
@@ -30,16 +30,16 @@ test "killed at the worst moments nothing is lost or fetched twice" { provide { 
     let since = last_asked()
     trouble("sabnzbd", "how: slow, seconds: 1, times: 1")
     Server.begin()
-    let _ = eventually("asking about the queue", 20) { => asked_since("sabnzbd", "", since).len() > 0 }
+    let _ = expect_eventually("asking about the queue", 20) { => asked_since("sabnzbd", "", since).len() > 0 }
     // The job leaves the queue while the first question is on its way. Hold it there, short of the history.
     advance_clock("6")
-    let _ = eventually("three looks at the history", 20) { => history_checks_since(since) >= 3 }
+    let _ = expect_eventually("three looks at the history", 20) { => history_checks_since(since) >= 3 }
     assert Usenet.given().len() == 1
     advance_clock("30")
     let _ = ready(id, "")
     assert Usenet.given().len() == 1
 } }
-fn history_checks_since(since: i64) -> u64 needs { Effects } {
+priv fn history_checks_since(since: i64) -> u64 needs { Effects } {
     asked_since("sabnzbd", "", since).count({ x => x.text("body").starts_with("mode=history") && !x.text("body").contains("archive=1") })
 }
 
@@ -47,43 +47,43 @@ test "killed again and again while a season comes in" { provide { TestEnv.Set } 
     fetching_with(Household { seconds: 2 })
     let id = ask_for_with("moth-department", "{monitor: season, season: 2}")
     let film = ask_for("copperwing")
-    let _ = eventually("what they are about", 20) { => units(id).len() > 0 && !one(film).is_null("about") }
+    let _ = expect_eventually("what they are about", 20) { => units(id).len() > 0 && !one(film).is_null("about") }
     for i in 0..14 {
         rest(800)
         // Now and then it is asked nicely, and ends well in the middle of everything.
         if i % 4 == 3 { Server.restart_gently() } else { Server.restart() }
     }
-    let _ = eventually("the season to be here", 60) { => how_many(id, "here") == 8 }
+    let _ = expect_eventually("the season to be here", 60) { => how_many(id, "here") == 8 }
     let _ = ready(film, "")
     assert on_disk(tv()).len() == 8
     assert on_disk(films()).len() == 1
     assert "${twice_in(Usenet.given())}" == "[]"
-    let _ = eventually("nothing to be left behind", 20) { => on_disk(Usenet.folder()).is_empty() }
+    let _ = expect_eventually("nothing to be left behind", 20) { => on_disk(Usenet.folder()).is_empty() }
 } }
 
 // ---- what the client has besides our downloads, and what it loses
 
 /// Somebody says something to SABnzbd themselves.
-fn tell_sabnzbd(words: str) needs { Effects } {
+priv fn tell_sabnzbd(words: str) needs { Effects } {
     let a = call(mock_port(), Ask { method: "POST", path: "/sabnzbd/api", headers: [("Content-Type", "application/x-www-form-urlencoded")], body: std.bytes.of_str("$words&output=json&apikey=${in_url(key_of("sabnzbd").text("key"))}") })
     if a.status != 200 || !a.json().is("status") { wrong("SABnzbd does not take $words: ${a.shortly()}") }
 }
 /// Somebody adds a download to it by hand.
-fn fetched_by_hand(title: str, name: str, more: str) needs { Effects } {
+priv fn fetched_by_hand(title: str, name: str, more: str) needs { Effects } {
     let _ = new_post(title, name, json("{group: THEIRS, bytes: 6000000000, posted: '2026-06-01'}").with(more).encode())
     let listed = call(mock_port(), Ask { path: "/newznab/api?t=search&q=${in_url(name)}&apikey=${in_url(key_of("newznab").text("key"))}" }).text()
     let link = last_of(listed.split("<link>")).split("</link>")[0].replace("&amp;", "&")
     tell_sabnzbd("mode=addurl&name=${in_url(link)}&nzbname=${in_url(name)}")
 }
-fn untracked_downloads() -> Vec<Json> needs { Effects } { get("/api/untracked-downloads").all("untracked_downloads") }
-fn client_stray(words: str) -> Json needs { Effects } { untracked_downloads().find({ s => s.text("name").contains(words) }) ?? .Null }
+priv fn untracked_downloads() -> Vec<Json> needs { Effects } { get("/api/untracked-downloads").all("untracked_downloads") }
+priv fn client_stray(words: str) -> Json needs { Effects } { untracked_downloads().find({ s => s.text("name").contains(words) }) ?? .Null }
 
 /// The downloader names a folder that is not here. The owner has to read which, and a screen on the wall has not.
 @tag("program") test "a key that may only read hears no path in what is said of trouble" { provide { TestEnv.Set } {
     fetching()
     let _ = mock_set("sab", "{downloads_as: '/srv/My Downloads'}")
     let id = ask_for("copperwing")
-    let _ = eventually("a word about the folder", 60) { => first_download().at("problem").encode().contains("/srv/My Downloads/complete") }
+    let _ = expect_eventually("a word about the folder", 60) { => first_download().at("problem").encode().contains("/srv/My Downloads/complete") }
     let said = first_download().text("problem/said")
     let wall = with_key(post("/api/keys", "{name: Hallway, read_only: true}").text("key"))
     for path in ["downloads", "titles", "titles/$id", "news", "health", "overview"] {
@@ -100,12 +100,12 @@ fn client_stray(words: str) -> Json needs { Effects } { untracked_downloads().fi
     fetched_by_hand("copperwing", "Copperwing.2025.1080p.WEB-DL.H.264-THEIRS", "{}")
     fetched_by_hand("slow-thunder", "Slow.Thunder.2013.1080p.WEB-DL.H.264-THEIRS", "{}")
     let id = ask_for_with("copperwing", "{monitor: none}")
-    let _ = eventually("what it is about", 20) { => !one(id).is_null("about") }
-    let _ = eventually("both to be seen", 40) { => untracked_downloads().len() == 2 }
+    let _ = expect_eventually("what it is about", 20) { => !one(id).is_null("about") }
+    let _ = expect_eventually("both to be seen", 40) { => untracked_downloads().len() == 2 }
     let (ours, other) = (client_stray("Copperwing"), client_stray("Slow"))
     assert ours.show("title/id | downloader") == "$id | SABnzbd"
     assert other.show("title") == "null"
-    let _ = refused(422, "POST", "/api/untracked-downloads/${other.text("id")}", "{do: file}")
+    let _ = expect_refusal(422, "POST", "/api/untracked-downloads/${other.text("id")}", "{do: file}")
     let _ = post("/api/untracked-downloads/${other.text("id")}", "{do: forget}")
     let _ = post("/api/untracked-downloads/${ours.text("id")}", "{do: file}")
     assert ready(id, "").text("file/resolution") == "1080p"
@@ -114,8 +114,8 @@ fn client_stray(words: str) -> Json needs { Effects } { untracked_downloads().fi
     assert on_disk(Usenet.folder()).filter({ f => f.ends_with(".mkv") }).len() == 2
     assert Usenet.history() == 2
     Server.restart()
-    never("one of them to be seen again", 3) { => untracked_downloads() }
-    let _ = refused(404, "POST", "/api/untracked-downloads/${ours.text("id")}", "{do: file}")
+    assert_never("one of them to be seen again", 3) { => untracked_downloads() }
+    let _ = expect_refusal(404, "POST", "/api/untracked-downloads/${ours.text("id")}", "{do: file}")
 } }
 
 /// Somebody fetched these by hand, and called them anything.
@@ -123,30 +123,30 @@ fn client_stray(words: str) -> Json needs { Effects } { untracked_downloads().fi
     fetching()
     fetched_by_hand("slow-thunder", "holiday video final", "{}")
     fetched_by_hand("kettle-and-co", "Kettle.Things.720p", "{units: ['kettle-and-co/s02e03'], bytes: 700000000}")
-    let _ = eventually("both to be seen", 40) { => untracked_downloads().len() == 2 }
+    let _ = expect_eventually("both to be seen", 40) { => untracked_downloads().len() == 2 }
     let (film, show) = (client_stray("holiday"), client_stray("Kettle"))
     assert film.show("can_file | title") == "false | null"
     assert show.text("guess") == "Kettle Things"
     // arrtery has neither of them. The app takes them in without wanting any of it.
     let (a, b) = (ask_for_with("slow-thunder", "{monitor: none}"), ask_for_with("kettle-and-co", "{monitor: none}"))
-    let _ = eventually("the episodes", 20) { => units(b).any({ u => u.0 == "2x03" }) }
-    let _ = refused(400, "POST", "/api/untracked-downloads/${film.text("id")}", "{do: file, units: [999999]}")
+    let _ = expect_eventually("the episodes", 20) { => units(b).any({ u => u.0 == "2x03" }) }
+    let _ = expect_refusal(400, "POST", "/api/untracked-downloads/${film.text("id")}", "{do: file, units: [999999]}")
     let _ = post("/api/untracked-downloads/${film.text("id")}", "{do: file, units: [${unit(a, "").text("id")}]}")
     let _ = post("/api/untracked-downloads/${show.text("id")}", "{do: file, units: [${unit(b, "2x03").text("id")}]}")
     let _ = ready(a, "")
     let _ = ready(b, "2x03")
     assert "${on_disk(films())}" == "[Slow Thunder (2013)/Slow Thunder (2013) - 1080p.mkv]"
     assert on_disk(tv()).len() == 1
-    never("anything more to come of it", 3) { => downloads().len("now") > 0 || untracked_downloads().len() > 0 }
+    assert_never("anything more to come of it", 3) { => downloads().len("now") > 0 || untracked_downloads().len() > 0 }
 } }
 
 @tag("program") test "everything gone from the client at once is one question" { provide { TestEnv.Set } {
     fetching_with(Household { seconds: 600 })
     let (a, b) = (ask_for("copperwing"), ask_for("slow-thunder"))
-    let _ = eventually("both to be at SABnzbd", 20) { => Usenet.queue() == 2 }
+    let _ = expect_eventually("both to be at SABnzbd", 20) { => Usenet.queue() == 2 }
     tell_sabnzbd("mode=queue&name=delete&value=all")
     // They are missed one after the other, and asked about as one.
-    let q = eventually("one question about both", 60) { => get("/api/questions").those("questions", "count=2") }
+    let q = expect_eventually("one question about both", 60) { => get("/api/questions").those("questions", "count=2") }
     assert "${q.map({ x => x.show("kind | count | name") })}" == "[downloads | 2 | SABnzbd]"
     assert said_of_film(a) == "Download missing from SABnzbd"
     // Nothing is fetched in their place before somebody says so.
@@ -167,24 +167,24 @@ test "videos gone at once are one question too" { provide { TestEnv.Set } {
     for _ in 0..6 {
         advance_clock("1d")
         let _ = post("/api/recognition", "{do: go}")
-        never("anything to be fetched in their place", 1) { => downloads().all("now") }
+        assert_never("anything to be fetched in their place", 1) { => downloads().all("now") }
     }
-    let q = eventually("a question about them", 30) { => get("/api/questions").those("questions", "kind=files") }
+    let q = expect_eventually("a question about them", 30) { => get("/api/questions").those("questions", "kind=files") }
     assert q[0].num("count") == 2
     assert q[0].len("files") == 2
     assert downloads().len("now") == 0
     let _ = post("/api/questions/${q[0].text("id")}", "{removed: true}")
     assert "${get("/api/questions").rows("questions", "kind | count")}" == "[]"
-    let _ = refused(404, "POST", "/api/questions/${q[0].text("id")}", "{removed: true}")
+    let _ = expect_refusal(404, "POST", "/api/questions/${q[0].text("id")}", "{removed: true}")
 } }
 
 test "a client that is disconnected leaves nothing hanging" { provide { TestEnv.Set } {
     fetching_with(Household { seconds: 600 })
     let id = ask_for("copperwing")
-    let _ = eventually("it to be on its way", 20) { => status_of_film(id) == "fetching" }
+    let _ = expect_eventually("it to be on its way", 20) { => status_of_film(id) == "fetching" }
     let _ = delete("/api/connections/${id_of("sabnzbd")}")
-    let _ = eventually("its download to end", 20) { => downloads().len("now") == 0 }
-    let _ = eventually("it to say what is missing", 20) { => status_of_film(id) == "wanted" && said_of_film(id).contains("No downloader") }
+    let _ = expect_eventually("its download to end", 20) { => downloads().len("now") == 0 }
+    let _ = expect_eventually("it to say what is missing", 20) { => status_of_film(id) == "wanted" && said_of_film(id).contains("No downloader") }
     Usenet.takes(1)
     let _ = connect("sabnzbd", "{}")
     let _ = ready(id, "")
@@ -203,32 +203,32 @@ test "a client that is disconnected leaves nothing hanging" { provide { TestEnv.
     fetched_by_hand("copperwing", "Copperwing.2025.2160p.WEB-DL.H.265-THEIRS", "{}")
     let film = ask_for("copperwing")
     let have = ready(film, "").text("id")
-    let here = eventually("the copy that is here to be among the offers", 20) { => offers_that_were_judged(have, "here") }
+    let here = expect_eventually("the copy that is here to be among the offers", 20) { => offers_that_were_judged(have, "here") }
     let name = here[0].text("name")
     let _ = new_post("copperwing", name.replace(".1080p", ".REPACK2.1080p"), "{group: ${last_of(name.split("-"))}, bytes: 6000000000}")
     advance_clock("4h")
     let (lost, _) = (ask_for("gravelmouth"), ask_for("halvorsens-hage"))
     let _ = ask_for("slow-thunder")
-    let _ = eventually("questions of two kinds", 60) { => question_about("password").is("id") && question_about("episode").is("id") }
+    let _ = expect_eventually("questions of two kinds", 60) { => question_about("password").is("id") && question_about("episode").is("id") }
     let password = question_about("password").text("id")
     let episode = question_about("episode")
-    let _ = eventually("an untracked download", 20) { => untracked_downloads() }
+    let _ = expect_eventually("an untracked download", 20) { => untracked_downloads() }
     let untracked = untracked_downloads()[0].text("id")
-    let better = eventually("a better copy", 20) { => get("/api/suggestions").all("suggestions") }
+    let better = expect_eventually("a better copy", 20) { => get("/api/suggestions").all("suggestions") }
     // Every upload of one of them is dead, and each has its turn.
-    let _ = eventually_every(300, "every copy of Gravelmouth to be rejected", 90) { => said_with(lost, "all rejected") }
+    let _ = expect_eventually_every(300, "every copy of Gravelmouth to be rejected", 90) { => said_with(lost, "all rejected") }
     assert status_of_film(lost) == "wanted"
     // Accepting the upgrade queues a download asynchronously. Give each reviewed
     // choice its own film so another choice cannot change what was reviewed.
     let replace = ready(ask_for("seven-umbrellas"), "").text("id")
-    let _ = eventually("the first copy to be filed", 20) { => offers_judged(replace, "here") }
+    let _ = expect_eventually("the first copy to be filed", 20) { => offers_judged(replace, "here") }
     let _ = ask_for_with("marrow-and-tin", "{monitor: none}")
-    let manual = eventually("the unmonitored film to be known", 20) { => title("Marrow & Tin").text("unit/id") }
+    let manual = expect_eventually("the unmonitored film to be known", 20) { => title("Marrow & Tin").text("unit/id") }
     let offer = first_refused_offer(manual)
     // Keep this film in progress without slowing the downloads ahead of it.
     posts_of("button-museum", "{trouble: slow}")
     let coming = ask_for("button-museum")
-    let active = eventually("the new film to start downloading", 60) { => orders_with_bytes(coming) }[0].text("id")
+    let active = expect_eventually("the new film to start downloading", 60) { => orders_with_bytes(coming) }[0].text("id")
     assert downloads().those("next", "title/id=$lost").len() > 0
     let real: Vec<(str, str)> = [
         ("3100", manual), ("f1b", offer), ("/units/1213/", "/units/$replace/")
@@ -260,9 +260,9 @@ test "a client that is disconnected leaves nothing hanging" { provide { TestEnv.
     }
     assert seen > 10
 } }
-fn offers_that_were_judged(unit: str, verdict: str) -> Vec<Json> needs { Effects } { get("/api/units/$unit/offers").those("offers", "verdict=$verdict") }
-fn first_refused_offer(unit: str) -> str needs { Effects } { eventually("an offer that arrtery would not take", 20) { => offers_that_were_judged(unit, "no") }[0].text("id") }
-fn question_about(kind: str) -> Json needs { Effects } { questions().find({ q => q.text("kind") == kind }) ?? json("{id: null}") }
-fn orders_with_bytes(title: i64) -> Vec<Json> needs { Effects } {
+priv fn offers_that_were_judged(unit: str, verdict: str) -> Vec<Json> needs { Effects } { get("/api/units/$unit/offers").those("offers", "verdict=$verdict") }
+priv fn first_refused_offer(unit: str) -> str needs { Effects } { expect_eventually("an offer that arrtery would not take", 20) { => offers_that_were_judged(unit, "no") }[0].text("id") }
+priv fn question_about(kind: str) -> Json needs { Effects } { questions().find({ q => q.text("kind") == kind }) ?? json("{id: null}") }
+priv fn orders_with_bytes(title: i64) -> Vec<Json> needs { Effects } {
     downloads().those("now", "title/id=$title").filter({ d => d.is("got") })
 }

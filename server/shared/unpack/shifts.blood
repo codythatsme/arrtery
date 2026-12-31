@@ -1,12 +1,12 @@
 /// What RAR does to some data before it packs it, turned back: addresses in programs, pictures and sound.
 namespace unpack
 
-@derive(Copy, Eq) enum Shift { Delta, Calls, CallsAndJumps, Arm, Picture, Sound }
+@derive(Copy, Eq) pub enum Shift { Delta, Calls, CallsAndJumps, Arm, Picture, Sound }
 /// `n` bytes from `from` on (counted from the beginning of all that was unpacked) are to be turned back.
-@derive(Copy) struct Filter { how: Shift, from: u64, n: u64, lanes: u64 = 0, second: u64 = 0 }
+@derive(Copy) pub struct Filter { pub how: Shift, pub from: u64, pub n: u64, pub lanes: u64 = 0, pub second: u64 = 0 }
 
 /// `at` is where in the file `b` begins.
-@overflow(wrap) fn Filter.undo(x: Filter, move b: Vec<u8>, at: u64) -> Option<Vec<u8>> {
+@overflow(wrap) pub fn Filter.undo(x: Filter, move b: Vec<u8>, at: u64) -> Option<Vec<u8>> {
     let n = b.len()
     match x.how {
         .Delta => {
@@ -58,7 +58,7 @@ namespace unpack
             if n < 3 || wide > n || shift > 2 || wide < 3 { return .None }
             let out: Vec<u8> = Vec.filled(n, 0)
             let from: u64 = 0
-            for c in 0..3u64 {
+            for c in 0..3 {
                 let (last, i) = (0i64, c)
                 while i < n {
                     let guess = last
@@ -81,20 +81,20 @@ namespace unpack
     }
 }
 /// Whichever of the three is nearest to where the line through them would go on.
-fn near(left: i64, up: i64, corner: i64) -> i64 {
+priv fn near(left: i64, up: i64, corner: i64) -> i64 {
     let (a, b, c) = (apart(up, corner), apart(left, corner), apart(up + left, corner * 2))
     if a <= b && a <= c { left } else if b <= c { up } else { corner }
 }
-fn apart(a: i64, b: i64) -> i64 { if a > b { a - b } else { b - a } }
+priv fn apart(a: i64, b: i64) -> i64 { if a > b { a - b } else { b - a } }
 
 /// Each channel is guessed from the last four of its own, with weights that move by one towards what would have been better.
-@overflow(wrap) fn sound(b: [u8], lanes: u64) -> Vec<u8> {
+@overflow(wrap) priv fn sound(b: [u8], lanes: u64) -> Vec<u8> {
     let n = b.len
     let out: Vec<u8> = Vec.filled(n, 0)
     let from: u64 = 0
     for lane in 0..lanes {
         if lane >= n { break }
-        let (d0, d1, d2, w0, w1, w2) = (0i64, 0i64, 0i64, 0i64, 0i64, 0i64)
+        let (d0, d1, d2, w0, w1, w2): (i64, i64, i64, i64, i64, i64) = (0, 0, 0, 0, 0, 0)
         let wrong: [i64; 7] = [0; 7]
         let (last, step, count, i) = (0i64, 0i64, 0u64, lane)
         while i < n {
@@ -118,7 +118,7 @@ fn apart(a: i64, b: i64) -> i64 { if a > b { a - b } else { b - a } }
             out[i] = is_now.to_u8()
             if count & 31 == 0 {
                 let best: u64 = 0
-                for k in 1..7u64 { if wrong[k] < wrong[best] { best = k } }
+                for k in 1..7 { if wrong[k] < wrong[best] { best = k } }
                 wrong = [0; 7]
                 match best {
                     1 => if w0 >= -16 { w0 -= 1 }
@@ -136,10 +136,10 @@ fn apart(a: i64, b: i64) -> i64 { if a > b { a - b } else { b - a } }
     }
     out
 }
-fn signed(b: u8) -> i64 { if b < 128 { b.to_i64() } else { b.to_i64() - 256 } }
+priv fn signed(b: u8) -> i64 { if b < 128 { b.to_i64() } else { b.to_i64() - 256 } }
 
 /// Passes on what is ready, and turns back what a filter asks for once all of it is there.
-fn send_filtered(mut x: Window, mut filters: Vec<Filter>, start: u64, mut d: Drain, mut w: Work, at_end: bool, name: str) -> () needs { Folder } fails { Trouble } {
+priv fn send_filtered(mut x: Window, mut filters: Vec<Filter>, start: u64, mut d: Drain, mut w: Work, at_end: bool, name: str) -> () needs { digest.C, Folder } fails { Trouble } {
     loop {
         if filters.is_empty() { return x.send(mut d, mut w)? }
         let one = filters[0]
@@ -157,7 +157,7 @@ fn send_filtered(mut x: Window, mut filters: Vec<Filter>, start: u64, mut d: Dra
         let b = x.copy_of(one.n)
         while !filters.is_empty() && filters[0].from == one.from && filters[0].n == one.n {
             let how = filters[0]
-            let Some(better) = how.undo(move b, one.from - start) else { fail damaged("Damaged data", name) }
+            let .Some(better) = how.undo(move b, one.from - start) else { fail damaged("Damaged data", name) }
             b = better
             let _ = filters.remove_copy(0) ?? how
         }
@@ -166,7 +166,7 @@ fn send_filtered(mut x: Window, mut filters: Vec<Filter>, start: u64, mut d: Dra
     }
 }
 /// The next `n` bytes to be passed on, in one piece.
-fn Window.copy_of(x: Window, n: u64) -> Vec<u8> {
+pub fn Window.copy_of(x: Window, n: u64) -> Vec<u8> {
     let back = x.total - x.sent
     let from = if x.at >= back { x.at - back } else { x.at + x.buf.len() - back }
     let first = least(n, x.buf.len() - from)
@@ -174,12 +174,12 @@ fn Window.copy_of(x: Window, n: u64) -> Vec<u8> {
     if first < n { out.append_copy(x.buf.slice(0, n - first)) }
     out
 }
-fn Window.send_to(mut x: Window, end: u64, mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+pub fn Window.send_to(mut x: Window, end: u64, mut d: Drain, mut w: Work) -> () needs { digest.C, Folder } fails { Trouble } {
     let b = x.copy_of(end - x.sent)
     d.take(mut w, b)?
     x.sent = end
 }
 /// How far to go: to where the first filter begins, and once all before it is passed on, to where it ends.
-fn filtered_goal(x: Window, filters: Vec<Filter>) -> u64 {
+priv fn filtered_goal(x: Window, filters: Vec<Filter>) -> u64 {
     if filters.get_view(0) is .Some(k) { if k.from <= x.sent { k.from + k.n } else { least(k.from, x.goal()) } } else { x.goal() }
 }

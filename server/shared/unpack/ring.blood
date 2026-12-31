@@ -1,55 +1,65 @@
 /// The passwords there are, which of them fits, and the keys that were made of them, because making one takes a while.
 namespace unpack
 
-@derive(Copy, Eq) enum Way { Rar4, Rar5 { rounds: u64 }, Seven { rounds: u64 }, Zip { size: u64 } }
-struct Cut { of: u64, way: Way, salt: Vec<u8>, secret: Secret }
-struct Ring {
-    words: Vec<str>
-    now: u64 = 0                      // the one that is tried, or fits
-    fits: bool = false                // something has shown that it does
-    cut: Vec<Cut> = []
+@derive(Copy, Eq) pub enum Way { Rar4, Rar5 { rounds: u64 }, Seven { rounds: u64 }, Zip { size: u64 } }
+pub struct Cut { pub of: u64, pub way: Way, pub salt: Vec<u8>, pub secret: Secret }
+pub struct Ring {
+    pub words: Vec<str>
+    pub now: u64 = 0                      // the one that is tried, or fits
+    pub fits: bool = false                // something has shown that it does
+    pub cut: Vec<Cut> = []
 }
-fn Ring.new(words: Vec<str>, fits: Option<u64>) -> Ring {
+pub fn Ring.new(words: Vec<str>, fits: Option<u64>) -> Ring {
     let known = if fits is .Some(i) { i < words.len() } else { false }
     Ring { words: words.clone(), now: if known { fits ?? 0 } else { 0 }, fits: known }
 }
-fn Ring.any(r: Ring) -> bool { r.now < r.words.len() }
+pub fn Ring.any(r: Ring) -> bool { r.now < r.words.len() }
 /// On to the next one. False when that was the last, or when this one is known to fit.
-fn Ring.next(mut r: Ring) -> bool {
+pub fn Ring.next(mut r: Ring) -> bool {
     if r.fits || r.now + 1 >= r.words.len() { return false }
     r.now += 1
     true
 }
-fn Ring.secret(mut r: Ring, way: Way, salt: [u8]) -> Secret needs { Folder } fails { Trouble } {
+pub fn Ring.secret(mut r: Ring, way: Way, salt: [u8]) -> Secret needs { digest.C, Folder } fails { Trouble } {
     if !r.any() { fail no_password() }
     for c in r.cut { if c.of == r.now && c.way == way && c.salt.view_of() == salt { return c.secret.clone() } }
-    let word = r.words[r.now].clone()
-    let rounds = match way { .Rar4 => 18, .Rar5 { rounds } => rounds, .Seven { rounds } => if rounds == 0x3F { 0 } else { rounds }, .Zip { .. } => 12 }
+    let word = r.words[r.now]
+    let rounds = match way { .Rar4 => 18, .Rar5 { rounds } => rounds, .Seven { rounds } => if rounds == 0x3F { 0 } else { rounds }, .Zip => 12 }
     if rounds > MOST_ROUNDS { fail unsafely("Encryption too slow to open") }
     // Each file may have a lock of its own, and each password has to be tried at it.
     Folder.toil(1 << rounds)?
     let secret = match way {
         .Rar4 => secret_of_rar4(word, salt)
-        .Rar5 { rounds } => secret_of_rar5(word, salt, rounds)
+        .Rar5 { rounds } => secret_of_rar5(word, salt, rounds)?
         .Seven { rounds } => secret_of_7z(word, salt, rounds)
-        .Zip { size } => secret_of_zip(word, salt, size)
+        .Zip { size } => secret_of_zip(word, salt, size)?
     }
-    if r.cut.len() >= 64 { r.cut.clear() }
+    if r.cut.len() >= 64 { r.clear_keys() }
     r.cut.push(Cut { of: r.now, way, salt: salt.to_vec(), secret: secret.clone() })
     secret
 }
 /// The key with which `check` agrees. None of them does: `Locked`.
-fn Ring.checked(mut r: Ring, way: Way, salt: [u8], check: [u8]) -> Secret needs { Folder } fails { Trouble } {
+pub fn Ring.checked(mut r: Ring, way: Way, salt: [u8], check: [u8]) -> Secret needs { digest.C, Folder } fails { Trouble } {
     loop {
         let s = r.secret(way, salt)?
-        if s.check.view_of() == check {
+        if digest.equal(s.check, check) {
             r.fits = true
             return s
         }
+        s.wipe()
         // One that fitted something else in here may still not fit this.
         r.fits = false
         if !r.next() { fail wrong_password() }
     }
 }
-fn no_password() -> Trouble { Trouble { what: .Locked, said: "A password is required to unpack this download." } }
-fn wrong_password() -> Trouble { Trouble { what: .Locked, said: "Wrong password" } }
+priv fn no_password() -> Trouble { Trouble { what: .Locked, said: "A password is required to unpack this download." } }
+priv fn wrong_password() -> Trouble { Trouble { what: .Locked, said: "Wrong password" } }
+
+pub fn Ring.clear_keys(mut r: Ring) {
+    for cut in mut r.cut { cut.secret.wipe() }
+    r.cut.clear()
+}
+pub fn Ring.wipe(mut r: Ring) {
+    r.clear_keys()
+    for word in mut r.words { std.text.zeroize(mut word) }
+}

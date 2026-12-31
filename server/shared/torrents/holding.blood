@@ -8,20 +8,20 @@ namespace torrents
 
 /// One torrent as its program has it.
 pub struct Held {
-    hash: str
-    name: str
-    folder: str                           // what it was put into, as the program calls it
-    downloads: Vec<str>                      // whoever still wants it: `downloads_in` its tags
-    state: arrtery.State
-    got: u64 = 0
-    bytes: u64 = 0
-    whole: bool = false                   // all that is wanted of it is there
-    enough: bool = false                  // as much was shared as somebody meant to
-    stopped: bool = false                 // it does not touch its files any more
-    may_go_on: bool = false               // it stopped over something on our side that may have passed
+    pub hash: str
+    pub name: str
+    pub folder: str                           // what it was put into, as the program calls it
+    pub downloads: Vec<str>                      // whoever still wants it: `downloads_in` its tags
+    pub state: arrtery.State
+    pub got: u64 = 0
+    pub bytes: u64 = 0
+    pub whole: bool = false                   // all that is wanted of it is there
+    pub enough: bool = false                  // as much was shared as somebody meant to
+    pub stopped: bool = false                 // it does not touch its files any more
+    pub may_go_on: bool = false               // it stopped over something on our side that may have passed
 }
 /// Shared for long enough, and at rest: whatever is in it can be taken away.
-fn Held.is_over(h: Held) -> bool { h.whole && h.enough && h.stopped }
+pub fn Held.is_over(h: Held) -> bool { h.whole && h.enough && h.stopped }
 
 /// What the program is to do.
 @derive(Eq, Show) pub enum Step {
@@ -36,7 +36,7 @@ fn Held.is_over(h: Held) -> bool { h.whole && h.enough && h.stopped }
 
 // ---- whose it is
 
-fn is_id(s: str) -> bool { !s.is_empty() && s.len() <= 40 && std.text.skip_bytes(s, 0, { b => (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' }) == s.len() }
+priv fn is_id(s: str) -> bool { !s.is_empty() && s.len() <= 40 && std.text.skip_bytes(s, 0, { b => (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' }) == s.len() }
 /// "[k3-17]" among other tags.
 pub fn downloads_in(tags: Vec<str>) -> Vec<str> {
     let out: Vec<str> = []
@@ -51,7 +51,7 @@ pub fn downloads_in(tags: Vec<str>) -> Vec<str> {
 pub fn tag_of(download: str) -> str { "[$download]" }
 
 /// The rest of 255 bytes is for whatever a program puts behind it.
-const LONGEST: u64 = 160
+priv const LONGEST: u64 = 160
 /// "Harbour Lights S01E02.[k3-17]": a folder for one download, without anything that some disk does not take.
 pub fn folder_name(title: str, download: str) -> str {
     let out = ""
@@ -66,7 +66,7 @@ pub fn folder_name(title: str, download: str) -> str {
 }
 /// Whether arrtery made this folder for a torrent, and this arrtery: `me` tells one from another. A person may have moved
 /// a torrent somewhere else. Then it is theirs.
-pub fn is_own(folder: str, me: str) -> bool {
+priv fn is_own(folder: str, me: str) -> bool {
     let name = arrtery.last_of(without_end(folder))
     let at = name.rfind(".[") ?? return false
     let id: str = name[at + 2..].clone()
@@ -74,7 +74,11 @@ pub fn is_own(folder: str, me: str) -> bool {
     id = arrtery.cut(id, 0, id.len() - 1)
     is_id(id) && (me == "" || (id.starts_with("$me-") && std.text.skip_bytes(id, me.len() + 1, { b => b >= '0' && b <= '9' }) == id.len() && id.len() > me.len() + 1))
 }
-fn without_end(path: str) -> str { let p = path.clone(); while p.len() > 1 && (p.ends_with("/") || p.ends_with("\\")) { p = arrtery.cut(p, 0, p.len() - 1) }; p }
+priv fn without_end(path: str) -> str {
+    let p = path.clone()
+    while p.len() > 1 && (p.ends_with("/") || p.ends_with("\\")) { p = arrtery.cut(p, 0, p.len() - 1) }
+    p
+}
 
 // ---- what is to be done
 
@@ -88,7 +92,7 @@ pub fn Held.rights(h: Held, download: str, me: str) -> Rights { if !is_own(h.fol
 
 /// Makes a download true. `there`: the same torrent, when the program has it already.
 pub fn to_put(there: Option<Held>, download: str, me: str) -> Vec<Step> {
-    let .Some(h) = there else { return [Step.Add] }
+    let .Some(h) = there else { return [.Add] }
     let out: Vec<Step> = []
     if !h.downloads.contains(download) { out.push(.Tag { hash: h.hash.clone() }) }
     if h.rights(download, me) != .Nothing {
@@ -121,7 +125,7 @@ pub fn to_tidy(all: Vec<Held>, me: str) -> Vec<Step> {
 
 /// Everything there is, by who asked for it. What a person added is theirs whoever else wants it. What is only being
 /// shared for others is over as far as anybody here is concerned.
-pub fn jobs_of(all: Vec<Held>, me: str) -> Vec<arrtery.Job> {
+priv fn jobs_of(all: Vec<Held>, me: str) -> Vec<arrtery.Job> {
     let out: Vec<arrtery.Job> = []
     for h in all {
         let ids = h.downloads.clone()
@@ -136,16 +140,16 @@ pub fn held_for(all: Vec<Held>, id: str) -> Option<Held> {
     all.find({ h => h.downloads.contains(id) || h.hash == id })
 }
 /// So many it is given at once. Whatever waits for somebody, or for others to come back, is in nobody's way.
-const ROOM: u64 = 8
+priv const ROOM: u64 = 8
 pub fn room_left(all: Vec<Held>) -> u64 {
-    let busy = all.count({ h => !h.downloads.is_empty() && (h.state is .Working { .. } || (h.state is .Waiting { on } && on.cause == .Turn)) })
-    ROOM - std.num.min(ROOM, busy)
+    let busy = all.count({ h => !h.downloads.is_empty() && (h.state is .Working || (h.state is .Waiting { on } && on.cause == .Turn)) })
+    ROOM.saturating_sub(busy)
 }
 
 // ---- its files
 
 /// One file as the program lists it, with the folders inside of the torrent.
-@derive(Eq, Show) pub struct Part { name: str, bytes: u64, whole: bool, wanted: bool = true }
+@derive(Eq, Show) pub struct Part { pub name: str, pub bytes: u64, pub whole: bool, pub wanted: bool = true }
 
 /// What can be done with the files now. `at`: where the program has them; empty while they are on their way from one folder
 /// to another. A folder that nobody here knows is a `Problem` once everything is there, and says so.
@@ -168,11 +172,10 @@ pub fn files_of(h: Held, parts: Vec<Part>, at: str, places: Places, me: str) -> 
 }
 
 /// Where the program's folders are for us. `top` is its folder for what it fetches, which may go by another name here.
-pub struct Places { config: arrtery.PartConfig, client: str, top: str = "" }
+pub struct Places { pub config: arrtery.PartConfig, pub client: str, pub top: str = "" }
 
-fn slashed(path: str) -> str {
-    let windows = path.starts_with("\\\\") || (path.len() > 2 && path.byte(1) == ':')
-    if windows { path.replace("\\", "/") } else { path.clone() }
+priv fn slashed(path: str) -> str {
+    arrtery.remote_path(path, .MixedDrive)
 }
 pub fn Places.find(p: Places, path: str) -> Option<arrtery.Place> {
     let theirs = slashed(path)
@@ -185,7 +188,7 @@ pub fn Places.find(p: Places, path: str) -> Option<arrtery.Place> {
 pub fn Places.folder(p: Places, path: str) -> Option<arrtery.Place> {
     if path == "" { return .None }
     let inside = p.find("${without_end(slashed(path))}/x")?
-    .Some(arrtery.Place { root: inside.root.clone(), path: arrtery.cut(inside.path, 0, inside.path.len() - std.num.min(inside.path.len(), 2)) })
+    .Some(arrtery.Place { root: inside.root.clone(), path: arrtery.cut(inside.path, 0, inside.path.len().saturating_sub(2)) })
 }
 /// The question about it, for the form.
 pub fn folder_setting(client: str) -> arrtery.Setting {

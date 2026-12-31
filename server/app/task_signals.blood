@@ -3,9 +3,9 @@
 namespace app
 
 /// What the tasks that look for things and fetch them share with each other and with the requests that ask about them.
-pub bundle Fetching = { TaskSignals, DownloaderStates, SourceQueues, OfferCache, DryRun }
+priv bundle Fetching = { TaskSignals, DownloaderStates, SourceQueues, OfferCache, DryRun }
 
-pub shareable service TaskSignals {
+priv shareable service TaskSignals {
     /// There is something to do for this one now. When nobody waits under that name, the next who does goes on at once.
     fn wake(who: str)
     /// Something changed that may be about anybody.
@@ -20,7 +20,7 @@ pub shareable service TaskSignals {
 
 /// More than anybody has connections and questions at once. Whoever comes later shares the last one, and then somebody
 /// may be woken for nothing.
-const SEATS: u64 = 96
+priv const SEATS: u64 = 96
 
 pub layer TaskSignals.Kept: TaskSignals {
     let bells: Vec<std.sync.Channel<bool>> = hang_bells()
@@ -34,8 +34,8 @@ pub layer TaskSignals.Kept: TaskSignals {
     fn open() -> bool { !bells[0].is_closed() }
     fn close() { for b in bells { b.close() } }
 }
-fn seat_of(names: std.sync.Mutex<Vec<str>>, who: str) -> u64 { names.with { mut n => take_seat(mut n, who) } }
-fn take_seat(mut names: Vec<str>, who: str) -> u64 {
+priv fn seat_of(names: std.sync.Mutex<Vec<str>>, who: str) -> u64 { names.with { mut n => take_seat(mut n, who) } }
+priv fn take_seat(mut names: Vec<str>, who: str) -> u64 {
     if names.find_index({ x => x == who }) is .Some(i) { return i }
     if names.find_index({ x => x == "" }) is .Some(free) {
         names[free] = who.clone()
@@ -45,11 +45,11 @@ fn take_seat(mut names: Vec<str>, who: str) -> u64 {
     names.push(who.clone())
     names.len() - 1
 }
-fn hang_bells() -> Vec<std.sync.Channel<bool>> {
+priv fn hang_bells() -> Vec<std.sync.Channel<bool>> {
     let all: Vec<std.sync.Channel<bool>> = Vec.new_linear<std.sync.Channel<bool>>()
     for _ in 0..SEATS { all.push_linear(wake_up()) }
     all
 }
-fn take_down(move all: Vec<std.sync.Channel<bool>>) { for b in move all { throw_away(move b) } }
-fn nobody_waits() -> std.sync.Mutex<Vec<str>> { std.sync.Mutex.new([]) }
-fn forget_names(move n: std.sync.Mutex<Vec<str>>) { let _ = std.sync.Mutex.into_inner(move n) }
+priv fn take_down(move all: Vec<std.sync.Channel<bool>>) { for b in move all { throw_away(move b) } }
+priv fn nobody_waits() -> std.sync.Mutex<Vec<str>> { std.sync.Mutex.new([]) }
+priv fn forget_names(move n: std.sync.Mutex<Vec<str>>) { let _ = std.sync.Mutex.into_inner(move n) }

@@ -2,10 +2,10 @@
 /// clearing up. Everything else that is tested leans on these.
 namespace tests
 
-const OFFICE_AT_TVMAZE: str = "/at/api.tvmaze.com/shows/900001"
+priv const OFFICE_AT_TVMAZE: str = "/at/api.tvmaze.com/shows/900001"
 
 /// What somebody hears within so many milliseconds: "an answer", "nothing", or that they "hung up".
-fn what_is_heard(path: str, ms: u64) -> str needs { Effects } {
+priv fn what_is_heard(path: str, ms: u64) -> str needs { Effects } {
     let line = TestEnv.dial(mock_port())
     say(line, request(mock_port(), Ask { path: path.clone() }), std.sys.Clock.now() + 1_000_000_000)
     let end = tick() + ms
@@ -20,10 +20,10 @@ fn what_is_heard(path: str, ms: u64) -> str needs { Effects } {
     heard
 }
 
-fn seconds_here() -> f64 needs { Effects } { std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0 }
+priv fn seconds_here() -> f64 needs { Effects } { std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0 }
 /// Time passes there between so many and so many times as fast as here. It does so in steps, and on a crowded machine one of
 /// them comes late, so there is more than one look.
-fn time_passes(from: f64, to: f64) needs { Effects } {
+priv fn time_passes(from: f64, to: f64) needs { Effects } {
     let seen: Vec<f64> = []
     for _ in 0..20 {
         let (began, at) = (tick(), mock("clock").float("now"))
@@ -107,7 +107,7 @@ test "a key that is refused looks different at each service" { provide { TestEnv
         ("/at/api.themoviedb.org/3/configuration?api_key=mock-tmdb-key", 401, "\"status_code\":7")
     ] {
         let a = visit(path)
-        if a.status != status || !a.text().contains(has) { wrong("$path is refused with ${a.shortly()}, not with $status $has") }
+        assert a.status == status && a.text().contains(has)
     }
 } }
 
@@ -128,7 +128,7 @@ test "everything that is asked is remembered, also what nobody has" { provide { 
     let end = std.sys.Clock.now() + 10_000_000_000
     say(line, std.bytes.of_str("POST /hook/chunked HTTP/1.1\r\nHost: mock\r\nTransfer-Encoding: chunked\r\n\r\n4\r\none \r\n"), end)
     say(line, std.bytes.of_str("3\r\ntwo\r\n0\r\n\r\n"), end)
-    let _ = eventually("the body in two pieces", 10) { => asked("hook", "chunked") }
+    let _ = expect_eventually("the body in two pieces", 10) { => asked("hook", "chunked") }
     assert asked("hook", "chunked")[0].text("body") == "one two"
     TestEnv.hang_up(line)
 } }
@@ -155,17 +155,17 @@ test "the mock server writes in its own folder only, and says what it does not u
 // ---- as a program
 
 /// Begins one more mock server, called `name` here, that has to find a folder by itself below `temp`. Answers its number.
-fn start_own_mock(name: str, temp: str, flags: [str]) -> u32 needs { Effects } {
+priv fn start_own_mock(name: str, temp: str, flags: [str]) -> u32 needs { Effects } {
     let c = std.sys.command("node")
     // It ends with this test, whatever becomes of that. Flags may name another friend.
     c.args = ["${root()}/tools/mock/main.ts", "--port", "0", "--with", "${std.sys.Process.pid()}"]
     for f in flags { c.args.push(f.clone()) }
     c.env = .Some(["TMPDIR=$temp", "PATH=${std.sys.Env.var("PATH") ?? ""}"])
     let pid = TestEnv.begin(name, c, "${folder()}/$name.log")
-    let _ = eventually("$name to say where it is", 20) { => exists("${folder()}/$name.log") && read_text("${folder()}/$name.log").starts_with("mock http://") && read_text("${folder()}/$name.log").ends_with("\n") }
+    let _ = expect_eventually("$name to say where it is", 20) { => exists("${folder()}/$name.log") && read_text("${folder()}/$name.log").starts_with("mock http://") && read_text("${folder()}/$name.log").ends_with("\n") }
     pid
 }
-fn it_ends(name: str, secs: u64) -> i64 needs { Effects } {
+priv fn it_ends(name: str, secs: u64) -> i64 needs { Effects } {
     let end = tick() + secs * 1000 * slowly()
     loop {
         if TestEnv.over(name) is .Some(how) { return code_of(how) }
@@ -174,7 +174,7 @@ fn it_ends(name: str, secs: u64) -> i64 needs { Effects } {
         rest(10)
     }
 }
-fn signalled(pid: u32, signal: i32) needs { Effects } { std.sys.Process.kill(pid.to_u64(), signal) catch { _ => wrong("there is no process $pid") } }
+priv fn signalled(pid: u32, signal: i32) needs { Effects } { std.sys.Process.kill(pid.to_u64(), signal) catch { std.os.Errno { .. } => wrong("there is no process $pid") } }
 
 test "the mock server ends quietly while people hang up on it" { provide { TestEnv.Set } {
     make_folder("arrtery-e2e-")
@@ -192,7 +192,10 @@ test "the mock server ends quietly while people hang up on it" { provide { TestE
         // Several at a time, who are gone before they were answered.
         let lines: Vec<u64> = []
         for _ in 0..4 { lines.push(TestEnv.dial(port)) }
-        for line in lines { if line != 0 { say(line, std.bytes.of_str("GET /mock/ HTTP/1.1\r\nHost: mock\r\n\r\n"), std.sys.Clock.now() + 100_000_000); guests += 1 } }
+        for line in lines { if line != 0 {
+            say(line, std.bytes.of_str("GET /mock/ HTTP/1.1\r\nHost: mock\r\n\r\n"), std.sys.Clock.now() + 100_000_000)
+            guests += 1
+        } }
         rest(5)
         for line in lines { TestEnv.hang_up(line) }
     }
@@ -241,7 +244,7 @@ test "what a killed mock left is cleared away by the next, and one that runs kee
 
 /// Something that `ps` shows as arrtery, and does nothing. It is only on its way to being that for a moment, as after the
 /// start of a script.
-fn a_server_called(name: str) -> u32 needs { Effects } {
+priv fn a_server_called(name: str) -> u32 needs { Effects } {
     if !exists("${folder()}/arrtery") { link_to("/bin/sleep", "${folder()}/arrtery") }
     let c = std.sys.command("/bin/sh")
     c.args = ["-c", "sleep 0.2; exec \"$$IT\" 60"]
@@ -249,7 +252,7 @@ fn a_server_called(name: str) -> u32 needs { Effects } {
     TestEnv.begin(name, c, "/dev/null")
 }
 /// Tells another mock server than that of the test whom to look after.
-fn guarded_at(port: u16, body: str) -> Answer needs { Effects } { call(port, Ask { method: "POST", path: "/mock/guard", body: std.bytes.of_str(json(body).encode()) }) }
+priv fn guarded_at(port: u16, body: str) -> Answer needs { Effects } { call(port, Ask { method: "POST", path: "/mock/guard", body: std.bytes.of_str(json(body).encode()) }) }
 test "when a test is killed, the mock server ends its servers, clears its folder away and keeps what tells why" { provide { TestEnv.Set } {
     make_folder("arrtery-e2e-")
     // Stands for the test. A shell of its own, so that nothing else ends with it.

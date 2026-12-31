@@ -2,26 +2,26 @@
 namespace store
 
 /// What another list said of a show. No facts: it does not know it.
-pub struct SecondListing { catalogue: str, facts: Option<arrtery.Facts> }
+pub struct SecondListing { pub catalogue: str, pub facts: Option<arrtery.Facts> }
 
 /// It is asked again whenever the one in charge is. This is for those that it does not know, or not well enough.
-const UNKNOWN_FOR: u64 = 30 * 86_400
+priv const UNKNOWN_FOR: u64 = 30 * 86_400
 /// Nothing that TMDB says may be kept for longer than half a year without being asked for again.
-const KNOWN_FOR: u64 = 150 * 86_400
-const FAILED_FOR: u64 = 3_600
+priv const KNOWN_FOR: u64 = 150 * 86_400
+priv const FAILED_FOR: u64 = 3_600
 
-fn keep_second_in(mut tx: native.Tx, title: core.TitleId, s: SecondListing, now: u64) needs { native.Db } fails { native.DbError } {
+priv fn keep_second_in(mut tx: native.Tx, title: core.TitleId, s: SecondListing, now: u64) needs { native.Db } fails { native.DbError } {
     let id = title.n
     if tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = $id")? == 0 { return }
     let counting = core.ListNumbering {}
     if s.facts is .Some(f) { counting = core.count_by(s.catalogue, units_to_join(mut tx, id)?, f.episodes, (now / 86_400).to_i64()) }
     let rows: Vec<CountedSpot> = []
     for x in counting.spots {
-        let by = if x.number.by is .Running { .. } { "absolute" } else { "aired" }
+        let by = if x.number.by is .Running { "absolute" } else { "aired" }
         rows.push(CountedSpot { by, season: x.number.season, episode: x.number.episode, unit: if x.unit is .Some(u) { .Some(u.n) } else { .None }, name: x.name.clone(), airs: x.airs.clone(), minutes: x.minutes, apart: x.apart })
     }
     // A list that says the same is worth knowing, and not worth twenty thousand rows. Specials that ours does not have are no other count.
-    let ours: Map<str, u64> = Map.new()
+    let ours: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for r in tx.rows<OwnSpot>(sql"SELECT n.by, n.season, n.episode, n.unit FROM number n JOIN title t ON t.id = n.title AND t.lead = n.catalogue WHERE n.title = $id")? { ours.insert("${r.by} ${r.season}x${r.episode}", r.unit) }
     if rows.all({ r => if r.unit is .Some(u) { ours.get_cloned("${r.by} ${r.season}x${r.episode}") == .Some(u) } else { r.season == 0 && !ours.contains("${r.by} ${r.season}x${r.episode}") } }) { rows.clear() }
     let had = tx.rows<CountedSpot>(sql"SELECT by, season, episode, unit, name, airs, minutes, apart FROM second_number WHERE title = $id AND catalogue = ${s.catalogue} ORDER BY by, season, episode")?
@@ -45,12 +45,12 @@ fn keep_second_in(mut tx: native.Tx, title: core.TitleId, s: SecondListing, now:
     let due = now + if counting.believed { KNOWN_FOR } else { UNKNOWN_FOR }
     let _ = tx.run(sql"INSERT INTO second_listing(title, catalogue, asked, due, believed) VALUES ($id, ${s.catalogue}, $now, $due, ${counting.believed}) ON CONFLICT(title) DO UPDATE SET catalogue = excluded.catalogue, asked = excluded.asked, due = excluded.due, believed = excluded.believed")?
 }
-@derive(sql.Row) struct OwnSpot { by: str, season: u32, episode: u32, unit: u64 }
-@derive(Eq, Show, sql.Row) struct CountedSpot { by: str, season: u32, episode: u32, unit: Option<u64>, name: str, airs: str, minutes: u32, apart: bool }
-fn CountedSpot.place(c: CountedSpot) -> u64 { (if c.by == "aired" { 0u64 } else { 1 << 62 }) + (c.season.to_u64() << 28) + std.num.min(c.episode.to_u64(), (1 << 28) - 1) }
+@derive(sql.Row) priv struct OwnSpot { priv by: str, priv season: u32, priv episode: u32, priv unit: u64 }
+@derive(Eq, Show, sql.Row) priv struct CountedSpot { priv by: str, priv season: u32, priv episode: u32, priv unit: Option<u64>, priv name: str, priv airs: str, priv minutes: u32, priv apart: bool }
+priv fn CountedSpot.place(c: CountedSpot) -> u64 { (if c.by == "aired" { 0 } else { 1 << 62 }) + (c.season.to_u64() << 28) + std.num.min(c.episode.to_u64(), (1 << 28) - 1) }
 
 /// The units with the numbers people see, and with every number that anybody outside has for them.
-fn units_to_join(mut tx: native.Tx, id: u64) -> Vec<core.Counted> needs { native.Db } fails { native.DbError } {
+priv fn units_to_join(mut tx: native.Tx, id: u64) -> Vec<core.Counted> needs { native.Db } fails { native.DbError } {
     // One that no list has is no episode of ours that the other could have as well. Its video is looked at again once a list has it.
     let alone = tx.column<u64>(sql"SELECT id FROM unit WHERE title = $id AND unlisted = 1")?
     let out = counted_units(mut tx, id, "\u{1}")?.filter({ k => !alone.contains(k.unit.n) })
@@ -82,10 +82,10 @@ pub fn due_seconds(now: u64, most: u64) -> Vec<Due> needs { native.Db } fails { 
     out
 }
 
-@derive(sql.Row) struct SecondRow { title: u64 }
-@derive(sql.Row) struct CountedRowOf { title: u64, catalogue: str, by: str, season: u32, episode: u32, unit: Option<u64>, name: str }
+@derive(Copy, sql.Row) priv struct SecondRow { priv title: u64 }
+@derive(sql.Row) priv struct CountedRowOf { priv title: u64, priv catalogue: str, priv by: str, priv season: u32, priv episode: u32, priv unit: Option<u64>, priv name: str }
 /// `place`: where each unit is in `out`.
-fn read_counts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, place: Map<u64, (u64, u64)>, mut out: Vec<TitleRecord>) needs { native.Db } fails { native.DbError } {
+priv fn read_counts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, place: Map<u64, (u64, u64)>, mut out: Vec<TitleRecord>) needs { native.Db } fails { native.DbError } {
     for r in tx.rows<SecondRow>(sql"SELECT title FROM second_listing WHERE believed = 1 AND ${among(sql"title", which)}")? { if at.get_cloned(r.title) is .Some(i) { out[i].title.lists = 2 } }
     for r in tx.rows<CountedRowOf>(sql"SELECT title, catalogue, by, season, episode, unit, name FROM second_number WHERE ${among(sql"title", which)}")? {
         let i = at.get_cloned(r.title) ?? continue
@@ -102,7 +102,7 @@ fn read_counts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, place: Map<u6
     // A number that nothing of ours has cannot be taken for something of ours.
     for i in 0..out.len() {
         if out[i].title.strange.is_empty() { continue }
-        let ours: Set<str> = Set.new()
+        let ours: std.BTreeSet<str> = std.BTreeSet.new()
         for u in out[i].units { for n in u.numbers { let _ = ours.insert("${n.season}x${n.episode}") } }
         let known = out[i].title.strange.filter({ n => ours.contains("${n.season}x${n.episode}") })
         out[i].title.strange = known
@@ -111,7 +111,7 @@ fn read_counts(mut tx: native.Tx, which: Which, at: Map<u64, u64>, place: Map<u6
 
 // ---- how the makers of posts count
 
-@derive(sql.Row) struct HeardRow { crew: str, season: u32, ways: str }
+@derive(sql.Row) priv struct HeardRow { priv crew: str, priv season: u32, priv ways: str }
 pub fn ways_heard(title: core.TitleId) -> Vec<core.Heard> needs { native.Db } fails { native.DbError } {
     native.rows<HeardRow>(sql"SELECT crew, season, ways FROM season_numbering WHERE title = ${title.n} ORDER BY crew, season")?.map({ r => core.Heard { crew: r.crew.clone(), season: r.season, ways: if r.ways == "" { [] } else { r.ways.split(",") } } })
 }

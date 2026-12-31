@@ -3,9 +3,9 @@
 namespace transmission
 
 /// Where it is, and what must never be said aloud.
-struct Client { rpc: str, host: str, name: str, secret: str, trust: arrtery.Trust }
+pub struct Client { pub rpc: str, pub host: str, pub name: str, pub secret: str, pub trust: arrtery.Trust }
 
-fn Client.of(config: arrtery.PartConfig) -> Client {
+pub fn Client.of(config: arrtery.PartConfig) -> Client {
     let base = arrtery.address(config.setting("address"), "/transmission")
     let host = (base.split("://").get_cloned(1) ?? "").split("/")[0].split("@")
     let print = config.setting("trust").trim()
@@ -13,48 +13,51 @@ fn Client.of(config: arrtery.PartConfig) -> Client {
 }
 
 /// A question: each value is JSON already.
-struct Given { key: str, value: str }
-fn text(key: str, value: str) -> Given { Given { key: key.clone(), value: std.json.encode(value) } }
-fn texts(key: str, all: Vec<str>) -> Given { Given { key: key.clone(), value: std.json.encode(all) } }
-fn plain(key: str, value: str) -> Given { Given { key: key.clone(), value: value.clone() } }
+priv struct Given { priv key: str, priv value: str }
+priv fn text(key: str, value: str) -> Given { Given { key: key.clone(), value: std.json.encode(value) } }
+priv fn texts(key: str, all: Vec<str>) -> Given { Given { key: key.clone(), value: std.json.encode(all) } }
+priv fn plain(key: str, value: str) -> Given { Given { key: key.clone(), value: value.clone() } }
 
 /// "download_dir" as "download-dir".
-fn hyphened(name: str) -> str { name.replace("_", "-") }
+priv fn hyphened(name: str) -> str { name.replace("_", "-") }
 /// "download_dir" as "downloadDir".
-fn humped(name: str) -> str {
+priv fn humped(name: str) -> str {
     let out = ""
     let up = false
     for c in name.chars() {
         let one = std.text.from_scalar(c)
-        if one == "_" { up = true; continue }
+        if one == "_" {
+            up = true
+            continue
+        }
         out.push(if up { std.text.upper(one) } else { one })
         up = false
     }
     out
 }
 /// The older way writes what belongs to a torrent with humps, and everything else with hyphens.
-fn is_humped(key: str) -> bool { key.starts_with("seed_") || key == "download_limit" }
-fn body_of(newer: bool, method: str, all: Vec<Given>) -> str {
+priv fn is_humped(key: str) -> bool { key.starts_with("seed_") || key == "download_limit" }
+priv fn body_of(newer: bool, method: str, all: Vec<Given>) -> str {
     let given = std.text.join(all.map({ g => "\"${if newer { g.key } else if is_humped(g.key) { humped(g.key) } else { hyphened(g.key) }}\":${g.value}" }), ",")
     if newer { "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":{$given}}" } else { "{\"method\":\"${hyphened(method)}\",\"arguments\":{$given}}" }
 }
 /// Which facts about torrents somebody wants to know.
-fn fields_of(newer: bool, all: Vec<str>) -> Given { texts("fields", if newer { all.clone() } else { all.map({ f => humped(f) }) }) }
+priv fn fields_of(newer: bool, all: Vec<str>) -> Given { texts("fields", if newer { all.clone() } else { all.map({ f => humped(f) }) }) }
 /// How something is spelled in an answer.
-fn way(n: std.json.DocNode, name: str) -> str {
+priv fn way(n: std.json.DocNode, name: str) -> str {
     for w in [humped(name), hyphened(name)] { if n.get(w) is .Some(_) { return w.clone() } }
     name.clone()
 }
-fn said(n: std.json.DocNode, name: str) -> str { arrtery.text(n, way(n, name)) }
-fn number(n: std.json.DocNode, name: str) -> u64 { arrtery.number(n, way(n, name)) }
-fn yes(n: std.json.DocNode, name: str) -> bool { arrtery.yes(n, way(n, name)) }
+priv fn said(n: std.json.DocNode, name: str) -> str { arrtery.text(n, way(n, name)) }
+priv fn number(n: std.json.DocNode, name: str) -> u64 { arrtery.number(n, way(n, name)) }
+priv fn yes(n: std.json.DocNode, name: str) -> bool { arrtery.yes(n, way(n, name)) }
 
 /// What it answered: the facts, or in its own words why there are none.
-struct Reply { body: Vec<u8>, no: str = "" }
+priv struct Reply { priv body: Vec<u8>, priv no: str = "" }
 /// After a wrong password nobody tries again for so long. Some have it count wrong tries, and shut everybody out.
-const NOT_AGAIN: u64 = 900_000_000_000
+priv const NOT_AGAIN: u64 = 900_000_000_000
 
-fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) -> Reply needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) -> Reply needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     if c.rpc == "" { fail problem(.Setup, "The address of Transmission is missing.") }
     let now = std.sys.Clock.now()
     let refused = memory.with { mut m => m.still_refused(now) }
@@ -85,9 +88,9 @@ fn ask(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) 
     }
     fail problem(.Unclear, "Transmission keeps asking for a new session")
 }
-fn is_newer(version: str) -> bool { (std.num.parse_u64(version.trim().split(".")[0]) ?? 0) >= 6 }
+priv fn is_newer(version: str) -> bool { (std.num.parse_u64(version.trim().split(".")[0]) ?? 0) >= 6 }
 /// Why it did not do it, in its own words. Empty: it did. `.None`: that is no answer of Transmission's.
-fn refusal_in(body: Vec<u8>) -> Option<str> {
+priv fn refusal_in(body: Vec<u8>) -> Option<str> {
     let doc = std.json.Doc.parse_bytes(body) catch { std.json.Bad { .. } => return .None }
     let n = doc.root()
     if n.get("error") is .Some(e) {
@@ -100,17 +103,17 @@ fn refusal_in(body: Vec<u8>) -> Option<str> {
     .Some(if word == "success" { "" } else { word })
 }
 /// The facts alone, for whoever has no use for a no.
-fn ask_facts(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+priv fn ask_facts(c: Client, memory: std.sync.Mutex<Memory>, method: str, all: Vec<Given>) -> Vec<u8> needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
     let r = ask(c, memory, method, all)?
     if r.no != "" { fail problem(.Unclear, "Transmission says: “${r.no}”") }
     r.body.clone()
 }
-fn Client.send(c: Client, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { arrtery.Web } fails { arrtery.Problem } {
+pub fn Client.send(c: Client, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { arrtery.Web } fails { arrtery.Problem } {
     try { arrtery.Web.send(ask)? } catch { arrtery.Problem { cause, said, until } => {
         if said.contains("sha256//") { fail arrtery.Problem { cause, said: "$said. If it is yours, copy sha256… into “Trust this certificate”.", until } }
         fail arrtery.Problem { cause, said, until }
     } }
 }
-fn Client.stranger(c: Client) -> arrtery.Problem { problem(.Setup, "That is not Transmission. Its address looks like http://192.0.2.10:9091.") }
-fn say(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
-fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+pub fn Client.stranger(c: Client) -> arrtery.Problem { problem(.Setup, "That is not Transmission. Its address looks like http://192.0.2.10:9091.") }
+priv fn say(key: str, value: str) -> arrtery.Pair { arrtery.Pair { key: key.clone(), value: value.clone() } }
+priv fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }

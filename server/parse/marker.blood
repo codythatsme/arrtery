@@ -13,18 +13,18 @@ namespace parse
 }
 
 /// `at` is its first word and `to` the one behind it. With `Nothing`, both are where the technical part starts.
-@derive(Eq, Show) pub struct Marker {
-    says: EpisodeInfo
-    at: u64
-    to: u64
-    unclear: str = ""             // why it could also be read another way
+@derive(Eq, Show) priv struct Marker {
+    priv says: EpisodeInfo
+    priv at: u64
+    priv to: u64
+    priv unclear: str = ""             // why it could also be read another way
 }
 
 /// More episodes than this between two dashes is not a range.
 priv const LONGEST_RANGE: u32 = 200
 
 /// The first sign of an episode, season or day from `from` on. The strongest kind wins, wherever it stands.
-pub fn marker(words: [Word], from: u64) -> Marker {
+priv fn marker(words: [Word], from: u64) -> Marker {
     let stop = first_technical(words, from)
     let season: Option<SeasonAt> = .None
     for i in from..words.len() {
@@ -75,10 +75,10 @@ pub fn first_technical(words: [Word], from: u64) -> u64 {
     std.num.max(from, words.len())
 }
 
-@derive(Eq, Show) pub struct Stated { season: u32, episodes: Vec<u32> }
+@derive(Eq, Show) priv struct Stated { priv season: u32, priv episodes: Vec<u32> }
 
 /// One word that states a season, and usually episodes: "s01", "s01e02e03v2", "1x02", "01e02".
-pub fn stated(text: str) -> Option<Stated> {
+priv fn stated(text: str) -> Option<Stated> {
     if text.is_empty() {
         return .None
     }
@@ -86,7 +86,7 @@ pub fn stated(text: str) -> Option<Stated> {
     if std.text.is_ascii_digit(first) {
         let i = digits(text, 0)
         let end = digits(text, i + 1)
-        let count = end - std.num.min(end, i + 1)
+        let count = end.saturating_sub(i + 1)
         if i > 2 || i >= text.len() || end < text.len() || count < 2 || count > 3 {
             return .None
         }
@@ -134,7 +134,7 @@ priv fn is_version(text: str, at: u64) -> bool {
 }
 
 /// "e01", "ep01", "e01e02v2".
-pub fn episode_text(text: str) -> Option<Vec<u32>> {
+priv fn episode_text(text: str) -> Option<Vec<u32>> {
     if !text.starts_with("e") {
         return .None
     }
@@ -143,7 +143,7 @@ pub fn episode_text(text: str) -> Option<Vec<u32>> {
 }
 
 /// "017", "017v2".
-pub fn episode_number(text: str) -> Option<u32> {
+priv fn episode_number(text: str) -> Option<u32> {
     let end = digits(text, 0)
     if end > 4 || (end < text.len() && !is_version(text, end)) {
         return .None
@@ -151,7 +151,7 @@ pub fn episode_number(text: str) -> Option<u32> {
     number_in(text, 0, end)
 }
 
-@derive(Copy, Eq, Show) pub struct SeasonAt { season: u32, used: u64, at: u64 = 0 }
+@derive(Copy, Eq, Show) pub struct SeasonAt { pub season: u32, pub used: u64, pub at: u64 = 0 }
 
 /// "season 2", "season two", "2nd season", "s02".
 pub fn season_at(words: [Word], i: u64) -> Option<SeasonAt> {

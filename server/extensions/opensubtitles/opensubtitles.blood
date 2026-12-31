@@ -6,12 +6,12 @@ namespace opensubtitles
 pub const OURS: str = "YzSk0FsxonB4TXKGbAolATJwVEQiEjh1"
 
 /// They want a name and a version, or answer with 403.
-const AGENT: str = "arrtery v${arrtery.VERSION}"
-const HOME: str = "api.opensubtitles.com"
+priv const AGENT: str = "arrtery v${arrtery.VERSION}"
+priv const HOME: str = "api.opensubtitles.com"
 
 pub fn parts(ours: str) -> Vec<arrtery.Part> { [part(ours)] }
 
-fn part(ours: str) -> arrtery.Part {
+priv fn part(ours: str) -> arrtery.Part {
     arrtery.Part {
         id: "opensubtitles", name: "OpenSubtitles", role: .Subtitles
         about: "Free account"
@@ -62,19 +62,19 @@ pub layer Opensubtitles(config: arrtery.PartConfig): arrtery.Subtitles needs { a
     }
 }
 
-fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
-fn gone() -> arrtery.Fault { arrtery.Fault { fault_kind: .Missing, said: "OpenSubtitles no longer has these" } }
+priv fn problem(cause: arrtery.Cause, said: str) -> arrtery.Problem { arrtery.Problem { cause, said: said.clone() } }
+priv fn gone() -> arrtery.Fault { arrtery.Fault { fault_kind: .Missing, said: "OpenSubtitles no longer has these" } }
 
 // ---- signing in ---------------------------------------------------------------------------------------------------
 
-@derive(std.Json) struct Person { username: str, password: str }
+@derive(std.Json) priv struct Person { priv username: str, priv password: str }
 
-fn wrong_password() -> arrtery.Problem { problem(.Login, "Wrong name or password. Use those of opensubtitles.com, not .org.") }
+priv fn wrong_password() -> arrtery.Problem { problem(.Login, "Wrong name or password. Use those of opensubtitles.com, not .org.") }
 
 /// Whose pass it is. Another password is another account: it has not been tried yet.
-fn account(config: arrtery.PartConfig) -> str { "${config.setting("name").trim()}\n${config.setting("password")}" }
+priv fn account(config: arrtery.PartConfig) -> str { "${config.setting("name").trim()}\n${config.setting("password")}" }
 
-fn enter(config: arrtery.PartConfig) -> Pass needs { arrtery.Web, Desk } fails { arrtery.Problem } {
+priv fn enter(config: arrtery.PartConfig) -> Pass needs { arrtery.Web, Desk } fails { arrtery.Problem } {
     let ours = Desk.ours()
     if ours.is_empty() { fail problem(.Setup, "OpenSubtitles is not available in this version") }
     if Desk.pass(account(config)) is .Some(p) { return p }
@@ -98,16 +98,16 @@ fn enter(config: arrtery.PartConfig) -> Pass needs { arrtery.Web, Desk } fails {
 
 // ---- asking -------------------------------------------------------------------------------------------------------
 
-fn ask(pass: Pass, method: str, path: str, body: str) -> arrtery.WebResponse needs { arrtery.Web, Desk } fails { arrtery.Problem } {
+priv fn ask(pass: Pass, method: str, path: str, body: str) -> arrtery.WebResponse needs { arrtery.Web, Desk } fails { arrtery.Problem } {
     let headers: Vec<arrtery.Pair> = [arrtery.Pair { key: "Api-Key", value: Desk.ours() }, arrtery.Pair { key: "User-Agent", value: AGENT }, arrtery.Pair { key: "Accept", value: "*/*" }]
     if !body.is_empty() { headers.push(arrtery.Pair { key: "Content-Type", value: "application/json" }) }
     if !pass.token.is_empty() { headers.push(arrtery.Pair { key: "Authorization", value: "Bearer ${pass.token}" }) }
     arrtery.Web.send(arrtery.WebRequest { method: method.clone(), url: "https://${pass.host}/api/v1$path", headers, body: std.bytes.of_str(body), changes: path == "/download" })?
 }
-fn unreadable() -> arrtery.Problem { problem(.Unclear, "OpenSubtitles sent an unreadable answer") }
+priv fn unreadable() -> arrtery.Problem { problem(.Unclear, "OpenSubtitles sent an unreadable answer") }
 
 /// What a status other than 200 means, wherever it comes from.
-fn refusal(a: arrtery.WebResponse) -> arrtery.Problem {
+priv fn refusal(a: arrtery.WebResponse) -> arrtery.Problem {
     match a.status {
         // Before it reaches anything of theirs, so it is about the application and not about the person.
         403 => problem(.Login, "OpenSubtitles rejects this version of arrtery. Update it.")
@@ -120,7 +120,7 @@ fn refusal(a: arrtery.WebResponse) -> arrtery.Problem {
 // ---- finding ------------------------------------------------------------------------------------------------------
 
 /// Ways to ask for it, the surest first. The next one is only for when nothing was found.
-fn questions(about: arrtery.VideoFile) -> Vec<Vec<arrtery.Pair>> {
+priv fn questions(about: arrtery.VideoFile) -> Vec<Vec<arrtery.Pair>> {
     let show = about.name.kind == .Show
     let always: Vec<arrtery.Pair> = []
     if show {
@@ -148,14 +148,14 @@ fn questions(about: arrtery.VideoFile) -> Vec<Vec<arrtery.Pair>> {
     out
 }
 /// "tt0133093" is 133093 there.
-fn bare_number(id: str) -> str {
+priv fn bare_number(id: str) -> str {
     let from = std.text.skip_bytes(id, 0, { b => b == 't' || b == '0' })
     if from == id.len() || std.text.skip_bytes(id, from, { b => b >= '0' && b <= '9' }) != id.len() { "" } else { id[from..].clone() }
 }
-fn is_hash(text: str) -> bool { text.len() == 16 && std.enc.is_lower_hex(text) }
+priv fn is_hash(text: str) -> bool { text.len() == 16 && std.enc.is_lower_hex(text) }
 
 /// The ways they write a language, sorted.
-fn theirs(language: str) -> Vec<str> {
+priv fn theirs(language: str) -> Vec<str> {
     match std.text.lower(language) {
         "pt" => ["pt-br", "pt-pt"]
         "zh" => ["zh-cn", "zh-tw"]
@@ -164,10 +164,10 @@ fn theirs(language: str) -> Vec<str> {
     }
 }
 /// Which of the languages asked for this is.
-fn asked_as(language: str, asked: Vec<str>) -> Option<str> { asked.find({ a => theirs(a).contains(std.text.lower(language)) }) }
+priv fn asked_as(language: str, asked: Vec<str>) -> Option<str> { asked.find({ a => theirs(a).contains(std.text.lower(language)) }) }
 
 /// The whole answer to one question, page by page, or a failure.
-fn look(pass: Pass, question: Vec<arrtery.Pair>, about: arrtery.VideoFile, languages: Vec<str>) -> Vec<arrtery.Caption> needs { arrtery.Web, Desk } fails { arrtery.Problem } {
+priv fn look(pass: Pass, question: Vec<arrtery.Pair>, about: arrtery.VideoFile, languages: Vec<str>) -> Vec<arrtery.Caption> needs { arrtery.Web, Desk } fails { arrtery.Problem } {
     let codes: Vec<str> = []
     for l in languages { for t in theirs(l) { if !codes.contains(t) { codes.push(t.clone()) } } }
     codes.sort()
@@ -176,7 +176,7 @@ fn look(pass: Pass, question: Vec<arrtery.Pair>, about: arrtery.VideoFile, langu
     q.push(arrtery.Pair { key: "ai_translated", value: "exclude" })
     q.push(arrtery.Pair { key: "languages", value: std.text.join(codes, ",") })
     let out: Vec<arrtery.Caption> = []
-    let page = 1u64
+    let page: u64 = 1
     loop {
         let this = q.clone()
         if page > 1 { this.push(arrtery.Pair { key: "page", value: "$page" }) }
@@ -192,7 +192,7 @@ fn look(pass: Pass, question: Vec<arrtery.Pair>, about: arrtery.VideoFile, langu
     }
 }
 
-fn read_one(d: std.json.DocNode, about: arrtery.VideoFile, languages: Vec<str>) -> Option<arrtery.Caption> {
+priv fn read_one(d: std.json.DocNode, about: arrtery.VideoFile, languages: Vec<str>) -> Option<arrtery.Caption> {
     let .Some(x) = d.get("attributes") else { return .None }
     let .Some(language) = asked_as(arrtery.text(x, "language"), languages) else { return .None }
     if arrtery.yes(x, "ai_translated") || arrtery.yes(x, "machine_translated") { return .None }
@@ -210,13 +210,13 @@ fn read_one(d: std.json.DocNode, about: arrtery.VideoFile, languages: Vec<str>) 
 }
 
 /// "23.976" is 23976. Whoever does not know writes 0.
-fn rate_in(said: str) -> u32 {
+priv fn rate_in(said: str) -> u32 {
     let n = std.num.parse_f64(said) ?? 0.0
     if n > 1.0 && n < 1_000.0 { (n * 1_000.0 + 0.5).to_u64().to_u32() } else { 0 }
 }
 
 /// They find a little more than what was asked for: another episode, or a title that has the same words in it.
-fn is_about(x: std.json.DocNode, about: arrtery.VideoFile) -> bool {
+priv fn is_about(x: std.json.DocNode, about: arrtery.VideoFile) -> bool {
     let .Some(f) = x.get("feature_details") else { return true }
     if about.name.kind == .Show {
         if about.season is .Some(n) && arrtery.number_if_any(f, "season_number") is .Some(m) && m != n { return false }
@@ -232,7 +232,7 @@ fn is_about(x: std.json.DocNode, about: arrtery.VideoFile) -> bool {
     let title = arrtery.text(f, if show { "parent_title" } else { "title" })
     title.is_empty() || plain(title) == plain(about.name.title)
 }
-fn plain(title: str) -> str {
+priv fn plain(title: str) -> str {
     let out = ""
     for c in std.text.lower(title).chars() { if std.text.is_alphanumeric(c) { std.text.push_scalar(mut out, c) } }
     out
@@ -241,17 +241,17 @@ fn plain(title: str) -> str {
 // ---- fetching -----------------------------------------------------------------------------------------------------
 
 /// From this moment it counts, whether or not the file behind the address is ever read.
-fn download(pass: Pass, number: u64) -> arrtery.WebResponse needs { arrtery.Web, Desk } fails { arrtery.Problem } {
+priv fn download(pass: Pass, number: u64) -> arrtery.WebResponse needs { arrtery.Web, Desk } fails { arrtery.Problem } {
     ask(pass, "POST", "/download", "{\"file_id\":$number}")?
 }
-fn message(a: arrtery.WebResponse) -> str {
+priv fn message(a: arrtery.WebResponse) -> str {
     let doc = std.json.Doc.parse_bytes(a.body) ?? return ""
     std.text.lower(arrtery.text(doc.root(), "message"))
 }
 /// Their pages say 406 in one place and 500 in another, and some have seen 401.
-fn is_stale(a: arrtery.WebResponse) -> bool { a.status == 401 || (a.status is 406 | 500 && message(a).contains("invalid token")) }
+priv fn is_stale(a: arrtery.WebResponse) -> bool { a.status == 401 || (a.status is 406 | 500 && message(a).contains("invalid token")) }
 
-fn link_in(a: arrtery.WebResponse) -> str fails { arrtery.Fault, arrtery.Problem } {
+priv fn link_in(a: arrtery.WebResponse) -> str fails { arrtery.Fault, arrtery.Problem } {
     if a.status is 400 | 404 | 406 && message(a).contains("file_id") { fail gone() }
     if is_stale(a) { fail problem(.Login, "OpenSubtitles rejects this sign-in. Sign in again.") }
     let doc = std.json.Doc.parse_bytes(a.body) catch { _ => fail if a.status == 200 { unreadable() } else { refusal(a) } }
@@ -266,7 +266,7 @@ fn link_in(a: arrtery.WebResponse) -> str fails { arrtery.Fault, arrtery.Problem
     link
 }
 
-fn collect(link: str) -> Vec<u8> needs { arrtery.Web } fails { arrtery.Fault, arrtery.Problem } {
+priv fn collect(link: str) -> Vec<u8> needs { arrtery.Web } fails { arrtery.Fault, arrtery.Problem } {
     // Anybody with the address can read it, so it gets neither key nor token.
     let a = arrtery.Web.send(arrtery.WebRequest { url: link.clone(), headers: [arrtery.Pair { key: "User-Agent", value: AGENT }, arrtery.Pair { key: "Accept", value: "*/*" }] })?
     if a.status is 404 | 410 { fail gone() }
@@ -281,10 +281,10 @@ fn collect(link: str) -> Vec<u8> needs { arrtery.Web } fails { arrtery.Fault, ar
 /// How they know a file whatever it is called: its size, and everything in its first and last 64 kB added up as numbers
 /// of eight bytes. https://opensubtitles.stoplight.io/docs/opensubtitles-api, "Hash Source Codes". Empty for a file
 /// that is too small to have one.
-@overflow(wrap) fn moviehash(bytes: u64, first: Vec<u8>, last: Vec<u8>) -> str {
+@overflow(wrap) priv fn moviehash(bytes: u64, first: Vec<u8>, last: Vec<u8>) -> str {
     if bytes < 131_072 || first.len() != 65_536 || last.len() != 65_536 { return "" }
     let sum = bytes
-    for i in 0..8_192u64 { sum = sum + std.bytes.load_u64_le(first, i * 8) + std.bytes.load_u64_le(last, i * 8) }
+    for i in 0..8_192 { sum = sum + std.bytes.load_u64_le(first, i * 8) + std.bytes.load_u64_le(last, i * 8) }
     let out: Vec<u8> = []
     out.push_hex(sum, 16, .Lower)
     std.text.from_utf8_lossy(out)

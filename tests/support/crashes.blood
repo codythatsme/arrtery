@@ -9,32 +9,32 @@ namespace tests
 
 pub struct CrashRun {
     /// The languages somebody wants subtitles in.
-    texts: Vec<str> = []
+    priv texts: Vec<str> = []
     /// Faults that stay injected: see `Server.inject`.
-    always: Vec<str> = []
+    priv always: Vec<str> = []
     /// Where what comes lies until it is filed.
-    complete: str
-    torrents: bool = false
+    priv complete: str
+    priv torrents: bool = false
     /// Our number of a title, and how many of its units should come.
-    asked: Vec<(i64, u64)> = []
+    priv asked: Vec<(i64, u64)> = []
     /// What is asked for when arrtery has little left to do: these films, or one episode more of the first title.
-    films_left: Vec<str> = []
-    episodes: bool = false
+    priv films_left: Vec<str> = []
+    priv episodes: bool = false
     /// It died before it could answer to the last of them, and nobody knows whether it had heard.
-    unanswered: bool = false
+    priv unanswered: bool = false
     /// Where it died so far, and what those moments came from, if they came from anything.
-    deaths: Vec<str> = []
-    seed: str = ""
+    priv deaths: Vec<str> = []
+    priv seed: str = ""
     /// Titles that were said to be here, and were. At the end they are looked at once more.
-    proven: Vec<i64> = []
+    priv proven: Vec<i64> = []
     /// Titles that have an upload which is gone for good, so that it may be said of them.
-    dead: Vec<str> = []
+    priv dead: Vec<str> = []
     /// Files of somebody else, each of the same 5000 bytes.
-    strangers: Vec<str> = []
+    priv strangers: Vec<str> = []
 }
 
 /// The clock runs ten times as fast, so that a life is short.
-pub fn begin_crash_run(h: Household, texts: [str]) -> CrashRun needs { Effects } {
+priv fn begin_crash_run(h: Household, texts: [str]) -> CrashRun needs { Effects } {
     fetching_with(h)
     let l = CrashRun { texts: texts.to_vec(), always: h.always.lines().filter({ x => x != "" }), complete: Usenet.folder(), torrents: h.grabbers.contains("qbittorrent") }
     if l.torrents { let _ = mock_set("qbittorrent", "{seconds: ${h.seconds}, days: 10}") }
@@ -62,7 +62,10 @@ pub fn CrashRun.request(mut l: CrashRun, key: str, n: u64, more: str) -> i64 nee
 }
 /// The next film, or the next episode. Killed before it could answer, arrtery is asked for the same one again.
 pub fn CrashRun.request_more(mut l: CrashRun) needs { Effects } {
-    if l.episodes { l.request_episode(); return }
+    if l.episodes {
+        l.request_episode()
+        return
+    }
     if l.films_left.is_empty() { return }
     l.unanswered = true
     let id = ask_for(l.films_left[0])
@@ -71,17 +74,20 @@ pub fn CrashRun.request_more(mut l: CrashRun) needs { Effects } {
     l.asked.push((id, 1))
     l.films_left = l.films_left.slice(1, l.films_left.len())
 }
-fn CrashRun.request_episode(mut l: CrashRun) needs { Effects } {
+priv fn CrashRun.request_episode(mut l: CrashRun) needs { Effects } {
     let (id, n) = l.asked[0]
     let which = which_of(1 + n.to_i64() / 8, 1 + n.to_i64() % 8)
     let a = ask("POST", "/api/titles/$id/monitor", "{monitor: unit, unit: ${unit(id, which).text("id")}}")
-    if a.status != 200 { wrong("nobody can ask for $which: ${a.shortly()}"); return }
+    if a.status != 200 {
+        wrong("nobody can ask for $which: ${a.shortly()}")
+        return
+    }
     l.asked[0] = (id, n + 1)
 }
 
 /// Every video in a library folder that is not somebody else's, by its whole path.
 pub fn CrashRun.videos(l: CrashRun) -> Vec<str> needs { Effects } { l.ours(false) }
-fn CrashRun.ours(l: CrashRun, texts: bool) -> Vec<str> needs { Effects } {
+priv fn CrashRun.ours(l: CrashRun, texts: bool) -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for folder in [films(), tv()] { for f in on_disk(folder) {
         let at = "$folder/$f"
@@ -90,7 +96,7 @@ fn CrashRun.ours(l: CrashRun, texts: bool) -> Vec<str> needs { Effects } {
     out.sort()
     out
 }
-pub fn CrashRun.shared(l: CrashRun) -> Vec<Json> needs { Effects } { if l.torrents { mock("qbittorrent").all("torrents") } else { [] } }
+priv fn CrashRun.shared(l: CrashRun) -> Vec<Json> needs { Effects } { if l.torrents { mock("qbittorrent").all("torrents") } else { [] } }
 /// The uploads that the clients were given, each as often as they began one.
 pub fn CrashRun.given(l: CrashRun) -> Vec<str> needs { Effects } {
     let out = Usenet.given()
@@ -109,7 +115,7 @@ pub fn CrashRun.coming(l: CrashRun) -> u64 needs { Effects } {
     let there = titles("").filter({ t => t.text("status") == "here" }).map({ t => t.num("id") })
     l.asked.count({ a => !there.contains(a.0) })
 }
-pub fn CrashRun.missing(l: CrashRun) -> Vec<str> needs { Effects } {
+priv fn CrashRun.missing(l: CrashRun) -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for (id, n) in l.asked {
         let (here, others): (u64, Vec<str>) = (0, [])
@@ -120,7 +126,7 @@ pub fn CrashRun.missing(l: CrashRun) -> Vec<str> needs { Effects } {
     }
     out
 }
-fn CrashRun.has_all(l: CrashRun) -> bool needs { Effects } { l.coming() == 0 && l.missing().is_empty() }
+priv fn CrashRun.has_all(l: CrashRun) -> bool needs { Effects } { l.coming() == 0 && l.missing().is_empty() }
 /// For whoever reads why a test failed.
 pub fn CrashRun.died_at(l: CrashRun) -> str {
     if l.deaths.is_empty() { return "" }
@@ -129,14 +135,14 @@ pub fn CrashRun.died_at(l: CrashRun) -> str {
 
 /// Killed three times in a row while it asked somebody, arrtery leaves them alone for an hour, and says so. That is right, and
 /// here it can happen: the first to be killed are those who ask.
-pub fn let_an_hour_pass() needs { Effects } {
+priv fn let_an_hour_pass() needs { Effects } {
     let alone = get("/api/health").all("connections").any({ c => !c.is_null("problem") && c.said("problem/said").contains("Crashed arrtery repeatedly") })
     if !alone { return }
     // What the others have on its way comes first. Those that wait for whom is left alone would wait for ever.
     patiently({ => downloads_end_soon() })
     advance_clock("61m")
 }
-fn downloads_end_soon() needs { Effects } { let _ = eventually_every(300, "the downloads to end", 5) { => downloads().len("now") == 0 } }
+priv fn downloads_end_soon() needs { Effects } { let _ = expect_eventually_every(300, "the downloads to end", 5) { => downloads().len("now") == 0 } }
 
 /// Until everything that was asked for is here. That somebody is left alone may be known only a moment after a start.
 pub fn CrashRun.arrives(l: CrashRun, secs: u64) needs { Effects } {
@@ -160,7 +166,10 @@ pub fn CrashRun.is_truthful(mut l: CrashRun, everything: bool) needs { Effects }
         for (which, u) in units(id) {
             if u.text("status") == "here" {
                 let path = u.text("file/path")
-                if !exists(path) { wrong("title $id $which is said to be at $path, and is not${l.died_at()}"); return }
+                if !exists(path) {
+                    wrong("title $id $which is said to be at $path, and is not${l.died_at()}")
+                    return
+                }
                 if size_of(path) <= 50_000 { wrong("$path has only ${size_of(path)} bytes${l.died_at()}") }
                 if here.contains(id) && !l.proven.contains(id) { l.proven.push(id) }
             }
@@ -172,7 +181,7 @@ pub fn CrashRun.is_truthful(mut l: CrashRun, everything: bool) needs { Effects }
 }
 
 /// Every video has the subtitles that are wanted, once, and none lie where there is no video.
-fn CrashRun.has_subtitles(l: CrashRun) -> bool needs { Effects } {
+priv fn CrashRun.has_subtitles(l: CrashRun) -> bool needs { Effects } {
     let_an_hour_pass()
     let want: Vec<str> = []
     for v in l.videos() {
@@ -183,13 +192,13 @@ fn CrashRun.has_subtitles(l: CrashRun) -> bool needs { Effects } {
     want.sort()
     l.ours(true) == want
 }
-fn CrashRun.half_copies(l: CrashRun) -> Vec<str> needs { Effects } {
+priv fn CrashRun.half_copies(l: CrashRun) -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for top in [films(), tv(), l.complete.clone()] { for f in everything_in(top) { if f.ends_with(".part") { out.push("$top/$f") } } }
     out
 }
 /// What lies where downloads come in, is not shared any more and belongs to nobody.
-fn CrashRun.left_behind(l: CrashRun) -> Vec<str> needs { Effects } {
+priv fn CrashRun.left_behind(l: CrashRun) -> Vec<str> needs { Effects } {
     let theirs = l.strangers.clone()
     for t in l.shared() { for f in t.all("files") { theirs.push("${t.text("folder")}/${f.text("name")}") } }
     on_disk(l.complete).filter({ f => !theirs.contains("${l.complete}/$f") })
@@ -200,7 +209,7 @@ pub fn CrashRun.ends_well(mut l: CrashRun, secs: u64) needs { Effects } {
     Server.inject([])
     if l.unanswered { l.request_more() }
     l.arrives(secs)
-    let _ = eventually("every download to end${l.died_at()}", 20) { => downloads().len("now") == 0 }
+    let _ = expect_eventually("every download to end${l.died_at()}", 20) { => downloads().len("now") == 0 }
     l.is_truthful(true)
     let twice = twice_in(l.given())
     if twice.len() > 0 { wrong("these were fetched twice${l.died_at()}: ${std.text.join(twice, ", ")}") }
@@ -209,10 +218,10 @@ pub fn CrashRun.ends_well(mut l: CrashRun, secs: u64) needs { Effects } {
         let again = mock("news").all("given").fold(0, { n, g => n + g.num("again") })
         if again >= (10 * l.deaths.len() + 10).to_i64() { wrong("$again articles came twice${l.died_at()}") }
     }
-    let _ = eventually("the client to be let go${l.died_at()}", 20) { => Usenet.queue() == 0 && Usenet.history() == 0 }
+    let _ = expect_eventually("the client to be let go${l.died_at()}", 20) { => Usenet.queue() == 0 && Usenet.history() == 0 }
     // A torrent goes on being shared, once, and arrtery is done with it.
-    let _ = eventually("the torrents to be let go${l.died_at()}", 20) { => l.shared().all({ t => t.len("tags") == 0 }) }
-    if l.texts.len() > 0 { let _ = eventually_every(500, "subtitles beside every video${l.died_at()}", secs) { => l.has_subtitles() } }
+    let _ = expect_eventually("the torrents to be let go${l.died_at()}", 20) { => l.shared().all({ t => t.len("tags") == 0 }) }
+    if l.texts.len() > 0 { let _ = expect_eventually_every(500, "subtitles beside every video${l.died_at()}", secs) { => l.has_subtitles() } }
     // One file for each unit, and no half ones, once the folders were gone through again.
     let _ = post("/api/recognition", "{do: go}")
     let _ = settled()
@@ -220,22 +229,25 @@ pub fn CrashRun.ends_well(mut l: CrashRun, secs: u64) needs { Effects } {
     for (id, _) in l.asked { for (_, u) in units(id) { if u.text("status") == "here" && !paths.contains(u.text("file/path")) { paths.push(u.text("file/path")) } } }
     paths.sort()
     if paths != l.videos() { wrong("what is said to be here and what is there are not the same${l.died_at()}.\nSaid: $paths\nThere: ${l.videos()}") }
-    let _ = eventually("half copies to be swept up${l.died_at()}: ${l.half_copies()}", 20) { => l.half_copies().is_empty() }
+    let _ = expect_eventually("half copies to be swept up${l.died_at()}: ${l.half_copies()}", 20) { => l.half_copies().is_empty() }
     let left = l.left_behind()
     if left.len() > 0 { wrong("this was left behind${l.died_at()}: ${std.text.join(left, ", ")}") }
     for f in l.strangers {
-        if !exists(f) { wrong("$f is gone, and was somebody else's${l.died_at()}"); continue }
+        if !exists(f) {
+            wrong("$f is gone, and was somebody else's${l.died_at()}")
+            continue
+        }
         if read(f) != Vec.filled(5000, 'v') { wrong("$f was changed, and is somebody else's${l.died_at()}") }
     }
     l.blames_nobody()
     assert "${db_texts(sql"PRAGMA integrity_check")}" == "[ok]"
     assert db_number(sql"SELECT count(*) FROM download WHERE stage <> 'closed'") == 0
     assert db_number(sql"SELECT count(*) FROM filing WHERE NOT done") == 0
-    no_strangers()
+    assert_no_strangers()
 }
 /// No upload is to blame, but for those that really are gone. What was just being opened when arrtery ended, three times in a
 /// row, is left alone. That is right, and here it is luck.
-fn CrashRun.blames_nobody(l: CrashRun) needs { Effects } {
+priv fn CrashRun.blames_nobody(l: CrashRun) needs { Effects } {
     let spared = db_texts(sql"SELECT coalesce(json_extract(rest, '$$.what'), '') FROM download WHERE rest LIKE '%Skipped, caused crashes%'").filter({ x => x != "" })
     let all = news()
     for n in all {
@@ -257,7 +269,10 @@ pub fn CrashRun.die(mut l: CrashRun, order: str, secs: u64) needs { Effects } {
     Server.inject(strings)
     let (end, look) = (tick() + secs * slowly() * 1000, tick() + 5000)
     while Server.alive() {
-        if tick() > end { wrong("\"$order\" was not reached within $secs seconds${l.died_at()}.\n${downloads().encode()}\n${std.text.join(l.missing(), "\n")}"); return }
+        if tick() > end {
+            wrong("\"$order\" was not reached within $secs seconds${l.died_at()}.\n${downloads().encode()}\n${std.text.join(l.missing(), "\n")}")
+            return
+        }
         // It may die in the middle of a question.
         TestEnv.note("patient", "yes")
         if l.coming() < 2 { l.request_more() }
@@ -275,7 +290,7 @@ pub fn CrashRun.die(mut l: CrashRun, order: str, secs: u64) needs { Effects } {
     l.is_truthful(false)
 }
 /// Every place with a name that it came by, in the order in which one film meets them.
-pub fn places_passed() -> Vec<str> needs { Effects } {
+priv fn places_passed() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for p in Server.passed() { if !p.starts_with("died ") && !out.contains(p) { out.push(p.clone()) } }
     out

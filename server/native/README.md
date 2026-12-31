@@ -1,6 +1,6 @@
 # native
 
-SQLite, libcurl and a few disk calls, each behind a service. No other package of arrtery touches C.
+SQLite, libcurl, disk access and [streaming archive primitives](digest/vendor/README.md) live here behind services. Password hashing, signatures and request authentication also use Blood's AWS-LC provider. The archive adapter links the same pinned library and uses BLAKE2sp for RAR checksums.
 
 | | Service | Layers |
 |---|---|---|
@@ -30,7 +30,7 @@ Blood lets only `main` and tests do this. A package that does it in a helper fun
 
 ## The database
 
-A query is `sql"…"` with its values in it, and a row is a struct with `@derive(sql.Row)`. Both come from Blood's [`pkg/sql`](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/sql), which is plain Blood. Its `sql.Db` service is not used: its errors carry no words, and cannot tell a full disk from a typing mistake.
+A query is `sql"…"` with its values in it, and a row is a struct with `@derive(sql.Row)`. Both come from Blood's [`pkg/sql`](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/sql), which is plain Blood. Its `sql.Db` service is not used: its errors carry no words, and cannot tell a full disk from a typing mistake.
 
 ```blood
 @derive(sql.Row) struct Film { id: i64, name: str, year: Option<u32> }

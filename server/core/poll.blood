@@ -26,41 +26,41 @@ pub shareable service Filer {
 
 /// What came of taking a file, or a folder of them.
 @derive(Eq, Show) pub struct FilingResult {
-    units: Vec<UnitId>                    // here from now on
-    unsure: Vec<str> = []                 // videos left where they are, because nobody can say which episode they are
-    refused: Vec<Refused> = []            // videos left there because they are no good
-    gone: Vec<str> = []                   // files of the library that made way for what came
-    busy: bool = false                    // it, or something before it, is still being brought here. Ask again later
+    pub units: Vec<UnitId>                    // here from now on
+    pub unsure: Vec<str> = []                 // videos left where they are, because nobody can say which episode they are
+    pub refused: Vec<Refused> = []            // videos left there because they are no good
+    pub gone: Vec<str> = []                   // files of the library that made way for what came
+    pub busy: bool = false                    // it, or something before it, is still being brought here. Ask again later
 }
-@derive(Copy, Eq, Show) pub struct Arrived { unit: UnitId, by: Option<DownloadId> }
+@derive(Copy, Eq, Show) pub struct Arrived { pub unit: UnitId, pub by: Option<DownloadId> }
 
 /// What one look at one downloader came to.
 pub struct PollResult {
-    problem: Option<arrtery.Problem> = .None    // nothing moves there, and why
-    ours: Option<arrtery.Problem> = .None    // the book itself could not be read or written
-    bad_day: bool = false                 // everything fails there lately, whatever it is
-    met: bool = false                     // every job it has was seen, and no new download will get the number of one of them
-    hints: Vec<str> = []
-    untracked_downloads: Vec<arrtery.Job> = []         // jobs no download made
-    seen: Vec<str> = []                   // every job there is, by the downloader's own number for it
-    unlisted: bool = false                // something that was there a moment ago is not listed just now, which may pass
-    lost: Vec<DownloadId> = []               // these vanished all at once. Only the owner knows whether that was meant
+    pub problem: Option<arrtery.Problem> = .None    // nothing moves there, and why
+    pub ours: Option<arrtery.Problem> = .None    // the book itself could not be read or written
+    pub bad_day: bool = false                 // everything fails there lately, whatever it is
+    pub met: bool = false                     // every job it has was seen, and no new download will get the number of one of them
+    pub hints: Vec<str> = []
+    pub untracked_downloads: Vec<arrtery.Job> = []         // jobs no download made
+    pub seen: Vec<str> = []                   // every job there is, by the downloader's own number for it
+    pub unlisted: bool = false                // something that was there a moment ago is not listed just now, which may pass
+    pub lost: Vec<DownloadId> = []               // these vanished all at once. Only the owner knows whether that was meant
 }
 
 /// Somebody else changed the download meanwhile. Nothing is wrong; the next look starts from what they wrote.
-@derive(Copy) struct Changed {}
+@derive(Copy) priv struct Changed {}
 
-const GONE_AFTER: u32 = 3
+priv const GONE_AFTER: u32 = 3
 /// Looks closer together than this count as one. Clients take a job from one list to another in their own time, and a
 /// look may come at any moment, because somebody pressed something.
-const APART: u64 = 5
+priv const APART: u64 = 5
 /// The most time one look may add to `Download.still`. While arrtery was off, nobody was watching whether things moved.
-const STEP: u64 = 10 * MINUTE
-const LOCKED_FOR: u64 = 7 * DAY
+priv const STEP: u64 = 10 * MINUTE
+priv const LOCKED_FOR: u64 = 7 * DAY
 /// How long a finished job is kept for the owner to say which episode a video is.
-const UNSURE_FOR: u64 = 7 * DAY
+priv const UNSURE_FOR: u64 = 7 * DAY
 /// How often a download that does not change is written down all the same.
-const TOUCH: u64 = MINUTE
+priv const TOUCH: u64 = MINUTE
 
 /// One look at one downloader, and one careful step for each of its downloads, the most urgent first.
 /// Run one of these at a time for each downloader. `back`: it began to answer again a moment ago, and at that
@@ -85,7 +85,7 @@ pub fn tend(downloader_status: ConnectionId, me: str, seconds: () -> u64 from { 
     r
 }
 
-fn tend_all(mut r: PollResult, v: arrtery.DownloaderView, downloader_status: ConnectionId, me: str, now: u64, back: Option<u64>) -> () needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem } {
+priv fn tend_all(mut r: PollResult, v: arrtery.DownloaderView, downloader_status: ConnectionId, me: str, now: u64, back: Option<u64>) -> () needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem } {
     let mine = DownloadStore.running(.Some(downloader_status))?
     claim(mut r, v, mine, downloader_status, me, now)?
     r.met = true
@@ -108,7 +108,7 @@ fn tend_all(mut r: PollResult, v: arrtery.DownloaderView, downloader_status: Con
     if spell.over { give_back(spell, now)? } else if !spell.posts.is_empty() {
         r.bad_day = true
         // One at a time, and with a pause before each, until something comes through.
-        let busy = mine.any({ o => o.stage == .Held && !(o.job is .Some(j) && j.state is .Done | .Failed { .. }) })
+        let busy = mine.any({ o => o.stage == .Held && !(o.job is .Some(j) && j.state is .Done | .Failed) })
         room = if now < spell.until() || busy { 0 } else { std.num.min(room, 1) }
         if now < spell.until() && r.problem is .None { r.problem = .Some(spell.problem()) }
     }
@@ -120,7 +120,7 @@ fn tend_all(mut r: PollResult, v: arrtery.DownloaderView, downloader_status: Con
         if o.is_live() && o.is_lost() { r.lost.push(o.id) }
     }
 }
-fn before(a: Download, b: Download) -> Ordering {
+priv fn before(a: Download, b: Download) -> Ordering {
     let by_urgency = rank_of(a.urgency).cmp(rank_of(b.urgency))
     if by_urgency != .Equal { return by_urgency }
     a.id.n.cmp(b.id.n)
@@ -147,10 +147,10 @@ pub fn clock_moved(downloader_status: ConnectionId, by: u64, now: u64) -> () nee
 }
 
 /// So far back it is looked for a bad day.
-const LAST_ENDS: u64 = 40
+priv const LAST_ENDS: u64 = 40
 /// It is well again. What failed meanwhile was not to blame, and is tried again, once: what fails on two such days is
 /// more likely gone.
-fn give_back(s: FailureStreak, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem } {
+priv fn give_back(s: FailureStreak, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem } {
     let ids: Vec<DownloadId> = []
     for p in s.posts {
         let .Some(o) = DownloadStore.get(p.id)? else { continue }
@@ -162,7 +162,7 @@ fn give_back(s: FailureStreak, now: u64) -> () needs { DownloadStore } fails { a
 }
 
 /// Sorts out the jobs that no running download explains.
-fn claim(mut r: PollResult, v: arrtery.DownloaderView, mine: Vec<Download>, downloader_status: ConnectionId, me: str, now: u64) -> () needs { arrtery.Downloader, DownloadStore } fails { arrtery.Problem } {
+priv fn claim(mut r: PollResult, v: arrtery.DownloaderView, mine: Vec<Download>, downloader_status: ConnectionId, me: str, now: u64) -> () needs { arrtery.Downloader, DownloadStore } fails { arrtery.Problem } {
     for j in v.jobs {
         let .Some(id) = DownloadId.from_told(j.id, me) else {
             // One that the owner wanted filed has a download by now.
@@ -191,7 +191,7 @@ fn claim(mut r: PollResult, v: arrtery.DownloaderView, mine: Vec<Download>, down
 /// One single job says less. Somebody who removes the only download there is leaves an empty list as well, and does it more
 /// often than any client loses one. But a client only loses its list by ending. So when it went while arrtery was looking all
 /// the time, a person did that; and when nobody was looking and nothing at all is there now, of anybody, either may be true.
-fn vanished_together(mine: Vec<Download>, v: arrtery.DownloaderView, me: str, back: Option<u64>) -> bool {
+priv fn vanished_together(mine: Vec<Download>, v: arrtery.DownloaderView, me: str, back: Option<u64>) -> bool {
     let fresh: u64 = 0
     let known = false
     let unseen = false                         // it was there before, and nobody has looked at it since
@@ -213,33 +213,33 @@ fn vanished_together(mine: Vec<Download>, v: arrtery.DownloaderView, me: str, ba
     fresh > 1 || known || (fresh == 1 && unseen && v.jobs.is_empty())
 }
 
-fn keep(mut o: Download, news: Vec<News>) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn keep(mut o: Download, news: Vec<News>) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } {
     if !DownloadStore.save(o, news)? { fail Changed {} }
     o.rev += 1
 }
 /// It went with everything else, and stayed away. Only the owner can say what that meant.
 pub fn Download.is_lost(o: Download) -> bool { o.stage == .Held && o.together && o.absent >= GONE_AFTER }
 
-fn quiet() -> Vec<News> { [] }
+priv fn quiet() -> Vec<News> { [] }
 /// `said`: a sentence, with "{it}" where the name of what was ordered goes.
-fn told_people(o: Download, what: NewsKind, said: str, now: u64) -> Vec<News> {
+priv fn told_people(o: Download, what: NewsKind, said: str, now: u64) -> Vec<News> {
     let name = if o.what == "" { o.post.clone() } else { o.what.clone() }
     [News { at: now, what, said: said.replace("{it}", name), title: .Some(o.title), units: o.units.clone() }]
 }
 /// "Harbour Lights, season 1, episode 2 is ready to watch." Of several, how many.
-fn said_ready(o: Download, new: u64) -> str {
+priv fn said_ready(o: Download, new: u64) -> str {
     if o.units.len() < 2 { return "{it}: ready to watch" }
     if new >= o.units.len() { "{it}: ready to watch" } else if new == 1 { "One of {it}: ready to watch" } else { "{it}: $new ready to watch" }
 }
 /// A new preferred copy does not imply the previous one was removed.
-fn said_gone(gone: Vec<str>) -> str {
+priv fn said_gone(gone: Vec<str>) -> str {
     if gone.is_empty() { return "" }
     let names = std.text.join(gone.slice(0, std.num.min(gone.len(), 4)).map({ g => "“$g”" }), ", ")
     if gone.len() <= 4 { " · superseded $names" } else { " · superseded ${gone.len()} copies: $names and more" }
 }
 
 /// Writes down what was in the way.
-fn last_problem(mut o: Download, s: arrtery.Problem, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem } {
+priv fn last_problem(mut o: Download, s: arrtery.Problem, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem } {
     let same = o.last_problem is .Some(h) && h == s
     o.last_problem = .Some(s.clone())
     // "It is there" and nothing is there: that may be a slow network share, or it may never come.
@@ -254,7 +254,7 @@ fn last_problem(mut o: Download, s: arrtery.Problem, now: u64) -> () needs { Dow
     let _ = DownloadStore.save(o, quiet())?
 }
 
-fn step(mut o: Download, v: arrtery.DownloaderView, mut room: u64, me: str, now: u64) -> () needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn step(mut o: Download, v: arrtery.DownloaderView, mut room: u64, me: str, now: u64) -> () needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem, Changed } {
     let told = o.called(me)
     if o.is_live() && !o.replaces {
         // Whatever else came first, one that somebody picked is wanted. Only what it brought itself counts.
@@ -270,7 +270,7 @@ fn step(mut o: Download, v: arrtery.DownloaderView, mut room: u64, me: str, now:
     }
     let seen = v.jobs.find({ j => j.id == told })
     match o.stage {
-        .Closed { .. } => {}
+        .Closed => {}
         .Leaving { how } => let_go(mut o, how, told, seen.is_some(), now)?
         .Asked => {
             if seen is .None {
@@ -301,7 +301,7 @@ fn step(mut o: Download, v: arrtery.DownloaderView, mut room: u64, me: str, now:
     }
 }
 
-fn held(mut o: Download, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn held(mut o: Download, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } {
     o.stage = .Held
     o.begun = false
     o.untold = false
@@ -314,7 +314,7 @@ fn held(mut o: Download, now: u64) -> () needs { DownloadStore } fails { arrtery
 }
 
 /// Tells the downloader, whether for the first time or again. The download was written down long before.
-fn hand_over(mut o: Download, told: str, mut room: u64, now: u64) -> () needs { arrtery.Downloader, DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn hand_over(mut o: Download, told: str, mut room: u64, now: u64) -> () needs { arrtery.Downloader, DownloadStore } fails { arrtery.Problem, Changed } {
     // Somebody else's job is left as it is.
     if o.is_adopted() { return held(mut o, now)? }
     let p = DownloadStore.payload(o.id)?
@@ -324,7 +324,7 @@ fn hand_over(mut o: Download, told: str, mut room: u64, now: u64) -> () needs { 
     let ask = arrtery.Download { id: told.clone(), title: o.post.clone(), payload: move p, urgency: o.urgency, skip: o.skip.clone() }
     let first = o.stage == .Asked
     if first {
-        room -= std.num.min(room, 1)
+        room = room.saturating_sub(1)
         // Written down before the downloader hears of it, and so is that the looks for it count anew. Killed after this, arrtery
         // has to look twice again, and must not go by looks from before.
         if !o.begun || o.absent > 0 {
@@ -352,7 +352,7 @@ fn hand_over(mut o: Download, told: str, mut room: u64, now: u64) -> () needs { 
 }
 
 /// Counts one more look without a sign of its job.
-fn miss(mut o: Download, v: arrtery.DownloaderView, together: bool, me: str, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn miss(mut o: Download, v: arrtery.DownloaderView, together: bool, me: str, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } {
     let told = o.called(me)
     if o.stage != .Held || o.absent >= GONE_AFTER || v.jobs.any({ j => j.id == told }) { return }
     if o.absent > 0 && now < o.looked + APART && now >= o.looked { return }
@@ -364,7 +364,7 @@ fn miss(mut o: Download, v: arrtery.DownloaderView, together: bool, me: str, now
 }
 
 /// One look at a job the downloader still has.
-fn hold(mut o: Download, seen: Option<arrtery.Job>, stuck: Option<arrtery.Problem>, told: str, mut room: u64, now: u64) -> () needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn hold(mut o: Download, seen: Option<arrtery.Job>, stuck: Option<arrtery.Problem>, told: str, mut room: u64, now: u64) -> () needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem, Changed } {
     let .Some(job) = seen else { return }
     // Nobody has seen it, so nothing is known of it: neither that it is well nor that it stands still.
     if !job.listed { return }
@@ -400,7 +400,7 @@ fn hold(mut o: Download, seen: Option<arrtery.Job>, stuck: Option<arrtery.Proble
 
 /// Takes whatever is whole and needed, whether or not the job ever ends well. Answers how many files it has, whether a
 /// needed one is still to come, and whether one is still being brought to its place.
-fn gather(mut o: Download, told: str, now: u64) -> (u64, bool, bool) needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn gather(mut o: Download, told: str, now: u64) -> (u64, bool, bool) needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem, Changed } {
     let coming = false
     let busy = false
     let files = arrtery.Downloader.files(told)?
@@ -425,7 +425,7 @@ fn gather(mut o: Download, told: str, now: u64) -> (u64, bool, bool) needs { arr
 }
 
 /// Notes what the job looks like, and how long it has not moved. True when that is worth writing down.
-fn notice(mut o: Download, job: arrtery.Job, stuck: Option<arrtery.Problem>, now: u64) -> bool {
+priv fn notice(mut o: Download, job: arrtery.Job, stuck: Option<arrtery.Problem>, now: u64) -> bool {
     let moved = !(o.job is .Some(j) && j.got == job.got && j.state == job.state)
     let back = o.absent > 0
     o.absent = 0
@@ -437,23 +437,23 @@ fn notice(mut o: Download, job: arrtery.Job, stuck: Option<arrtery.Problem>, now
         o.job = .Some(job.clone())
         return true
     }
-    let waited = now - std.num.min(now, o.looked)
+    let waited = now.saturating_sub(o.looked)
     if waited < TOUCH { return back }
     o.looked = now
     if stuck.is_none() && could_move(job.state) { o.still += std.num.min(waited, STEP) }
     true
 }
 /// Trouble on our side is not the post's fault, and neither is waiting its turn.
-fn could_move(s: arrtery.State) -> bool {
+priv fn could_move(s: arrtery.State) -> bool {
     match s {
-        .Working { .. } | .Done => true
+        .Working | .Done => true
         .Waiting { on } => on.cause == .Supply
-        .Failed { .. } => false
+        .Failed => false
     }
 }
 
 /// False: it is not there yet, and nobody can say what will come of it.
-fn take(mut o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> bool needs { Filer, DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn take(mut o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> bool needs { Filer, DownloadStore } fails { arrtery.Problem, Changed } {
     if !at.sound() { fail arrtery.Problem { cause: .Setup, said: "The downloader names a place that is not one download's own." } }
     let bad: Option<arrtery.Fault> = .None
     let h = FilingResult { units: [] }
@@ -489,13 +489,13 @@ fn take(mut o: Download, name: str, job: Vec<arrtery.File>, at: arrtery.Place, m
     true
 }
 /// Whether what is called `x` in `Download.unsure` is the file `name`, or came in the folder of that name.
-fn is_from(x: str, name: str) -> bool { x == name || x.starts_with("$name/") }
+priv fn is_from(x: str, name: str) -> bool { x == name || x.starts_with("$name/") }
 
 /// Whether the job has come to an end.
-fn settle(mut o: Download, job: arrtery.Job, listed: u64, coming: bool, now: u64) -> () needs { Filer, DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn settle(mut o: Download, job: arrtery.Job, listed: u64, coming: bool, now: u64) -> () needs { Filer, DownloadStore } fails { arrtery.Problem, Changed } {
     let too_still = o.still > patience(o.urgency).give_up
     // The owner was asked about something in it. Let it wait, though not for ever.
-    if o.is_asking() && now - std.num.min(now, o.moved) <= UNSURE_FOR { return }
+    if o.is_asking() && now.saturating_sub(o.moved) <= UNSURE_FOR { return }
     match job.state {
         .Done => {
             if coming || listed == 0 {
@@ -517,17 +517,17 @@ fn settle(mut o: Download, job: arrtery.Job, listed: u64, coming: bool, now: u64
             leave(mut o, .Bad { fault_kind }, now)?
         }
         .Failed { fault } => {
-            if fault.fault_kind == .Locked && now - std.num.min(now, o.moved) <= LOCKED_FOR { return }
+            if fault.fault_kind == .Locked && now.saturating_sub(o.moved) <= LOCKED_FOR { return }
             leave(mut o, .Bad { fault_kind: fault.fault_kind }, now)?
         }
-        .Working { .. } => if too_still { leave(mut o, .Stalled, now)? }
+        .Working => if too_still { leave(mut o, .Stalled, now)? }
         .Waiting { on } => if on.cause == .Supply && too_still { leave(mut o, .Stalled, now)? }
     }
 }
 
 /// Settled on our side. Written down, so that whatever happens next we only ever let it go.
-fn leave(mut o: Download, how: End, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } { leave_name_info(mut o, how, quiet(), now)? }
-fn leave_name_info(mut o: Download, how: End, news: Vec<News>, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn leave(mut o: Download, how: End, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } { leave_name_info(mut o, how, quiet(), now)? }
+priv fn leave_name_info(mut o: Download, how: End, news: Vec<News>, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } {
     o.stage = .Leaving { how }
     o.last_problem = .None
     o.ended = now
@@ -536,15 +536,15 @@ fn leave_name_info(mut o: Download, how: End, news: Vec<News>, now: u64) -> () n
     keep(mut o, all)?
 }
 /// What its downloader said of it when it gave up.
-fn said_there(o: Download) -> str {
+priv fn said_there(o: Download) -> str {
     let .Some(j) = o.job else { return "" }
     match j.state { .Failed { fault } => fault.said.clone(), _ => "" }
 }
-fn news_of(o: Download, how: End, now: u64) -> Vec<News> {
+priv fn news_of(o: Download, how: End, now: u64) -> Vec<News> {
     match how {
-        .Bad { .. } | .Stalled | .Removed => {
+        .Bad | .Stalled | .Removed => {
             // What exactly was wrong with it, so that somebody can tell a fake from a mistake of ours.
-            let why = if how is .Bad { .. } && o.refused.get_view(0) is .Some(r) { " · ${r.fault.said}" } else { "" }
+            let why = if how is .Bad && o.refused.get_view(0) is .Some(r) { " · ${r.fault.said}" } else { "" }
             // Where whoever fetched it could not use it, only they know why.
             let theirs = match how { .Bad { fault_kind: .Unfit } if why == "" => said_there(o), _ => "" }
             let said = if theirs == "" { how.said() } else { theirs }
@@ -553,7 +553,7 @@ fn news_of(o: Download, how: End, now: u64) -> Vec<News> {
         .Filed | .Beaten | .Cancelled | .Unplaced | .Excused => quiet()
     }
 }
-fn close(mut o: Download, how: End, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn close(mut o: Download, how: End, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } {
     // Downloads that were on their way out had their news then.
     let news = if o.is_live() { news_of(o, how, now) } else { quiet() }
     if o.unsure.len() > 0 {
@@ -566,12 +566,12 @@ fn close(mut o: Download, how: End, now: u64) -> () needs { DownloadStore } fail
     o.last_problem = .None
     keep(mut o, news)?
 }
-fn let_go(mut o: Download, how: End, told: str, seen: bool, now: u64) -> () needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem, Changed } {
+priv fn let_go(mut o: Download, how: End, told: str, seen: bool, now: u64) -> () needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem, Changed } {
     if Filer.carries(o.id) { return }
     if seen && !o.is_adopted() {
         // It may have gone on since we gave it up. Nothing that is whole is ever thrown away.
         let (asked, brought) = (o.unsure.clone(), o.filled.len())
-        if how is .Stalled | .Bad { .. } | .Filed { if gather(mut o, told, now)?.2 { return } }
+        if how is .Stalled | .Bad | .Filed { if gather(mut o, told, now)?.2 { return } }
         // Once everything is here nobody is asked any more. That the file goes is still said.
         if o.unsure.is_empty() && o.filled.len() == brought { o.unsure = move asked }
         // What is left in a place that was this download's alone is ours to throw away.

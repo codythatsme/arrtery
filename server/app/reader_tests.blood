@@ -2,7 +2,7 @@
 namespace app
 
 /// `trouble`: what it says instead of anything else.
-layer MockList(all: Vec<arrtery.Facts>, trouble: Option<arrtery.Problem>): arrtery.Catalogue {
+priv layer MockList(all: Vec<arrtery.Facts>, trouble: Option<arrtery.Problem>): arrtery.Catalogue {
     fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Problem } {
         if trouble is .Some(s) { fail s.clone() }
         // As catalogues do: every word is somewhere in one of its names, and a year in brackets is none of them.
@@ -15,16 +15,16 @@ layer MockList(all: Vec<arrtery.Facts>, trouble: Option<arrtery.Problem>): arrte
         all.find({ f => f.name.kind == name.kind && f.name.ids.any({ p => name.ids.contains(p) }) })
     }
 }
-layer Now.At(n: u64): Now {
+pub layer Now.At(n: u64): Now {
     fn zone() -> i64 { 0 }
     fn zone_at(seconds: u64) -> i64 { 0 }
     fn seconds() -> u64 { n }
     fn running() -> u64 { n }
 }
-fn listed(kind: arrtery.Kind, title: str, year: u32, id: str) -> arrtery.Facts {
+priv fn listed(kind: arrtery.Kind, title: str, year: u32, id: str) -> arrtery.Facts {
     arrtery.Facts { name: arrtery.Name { kind, title: title.clone(), year: .Some(year), ids: [arrtery.Pair { key: "list", value: id.clone() }] }, out: "$year-05-05" }
 }
-fn with_episodes(f: arrtery.Facts, names: [str]) -> arrtery.Facts {
+priv fn with_episodes(f: arrtery.Facts, names: [str]) -> arrtery.Facts {
     let out = f.clone()
     let n: u32 = 0
     for name in names {
@@ -33,7 +33,7 @@ fn with_episodes(f: arrtery.Facts, names: [str]) -> arrtery.Facts {
     }
     out
 }
-fn known_things() -> Vec<arrtery.Facts> {
+priv fn known_things() -> Vec<arrtery.Facts> {
     let glut = listed(.Film, "Ember", 2017, "3")
     glut.aliases = [arrtery.Alias { title: "Die letzte Glut" }]
     [
@@ -42,22 +42,22 @@ fn known_things() -> Vec<arrtery.Facts> {
         with_episodes(listed(.Show, "Tin Orchard", 2020, "12"), ["Pilot", "The Late Piano", "The Copper Kettle"])
     ]
 }
-fn furnish() needs { native.Db } fails { native.DbError } {
+priv fn furnish() needs { native.Db } fails { native.DbError } {
     store.lay_out()?
     store.set_roots([store.Root { id: "tv", path: "/media/tv", mark: "" }, store.Root { id: "films", path: "/media/films", mark: "" }], false, 1)?
 }
-fn stock(root: str, paths: Vec<str>) needs { native.Db } fails { native.DbError } {
+priv fn stock(root: str, paths: Vec<str>) needs { native.Db } fails { native.DbError } {
     let seen = paths.map({ p => core.Entry { path: p.clone(), bytes: 1_000 + p.len() } })
     let _ = store.take_stock(core.ScanInput { root: root.clone(), at: 50, seen, mark: .There }, [], store.files_in_root(root)?)?
 }
 /// Everything there is to recognise, one after the other.
-fn read_all() -> Reading needs { native.Db, Catalogues, NfoIds, LibrarySignals, LibraryProgressStore, ChangeFeed, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+priv fn read_all() -> Reading needs { native.Db, Catalogues, NfoIds, LibrarySignals, LibraryProgressStore, ChangeFeed, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     let r = Reading {}
-    for _ in 0u64..50 { if !read_one(mut r)? { break } }
+    for _ in 0..50 { if !read_one(mut r)? { break } }
     r
 }
 /// "Ember (2017): Ember (2017)/a.mkv > 1x02"
-fn known(kind: arrtery.Kind) -> Vec<str> needs { native.Db } fails { native.DbError } {
+priv fn known(kind: arrtery.Kind) -> Vec<str> needs { native.Db } fails { native.DbError } {
     let out: Vec<str> = []
     for c in store.cards(.Some(kind), "", .Name)? {
         let .Some(f) = store.title_record(core.TitleId { n: c.id })? else { continue }
@@ -69,7 +69,7 @@ fn known(kind: arrtery.Kind) -> Vec<str> needs { native.Db } fails { native.DbEr
     out.sort()
     out
 }
-fn asked() -> Vec<str> needs { native.Db } fails { native.DbError } { store.asked_unmatched_folders(0, 20)?.map({ n => "${n.folder}: ${n.said} ${n.guesses.map({ g => g.year ?? 0 })}" }) }
+priv fn asked() -> Vec<str> needs { native.Db } fails { native.DbError } { store.asked_unmatched_folders(0, 20)?.map({ n => "${n.folder}: ${n.said} ${n.guesses.map({ g => g.year ?? 0 })}" }) }
 
 test "sure, or ask, with whatever helps" {
     provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(known_things(), .None), Catalogues.Only("list"), LibrarySignals.Handed, NfoIds.None, LibraryProgressStore.Remembered, ChangeFeed.Silent, Now.At(1_798_134_000) } {
@@ -137,7 +137,7 @@ test "only what fails again and again waits by itself, and stopping is no failur
         provide { MockList(known_things(), .Some(arrtery.Problem { cause: .Offline, said: "The list is not responding" })), Catalogues.Only("list") } {
             let r = Reading {}
             assert read_one(mut r)? && store.next_unmatched_folder("films", 1_798_134_000)? is .Some(n) && n.id != first.id
-            for _ in 0u64..5 {
+            for _ in 0..5 {
                 r.films = Backoff {}
                 let _ = read_one(mut r)?
             }
@@ -158,13 +158,13 @@ test "the first day ends when everything was looked at, once" {
         finish_first(mut r)?
         assert store.setting(FIRST_DONE)? is .None
         let r = read_all()?
-        for _ in 0u64..2 { finish_first(mut r)? }
+        for _ in 0..2 { finish_first(mut r)? }
         let news = store.news(0, 5)?
         assert news.len() == 1 && news[0].said == "Library read: 2 videos · 2 unclear"
     } }
 }
 /// The same list, and about one of them it never gets any further.
-layer Grudge(all: Vec<arrtery.Facts>, about: str): arrtery.Catalogue {
+priv layer Grudge(all: Vec<arrtery.Facts>, about: str): arrtery.Catalogue {
     fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Problem } { provide { MockList(all, .None) } { arrtery.Catalogue.search(words, kind)? } }
     fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem } {
         if name.ids.any({ p => p.value == about }) { fail arrtery.Problem { cause: .Unclear, said: "The list stumbled." } }
@@ -172,9 +172,9 @@ layer Grudge(all: Vec<arrtery.Facts>, about: str): arrtery.Catalogue {
     }
 }
 /// Goes on for so long, looking every quarter of an hour.
-fn read_from(mut r: Reading, at: u64, looks: u64) needs { native.Db, Catalogues, NfoIds, LibrarySignals, LibraryProgressStore, ChangeFeed, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+priv fn read_from(mut r: Reading, at: u64, looks: u64) needs { native.Db, Catalogues, NfoIds, LibrarySignals, LibraryProgressStore, ChangeFeed, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     for i in 0..looks { provide { Now.At(at + i * 900) } {
-        for _ in 0u64..20 { if !read_one(mut r)? { break } }
+        for _ in 0..20 { if !read_one(mut r)? { break } }
         finish_first(mut r)?
     } }
 }
@@ -183,7 +183,7 @@ test "one that a list always fails for is set aside, the first day ends without 
         furnish()?
         stock("tv", ["Tin Orchard/Season 1/Tin Orchard S01E01.mkv", "The Glass Parish (2008)/Season 1/The Glass Parish S01E01.mkv"])?
         stock("films", [])?
-        let (began, r) = (1_798_134_000u64, Reading {})
+        let (began, r): (u64, Reading) = (1_798_134_000, Reading {})
         provide { Grudge(known_things(), "12"), Catalogues.Only("list") } { read_from(mut r, began, 5)? }
         let open = store.asked_unmatched_folders(0, 9)?
         assert open.len() == 1 && open[0].folder == "Tin Orchard" && open[0].said.contains("The list stumbled.")
@@ -211,15 +211,15 @@ test "a list that says nothing at all is not one title's fault" {
     } }
 }
 
-fn numbered(f: arrtery.Facts, many: u32) -> arrtery.Facts {
+priv fn numbered(f: arrtery.Facts, many: u32) -> arrtery.Facts {
     let names: Vec<str> = []
     for i in 1..=many { names.push("Episode $i") }
     with_episodes(f, names[..])
 }
-const FERNSIDE: [str; 6] = ["The Crooked Ladder", "The Hollow Lantern", "The Paper Ferry", "The Distant Signal", "The Late Piano", "The Copper Kettle"]
+priv const FERNSIDE: [str; 6] = ["The Crooked Ladder", "The Hollow Lantern", "The Paper Ferry", "The Distant Signal", "The Late Piano", "The Copper Kettle"]
 
 /// "Attic" has it all, and takes what is in this folder for the one with that number.
-fn attic_says(folder: str, title: str, id: str, episodes: Vec<(u32, u32)>) -> u64 needs { native.Db } fails { native.DbError } {
+priv fn attic_says(folder: str, title: str, id: str, episodes: Vec<(u32, u32)>) -> u64 needs { native.Db } fails { native.DbError } {
     let s = store.connect("a", "Attic", Map.new(), 1)?
     let _ = store.server_state(s)?
     let all: Vec<arrtery.FileMatch> = []
@@ -229,12 +229,15 @@ fn attic_says(folder: str, title: str, id: str, episodes: Vec<(u32, u32)>) -> u6
     s
 }
 /// Two seasons of so many, and nothing but numbers.
-fn two_seasons(folder: str, each: u32) -> (Vec<str>, Vec<(u32, u32)>) {
+priv fn two_seasons(folder: str, each: u32) -> (Vec<str>, Vec<(u32, u32)>) {
     let (paths, numbers): (Vec<str>, Vec<(u32, u32)>) = ([], [])
-    for s in 1u32..=2 { for e in 1..=each { paths.push("$folder/$folder - S0${s}E0$e - Episode $e.mkv"); numbers.push((s, e)) } }
+    for s in 1u32..=2 { for e in 1..=each {
+        paths.push("$folder/$folder - S0${s}E0$e - Episode $e.mkv")
+        numbers.push((s, e))
+    } }
     (paths, numbers)
 }
-fn piers() -> Vec<arrtery.Facts> {
+priv fn piers() -> Vec<arrtery.Facts> {
     [numbered(listed(.Show, "Quill Marsh: Pier 1", 2022, "30"), 4), numbered(listed(.Show, "Quill Marsh: Pier 2", 2025, "31"), 4), numbered(listed(.Show, "Quill Marsh in Short", 2024, "32"), 2), numbered(listed(.Show, "Quill Marsh: The First Years", 1999, "33"), 9)]
 }
 test "a counting word in front of its names does not make a show a question" {
@@ -281,12 +284,15 @@ test "a season that the list has a week later is no question any more" {
         let (paths, numbers) = two_seasons("Quill Marsh", 4)
         stock("tv", paths)?
         let _ = attic_says("Quill Marsh", "Quill Marsh", "30", numbers)?
-        let now = 1_798_134_000u64
+        let now: u64 = 1_798_134_000
         provide { MockList(piers(), .None), Catalogues.Only("list"), Now.At(now) } { let _ = read_all()? }
         assert asked()?.len() == 1 && known(.Show)?.len() == 4
         let later = piers()
         for e in 1u32..=4 { later[0].episodes.push(arrtery.Episode { season: 2, episode: e, title: "Episode $e", airs: "2023-01-0$e", ids: [arrtery.Pair { key: "list", value: "30-2-$e" }] }) }
-        provide { MockList(later.clone(), .None), Catalogues.Only("list"), Now.At(now + 6 * 86_400) } { let _ = read_all()?; assert asked()?.len() == 1 }
+        provide { MockList(later.clone(), .None), Catalogues.Only("list"), Now.At(now + 6 * 86_400) } {
+            let _ = read_all()?
+            assert asked()?.len() == 1
+        }
         provide { MockList(later, .None), Catalogues.Only("list"), Now.At(now + 8 * 86_400) } {
             // As it does when it is time to ask for the show again.
             let .Some(t) = store.title_by_ids(.Show, [arrtery.Pair { key: "list", value: "30" }])? else { return assert false }
@@ -335,13 +341,13 @@ test "a season that nobody has is no question, and what the owner said of all of
 
 // ---- a number, a country, and two titles in one folder
 
-fn with_number(f: arrtery.Facts, tmdb: str) -> arrtery.Facts {
+priv fn with_number(f: arrtery.Facts, tmdb: str) -> arrtery.Facts {
     let out = f.clone()
     out.name.ids.push(arrtery.Pair { key: "tmdb", value: tmdb.clone() })
     out
 }
 /// "8 Larder" for each title: how many videos it has.
-fn whose_are(kind: arrtery.Kind) -> Vec<str> needs { native.Db } fails { native.DbError } {
+priv fn whose_are(kind: arrtery.Kind) -> Vec<str> needs { native.Db } fails { native.DbError } {
     let out: Vec<str> = []
     for c in store.cards(.Some(kind), "", .Name)? { if store.title_record(core.TitleId { n: c.id })? is .Some(f) && !f.around.files.is_empty() { out.push("${f.around.files.len()} ${c.name}") } }
     out.sort()
@@ -365,14 +371,21 @@ test "a number in the name of a folder outweighs a film of the same name that is
         assert native.column<str>(sql"SELECT DISTINCT i.value FROM file f JOIN ident i ON i.title = f.title AND i.key = 'tmdb' WHERE f.path LIKE '%c.mkv'")? == ["501"]
     } }
 }
-fn larders() -> Vec<arrtery.Facts> { [numbered(listed(.Show, "Larder", 2024, "70"), 8), numbered(listed(.Show, "Larder: USA", 2025, "71"), 9)] }
-fn so_many(front: str, from: u32, to: u32) -> Vec<str> { let out: Vec<str> = []; for e in from..=to { out.push("$front${if e < 10 { "0" } else { "" }}$e.mkv") }; out }
+priv fn larders() -> Vec<arrtery.Facts> { [numbered(listed(.Show, "Larder", 2024, "70"), 8), numbered(listed(.Show, "Larder: USA", 2025, "71"), 9)] }
+priv fn so_many(front: str, from: u32, to: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in from..=to { out.push("$front${if e < 10 { "0" } else { "" }}$e.mkv") }
+    out
+}
 test "two editions of a show in one folder are two shows, together or one after the other" {
     for later in [false, true] { for (own, other) in [("Larder/Larder.S01E", "Larder/Larder.USA.S01E"), ("Larder/Season 01/Larder - S01E", "Larder/Season 01/Larder USA - S01E")] {
         provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(larders(), .None), Catalogues.Only("list"), LibrarySignals.Handed, NfoIds.None, LibraryProgressStore.Remembered, ChangeFeed.Silent, Now.At(1_798_134_000) } {
             furnish()?
             let all = so_many(own, 1, 8)
-            if later { stock("tv", all)?; let _ = read_all()? }
+            if later {
+                stock("tv", all)?
+                let _ = read_all()?
+            }
             all.append_move(so_many(other, 1, 9))
             stock("tv", all)?
             let _ = read_all()?
@@ -398,9 +411,9 @@ test "a folder in which all videos say where the show is from is that edition" {
         assert whose_are(.Show)? == ["9 Larder: USA"] && asked()?.is_empty()
     } }
 }
-const MARSH: [str; 6] = ["Reeds", "The Second Boat", "Low Bridge", "Nobody Rows", "Lantern Money", "The Far Bank"]
-fn ferries() -> Vec<arrtery.Facts> { [with_episodes(listed(.Show, "The Night Ferry", 2016, "60"), FERNSIDE), with_episodes(listed(.Show, "The Night Ferry: Marsh Line", 2020, "61"), MARSH), numbered(listed(.Show, "Tin Orchard", 2020, "62"), 6)] }
-fn title_no(id: str) -> core.TitleId needs { native.Db } fails { native.DbError } { store.title_by_ids(.Show, [arrtery.Pair { key: "list", value: id.clone() }])? ?? core.TitleId { n: 0 } }
+priv const MARSH: [str; 6] = ["Reeds", "The Second Boat", "Low Bridge", "Nobody Rows", "Lantern Money", "The Far Bank"]
+priv fn ferries() -> Vec<arrtery.Facts> { [with_episodes(listed(.Show, "The Night Ferry", 2016, "60"), FERNSIDE), with_episodes(listed(.Show, "The Night Ferry: Marsh Line", 2020, "61"), MARSH), numbered(listed(.Show, "Tin Orchard", 2020, "62"), 6)] }
+priv fn title_no(id: str) -> core.TitleId needs { native.Db } fails { native.DbError } { store.title_by_ids(.Show, [arrtery.Pair { key: "list", value: id.clone() }])? ?? core.TitleId { n: 0 } }
 test "what the owner says of one of two shows in a folder is said of that one alone" {
     provide { std.sys.Host, native.C } { provide { native.Db.Memory, MockList(ferries(), .None), Catalogues.Only("list"), LibrarySignals.Handed, NfoIds.None, LibraryProgressStore.Remembered, ChangeFeed.Silent, Now.At(1_798_134_000) } {
         furnish()?
@@ -459,7 +472,7 @@ test "a season that was taken for another show and is of the first one after all
 // ---- what the owner says while somebody is looking it up, and what they say of a year
 
 /// A list that takes its time, and meanwhile the owner says what the next question is about.
-layer Meanwhile(all: Vec<arrtery.Facts>, says: arrtery.Name): arrtery.Catalogue needs { native.Db } {
+priv layer Meanwhile(all: Vec<arrtery.Facts>, says: arrtery.Name): arrtery.Catalogue needs { native.Db } {
     fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Problem } {
         try { for n in native.column<u64>(sql"SELECT id FROM unmatched_folder WHERE told = ''")? { let _ = store.tell_unmatched_folder(n, store.guess_doc(arrtery.Found { name: says.clone() }))? } } catch { t => fail t.problem() }
         provide { MockList(all, .None) } { arrtery.Catalogue.search(words, kind)? }

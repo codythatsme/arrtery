@@ -2,92 +2,90 @@
 /// asks, and changes nothing, so it can be run at any time, also while arrtery runs and when it does not start.
 namespace app
 
-@derive(Copy, Eq) enum Grade { Fine, Note, Wrong }
+@derive(Copy, Eq) priv enum Grade { Fine, Note, Wrong }
 
-@derive(std.Json) struct CheckFinding { level: str, said: str }
-@derive(std.Json) struct CheckReport {
-    home: str
-    server: str
-    alive_only: bool
-    responding: bool = false
-    problems: u64 = 0
-    findings: Vec<CheckFinding> = []
+@derive(std.Json) priv struct CheckFinding { priv level: str, priv said: str }
+@derive(std.Json) priv struct CheckReport {
+    priv home: str
+    priv server: str
+    priv alive_only: bool
+    priv responding: bool = false
+    priv problems: u64 = 0
+    priv findings: Vec<CheckFinding> = []
 }
 
-fn CheckReport.record(mut report: CheckReport, grade: Grade, said: str) {
+priv fn CheckReport.record(mut report: CheckReport, grade: Grade, said: str) {
     let level = match grade { .Fine => "ok", .Note => "note", .Wrong => "error" }
     if grade == .Wrong { report.problems += 1 }
     report.findings.push(CheckFinding { level, said:said.clone() })
 }
 
-fn finding(grade: Grade, said: str, mut report: CheckReport) needs { std.sys.Stdio } {
-    report.record(grade,said)
-    let mark = match grade {
-        .Fine => "  ok     "
-        .Note => "  note   "
-        .Wrong => "  ERROR  "
-    }
-    say("$mark$said")
-}
-
 /// Less room than this for arrtery's own folder, and its database may soon have nowhere to grow.
-const LITTLE_ROOM: u64 = 500_000_000
+priv const LITTLE_ROOM: u64 = 500_000_000
 
-fn check(s: Settings) -> CheckReport needs { std.sys.Host, std.tasks.Tasks, native.C } {
+priv fn check(s: Settings) -> CheckReport needs { digest.C, std.sys.Host, std.tasks.Tasks, native.C } fails { StartupError } {
     let home = s.home.clone()
     let report = CheckReport { home:home.clone(),server:asked_at(s),alive_only:false }
-    say("arrtery $VERSION, data in $home")
+    say("arrtery $VERSION, data in $home")?
     provide { native.Disk.Real, native.Curl(s.reach, ""), native.TcpClient(s.reach, s.test_certificate) } {
         provide { ToMock(s.mock), Now.Of(s.clock_file), DryRun.Said(true, home) } {
             check_folder(s, mut report)
             match running_at(s) {
                 .Some(at) => {
                     report.responding = true
-                    finding(.Fine, "Server running at $at", mut report)
+                    report.record(.Fine, "Server running at $at")
                 }
-                .None => if is_held(home) { finding(.Wrong, "Server running, but not responding at ${asked_at(s)}. Set another port with --port.", mut report) } else { finding(.Note, "Server not running", mut report) }
+                .None => if is_held(home) { report.record(.Wrong, "Server running, but not responding at ${asked_at(s)}. Set another port with --port.") } else { report.record(.Note, "Server not running") }
             }
-            if std.sys.Fs.exists("$home/arrtery.db") ?? false { check_database(s, mut report) } else { finding(.Wrong, "No database in $home. Set another folder with --home, or start arrtery once.", mut report) }
+            if std.sys.Fs.exists("$home/arrtery.db") ?? false { check_database(s, mut report) } else { report.record(.Wrong, "No database in $home. Set another folder with --home, or start arrtery once.") }
         }
+    }
+    for item in report.findings {
+        let mark = match item.level {
+            "ok" => "  ok     "
+            "note" => "  note   "
+            _ => "  ERROR  "
+        }
+        say("$mark${item.said}")?
     }
     say(match report.problems {
         0 => "No problems found"
         1 => "1 problem found"
         n => "$n problems found"
-    })
+    })?
     report
 }
 
-fn check_folder(s: Settings, mut report: CheckReport) needs { std.sys.Fs, std.sys.Stdio, native.C, native.Disk } {
+priv fn check_folder(s: Settings, mut report: CheckReport) needs { std.sys.Fs, native.C, native.Disk } {
     let home = s.home.clone()
     let st = std.sys.Fs.stat(home) catch { std.sys.IoError { kind, .. } => {
-        finding(.Wrong, "Cannot open data folder: $kind", mut report)
+        report.record(.Wrong, "Cannot open data folder: $kind")
         return
     } }
     let (theirs, me) = (native.owner_of(home), native.person(""))
-    if theirs is .Some(n) && me is .Some(p) && n != p.id { finding(.Note, "Data folder belongs to another user. Some checks may be incomplete.", mut report) }
-    if st.mode.to_u64() % 64 != 0 { finding(.Wrong, "Other users can read the data folder, which contains your keys. Run: chmod 700 ${quoted(home)}", mut report) }
+    if theirs is .Some(n) && me is .Some(p) && n != p.id { report.record(.Note, "Data folder belongs to another user. Some checks may be incomplete.") }
+    if st.mode.to_u64() % 64 != 0 { report.record(.Wrong, "Other users can read the data folder, which contains your keys. Run: chmod 700 ${quoted(home)}") }
     let room = native.Disk.room(home) catch { native.DiskError { said, .. } => {
-        finding(.Wrong, said, mut report)
+        report.record(.Wrong, said)
         return
     } }
-    if room.free < LITTLE_ROOM { finding(.Wrong, "Only ${room.free / 1_000_000} MB free on the disk with the data folder", mut report) } else { finding(.Fine, "Data folder: ${room.free / 1_000_000_000} GB free", mut report) }
+    if room.free < LITTLE_ROOM { report.record(.Wrong, "Only ${room.free / 1_000_000} MB free on the disk with the data folder") } else { report.record(.Fine, "Data folder: ${room.free / 1_000_000_000} GB free") }
     match (try Site.open(s.web)) {
-        .Ok(_) => finding(.Fine, "Web app in ${s.web}", mut report)
-        .Err(h) => finding(.Wrong, h.said, mut report)
+        .Ok(_) => report.record(.Fine, "Web app in ${s.web}")
+        .Err(h) => report.record(.Wrong, h.said)
     }
 }
 
 /// `address` as somebody on this machine reaches it.
-fn asked_at(s: Settings) -> str { whereabouts(if s.address == 0 { http.LOOPBACK } else { s.address }, s.port, "") }
+priv fn asked_at(s: Settings) -> str { whereabouts(if s.address == 0 { http.LOOPBACK } else { s.address }, s.port, "") }
 /// Where it answers, if it does.
-fn running_at(s: Settings) -> Option<str> needs { arrtery.Web } {
+priv fn running_at(s: Settings) -> Option<str> needs { arrtery.Web } {
     let at = asked_at(s)
     let a = arrtery.Web.send(arrtery.WebRequest { url: "$at/api/state", wait_ms: 5_000, most: 100_000, changes: false }) catch { arrtery.Problem { .. } => return .None }
     if a.status == 200 && std.text.from_utf8_lossy(a.body).contains("\"setup\"") { .Some(at) } else { .None }
 }
 /// Whether an arrtery has this folder. It holds a lock in it for as long as it runs.
-fn is_held(home: str) -> bool needs { std.sys.Fs } {
+priv fn is_held(home: str) -> bool needs { std.sys.Fs } {
     let lock = std.sys.Fs.open("$home/lock", .Read) catch { std.sys.IoError { .. } => return false }
     defer std.sys.Fs.close_quiet(move lock)
     // Shared, so that two who look at the same moment do not take each other for arrtery.
@@ -95,13 +93,13 @@ fn is_held(home: str) -> bool needs { std.sys.Fs } {
 }
 
 /// For Docker, which asks every half minute.
-fn answers(s: Settings) -> CheckReport needs { native.C, std.sys.Clock, std.sys.Poll, std.sys.Stdio } {
+priv fn answers(s: Settings) -> CheckReport needs { digest.C, native.C, std.sys.Clock, std.sys.Poll, std.sys.Stdio } fails { StartupError } {
     let report = CheckReport { home:s.home.clone(),server:asked_at(s),alive_only:true }
     provide { native.Curl(s.reach, "") } { if running_at(s) is .Some(at) {
         report.responding = true
         let said = "Server responding at $at"
         report.record(.Fine,said)
-        say(said)
+        say(said)?
     } else {
         let said = "Server not responding at ${report.server}"
         report.record(.Wrong,said)
@@ -110,96 +108,96 @@ fn answers(s: Settings) -> CheckReport needs { native.C, std.sys.Clock, std.sys.
     report
 }
 
-fn check_database(s: Settings, mut report: CheckReport) needs { std.sys.Host, std.tasks.Tasks, native.C, native.Disk, arrtery.Web, arrtery.Tcp, DryRun, Now } {
+priv fn check_database(s: Settings, mut report: CheckReport) needs { digest.C, std.sys.Host, std.tasks.Tasks, native.C, native.Disk, arrtery.Web, arrtery.Tcp, DryRun, Now } {
     let file = "${s.home}/arrtery.db"
     try { provide { native.Db.Open(file, .{ read_only: true, readers: 1 }) } {
         let bad = store.wrong_with_it()?
         if bad != "" {
-            finding(.Wrong, "Database damaged: $bad. ${way_back(s.home)}", mut report)
+            report.record(.Wrong, "Database damaged: $bad. ${way_back(s.home)}")
             return
         }
         match store.state(store.schema())? {
             .Current => {}
-            .Older { .. } => {
-                finding(.Note, "Database from version ${store.used_by()}. It is upgraded when arrtery starts.", mut report)
+            .Older => {
+                report.record(.Note, "Database from version ${store.used_by()}. It is upgraded when arrtery starts.")
                 return
             }
             .Newer { by } => {
-                finding(.Wrong, is_newer_said(file, by), mut report)
+                report.record(.Wrong, is_newer_said(file, by))
                 return
             }
             .Empty | .Foreign => {
-                finding(.Wrong, "$file is not a database arrtery can use", mut report)
+                report.record(.Wrong, "$file is not a database arrtery can use")
                 return
             }
         }
         let h = store.holds()?
-        finding(.Fine, "Database: ${h.titles} titles, ${h.files} videos, ${size_said(file)}", mut report)
+        report.record(.Fine, "Database: ${h.titles} titles, ${h.files} videos, ${size_said(file)}")
         if store.owner()? is .None {
-            finding(.Note, "No owner yet. Open arrtery in a browser within an hour after it starts.", mut report)
+            report.record(.Note, "No owner yet. Open arrtery in a browser within an hour after it starts.")
             return
         }
         check_roots(mut report)?
         check_backups(s.home, mut report)?
         check_connections(s, mut report)?
-    } } catch { native.DbError { why, said } => finding(.Wrong, if why == .Damaged { "$said ${way_back(s.home)}" } else { said }, mut report) }
+    } } catch { native.DbError { why, said } => report.record(.Wrong, if why == .Damaged { "$said ${way_back(s.home)}" } else { said }) }
 }
 
-fn check_roots(mut report: CheckReport) needs { native.Db, native.Disk, std.sys.Fs, std.sys.Stdio } fails { native.DbError } {
+priv fn check_roots(mut report: CheckReport) needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbError } {
     let all = store.roots()?
-    if all.is_empty() { finding(.Note, "No films or shows folder set", mut report) }
+    if all.is_empty() { report.record(.Note, "No films or shows folder set") }
     for r in all {
         let what = what_is_in(r.id)
         let g = look_at(r.path, what)
-        if g.problem is .Some(x) { finding(.Wrong, "${r.path}: ${x.said}", mut report) }
-        else if r.mark != "" && g.mark != r.mark { finding(.Wrong, "${r.path}: different disk than before. $WAITS", mut report) }
-        else if !g.writable && store.setting(DRY_RUN)? is .Some(_) { finding(.Note, "${r.path}: read only. Enough for dry run; otherwise give the user arrtery runs as write permission.", mut report) }
-        else if !g.writable { finding(.Wrong, "${r.path}: read only. Give the user arrtery runs as write permission.", mut report) }
-        else { finding(.Fine, "${r.path}: $what${if g.free is .Some(n) { ", ${n / 1_000_000_000} GB free" } else { "" }}", mut report) }
+        if g.problem is .Some(x) { report.record(.Wrong, "${r.path}: ${x.said}") }
+        else if r.mark != "" && g.mark != r.mark { report.record(.Wrong, "${r.path}: different disk than before. $WAITS") }
+        else if !g.writable && store.setting(DRY_RUN)? is .Some(_) { report.record(.Note, "${r.path}: read only. Enough for dry run; otherwise give the user arrtery runs as write permission.") }
+        else if !g.writable { report.record(.Wrong, "${r.path}: read only. Give the user arrtery runs as write permission.") }
+        else { report.record(.Fine, "${r.path}: $what${if g.free is .Some(n) { ", ${n / 1_000_000_000} GB free" } else { "" }}") }
     }
 }
-fn check_backups(home: str, mut report: CheckReport) needs { native.Db, Now, std.sys.Stdio } fails { native.DbError } {
+priv fn check_backups(home: str, mut report: CheckReport) needs { native.Db, Now } fails { native.DbError } {
     let p = store.backup_plan()?
     let folder = if p.folder == "" { own_backups(home) } else { p.folder.clone() }
     let now = Now.seconds()
-    if p.problem != "" { finding(.Wrong, "Last backup failed. ${p.problem}", mut report) }
-    else if p.last == 0 { finding(.Note, "No backup yet. One is made every day while arrtery runs.", mut report) }
-    else if now > p.last + 3 * DAY_S { finding(.Note, "Last backup is ${(now - p.last) / DAY_S} days old. One is made every day while arrtery runs.", mut report) }
-    else { finding(.Fine, "Last backup: ${day_text(p.last / DAY_S)}, in $folder", mut report) }
+    if p.problem != "" { report.record(.Wrong, "Last backup failed. ${p.problem}") }
+    else if p.last == 0 { report.record(.Note, "No backup yet. One is made every day while arrtery runs.") }
+    else if now > p.last + 3 * DAY_S { report.record(.Note, "Last backup is ${(now - p.last) / DAY_S} days old. One is made every day while arrtery runs.") }
+    else { report.record(.Fine, "Last backup: ${day_text(p.last / DAY_S)}, in $folder") }
 }
 
-const CHECK_S: u64 = 20
+priv const CHECK_S: u64 = 20
 
 /// Asks each of them the question that Settings asks when somebody connects it.
-fn check_connections(s: Settings, mut report: CheckReport) needs { native.Db, native.Disk, arrtery.Web, arrtery.Tcp, DryRun, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+priv fn check_connections(s: Settings, mut report: CheckReport) needs { digest.C, native.Db, native.Disk, arrtery.Web, arrtery.Tcp, DryRun, Now, std.tasks.Tasks, std.sys.Fs, std.sys.Clock } fails { native.DbError } {
     let keys = keys_for(s.mock, s.keyless)
     provide { BundledKeys.These(keys), tvmaze.Pace.Shared, opensubtitles.Desk.Shared(keys.opensubtitles) } {
         for c in store.connections()? {
             let name = c.connection.name.clone()
             let part = part_of(c.connection.part) ?? {
-                finding(.Wrong, "$name: ${unknown(c.connection.part).said}", mut report)
+                report.record(.Wrong, "$name: ${unknown(c.connection.part).said}")
                 continue
             }
             if part.role is .Notifier {
                 match c.connection.problem {
-                    .Some(x) => finding(.Wrong, "$name: ${x.said}", mut report)
-                    .None => finding(.Fine, "$name: no errors. Not tested, because a test sends a message.", mut report)
+                    .Some(x) => report.record(.Wrong, "$name: ${x.said}")
+                    .None => report.record(.Fine, "$name: no errors. Not tested, because a test sends a message.")
                 }
                 continue
             }
             // It said itself until when it is no use to ask, and some sites count those who do.
             if c.connection.problem is .Some(x) && x.until > Now.seconds() {
-                finding(.Note, "$name: ${x.said}", mut report)
+                report.record(.Note, "$name: ${x.said}")
                 continue
             }
             let config = config_as(part.id, c.settings, s.home, store.setting("me")? ?? "check")?
             match (try do_within(CHECK_S, part.id, config, .Try)) {
                 .Ok(w) => {
-                    if w.problem is .Some(x) { finding(if x.cause is .Login | .Setup | .Storage { .Wrong } else { .Note }, "$name: ${x.said}", mut report) } else { finding(.Fine, "$name: OK", mut report) }
-                    for hint in w.hints { finding(.Note, "$name: $hint", mut report) }
-                    if w.puts is .Some(p) && nowhere(part, p)? is .Some(said) { finding(.Wrong, "$name: $said", mut report) }
+                    if w.problem is .Some(x) { report.record(if x.cause is .Login | .Setup | .Storage { .Wrong } else { .Note }, "$name: ${x.said}") } else { report.record(.Fine, "$name: OK") }
+                    for hint in w.hints { report.record(.Note, "$name: $hint") }
+                    if w.puts is .Some(p) && nowhere(part, p)? is .Some(said) { report.record(.Wrong, "$name: $said") }
                 }
-                .Err(x) => finding(.Wrong, "$name: ${x.said}", mut report)
+                .Err(x) => report.record(.Wrong, "$name: ${x.said}")
             }
         }
     }

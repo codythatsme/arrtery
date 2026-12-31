@@ -2,16 +2,16 @@
 ///
 /// Only the owner can ask for it, and only for the release that GitHub names as the newest. It is downloaded from there over a
 /// connection whose certificate is checked, and compared with the release's checksums; those carry a signature, which is checked
-/// where `RELEASE_KEY` is set. Then it has to run here and to upgrade a copy of the database. Only after all that is anything
+/// where `RELEASE_KEY` is set. Then it has to run here and to check a copy of the database. Only after all that is anything
 /// replaced, and only while no file is being moved.
 namespace app
 
-@derive(Copy, Eq, Show) pub enum UpdateStep { Downloading, Checking, Waiting, Restarting }
+@derive(Copy, Eq, Show) priv enum UpdateStep { Downloading, Checking, Waiting, Restarting }
 /// `percent` of the download, and how many `files` are still being moved.
-@derive(Copy, Eq, Show) pub struct UpdateProgress { step: UpdateStep, percent: u64 = 0, files: u64 = 0 }
+@derive(Copy, Eq, Show) priv struct UpdateProgress { priv step: UpdateStep, priv percent: u64 = 0, priv files: u64 = 0 }
 
 /// The update that is under way, for the task that does it and for the page that shows it.
-pub shareable service UpdateJob {
+priv shareable service UpdateJob {
     /// Progress when the request was accepted. A second request leaves the running update alone.
     fn ask(version: str) -> Option<UpdateProgress>
     fn asked() -> Option<str>
@@ -23,7 +23,7 @@ pub shareable service UpdateJob {
     fn go_on_as(program: str)
     fn next_program() -> Option<str>
 }
-struct UpdateJobState { version: str = "", progress: Option<UpdateProgress> = .None, next: str = "" }
+priv struct UpdateJobState { priv version: str = "", priv progress: Option<UpdateProgress> = .None, priv next: str = "" }
 pub layer UpdateJob.Kept: UpdateJob {
     let state: std.sync.Mutex<UpdateJobState> = no_update()
     defer drop_update(move state)
@@ -46,16 +46,16 @@ pub layer UpdateJob.Kept: UpdateJob {
     fn go_on_as(program: str) { state.with { mut s => { s.next = program.clone() } } }
     fn next_program() -> Option<str> { state.with { mut s => some_text(s.next) } }
 }
-fn no_update() -> std.sync.Mutex<UpdateJobState> { std.sync.Mutex.new(UpdateJobState {}) }
-fn drop_update(move s: std.sync.Mutex<UpdateJobState>) { let _ = std.sync.Mutex.into_inner(move s) }
+priv fn no_update() -> std.sync.Mutex<UpdateJobState> { std.sync.Mutex.new(UpdateJobState {}) }
+priv fn drop_update(move s: std.sync.Mutex<UpdateJobState>) { let _ = std.sync.Mutex.into_inner(move s) }
 
 // ---- the task
 
-const UPDATER: str = "updater"
-bundle Updating = { native.Db, FaultInjection, arrtery.Web, UpdateJob, ProgramFiles, FileMoves, TaskSignals, ChangeFeed, Now, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+priv const UPDATER: str = "updater"
+priv bundle Updating = { digest.C, crypto.Crypto, native.Db, FaultInjection, arrtery.Web, UpdateJob, ProgramFiles, FileMoves, TaskSignals, ChangeFeed, Now, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock }
 
 /// Runs until arrtery stops. `record` is there when this version is new and has not lasted yet.
-fn update_when_asked(here: ServerContext, record: Option<UpdateRecord>, development: bool) needs { Updating } {
+priv fn update_when_asked(here: ServerContext, record: Option<UpdateRecord>, development: bool) needs { Updating } {
     let began = std.sys.Clock.now()
     let lasts = (if development { 2_000 } else { LASTS_MS }) * 1_000_000
     let unproven = record.clone()
@@ -67,7 +67,10 @@ fn update_when_asked(here: ServerContext, record: Option<UpdateRecord>, developm
             unproven = .None
         }
         if UpdateJob.asked() is .Some(version) && here.installation is .Some(i) {
-            let failed: Option<str> = try { install_update(i, here, version)?; .None } catch {
+            let failed: Option<str> = try {
+                install_update(i, here, version)?
+                .None
+            } catch {
                 arrtery.Problem { cause: .Stopping, .. } => return
                 arrtery.Problem { said, .. } => .Some(said)
                 StartupError { said } => .Some(said)
@@ -76,14 +79,14 @@ fn update_when_asked(here: ServerContext, record: Option<UpdateRecord>, developm
             FileMoves.release()
             UpdateJob.over()
             log_error("Update to $version failed: $said")
-            store.update_failed(version, said, Now.seconds()) ?? ()
+            store.update_failed(version, said, Now.seconds()) catch { native.DbError { .. } => log_error("Could not record update failure.") }
             ChangeFeed.changed(["updates"])
         }
         if !TaskSignals.rest(UPDATER, if unproven is .Some(_) { 1_000 } else { 60_000 }) { return }
     }
 }
 /// It has lasted: nobody goes back any more.
-fn keep_update(home: str, u: UpdateRecord) needs { native.Db, ProgramFiles, ChangeFeed, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+priv fn keep_update(home: str, u: UpdateRecord) needs { native.Db, ProgramFiles, ChangeFeed, Now, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     forget_record(home)
     ProgramFiles.remove(u.previous)
     log_info("Updated from ${u.from} to $VERSION")
@@ -92,7 +95,7 @@ fn keep_update(home: str, u: UpdateRecord) needs { native.Db, ProgramFiles, Chan
 }
 
 /// Does all of it, and then has arrtery stop, to go on as the new version.
-fn install_update(i: Installation, here: ServerContext, version: str) needs { Updating } fails { arrtery.Problem, StartupError } {
+priv fn install_update(i: Installation, here: ServerContext, version: str) needs { Updating } fails { arrtery.Problem, StartupError } {
     log_info("Updating to $version")
     let from = "https://github.com/$MADE_AT/releases/download/v$version"
     let archive = "arrtery-${i.kind}.tar.gz"
@@ -101,28 +104,34 @@ fn install_update(i: Installation, here: ServerContext, version: str) needs { Up
     let want = sum_for(std.text.from_utf8_lossy(sums), archive) ?? fail StartupError { said: "The release has no $archive" }
     let got = fetch_archive("$from/$archive")?
     show_progress(UpdateProgress { step: .Checking })
-    if std.enc.hex_32(std.crypto.sha256(got)) != want { fail StartupError { said: "The download is damaged: wrong checksum" } }
+    if std.enc.hex_32(digest.sha256(got)) != want { fail StartupError { said: "The download is damaged: wrong checksum" } }
     let folder = ProgramFiles.put(i, here.home, version, got)?
     wait_for_moves()?
     show_progress(UpdateProgress { step: .Restarting })
     FaultInjection.passes("before update.record")
     write_record(here.home, UpdateRecord { from: VERSION, to: version.clone(), previous: i.folder.clone(), link: i.link.clone() })?
     FaultInjection.passes("before update.link")
-    ProgramFiles.lead_to(i.link, folder) catch { StartupError { said } => {
-        forget_record(here.home)
-        fail StartupError { said }
-    } }
+    ProgramFiles.lead_to(i.link, folder)?
     FaultInjection.passes("after update.link")
     log_info("Restarting as arrtery $version")
-    UpdateJob.go_on_as(i.link)
-    // The usual way to stop: whatever is under way gets the time it needs.
-    std.sys.Process.kill(std.sys.Process.pid().to_u64(), 15) ?? ()
+    restart(i, here.home) { => (try std.sys.Process.kill(std.sys.Process.pid().to_u64(), 15)).is_ok() }?
 }
-fn show_progress(p: UpdateProgress) needs { UpdateJob, ChangeFeed } { if UpdateJob.at(p) { ChangeFeed.changed(["updates"]) } }
+
+// Publish the handoff before signalling. On failure restore the link before
+// removing the record so a second failure still leaves a recoverable install.
+priv fn restart(i: Installation, home: str, signal: () -> bool from {}) needs { UpdateJob, ProgramFiles, std.sys.Fs } fails { StartupError } {
+    UpdateJob.go_on_as(i.link)
+    if signal() { return }
+    UpdateJob.go_on_as("")
+    ProgramFiles.lead_to(i.link, i.folder)?
+    forget_record(home)
+    fail StartupError { said: "Could not signal arrtery to restart." }
+}
+priv fn show_progress(p: UpdateProgress) needs { UpdateJob, ChangeFeed } { if UpdateJob.at(p) { ChangeFeed.changed(["updates"]) } }
 
 /// A copy to a slow disk takes hours at worst. One that takes longer than this stands still.
-const MOVES_WAIT_S: u64 = 6 * 3_600
-fn wait_for_moves() needs { FileMoves, UpdateJob, TaskSignals, ChangeFeed, std.sys.Clock } fails { arrtery.Problem } {
+priv const MOVES_WAIT_S: u64 = 6 * 3_600
+priv fn wait_for_moves() needs { FileMoves, UpdateJob, TaskSignals, ChangeFeed, std.sys.Clock } fails { arrtery.Problem } {
     FileMoves.hold()
     let end = std.sys.Clock.now() + MOVES_WAIT_S * 1_000_000_000
     loop {
@@ -133,17 +142,17 @@ fn wait_for_moves() needs { FileMoves, UpdateJob, TaskSignals, ChangeFeed, std.s
         rest_or_stop(500)?
     }
 }
-fn rest_or_stop(ms: u64) needs { TaskSignals } fails { arrtery.Problem } { if !TaskSignals.rest(UPDATER, ms) { fail arrtery.Problem { cause: .Stopping, said: native.STOPPING } } }
+priv fn rest_or_stop(ms: u64) needs { TaskSignals } fails { arrtery.Problem } { if !TaskSignals.rest(UPDATER, ms) { fail arrtery.Problem { cause: .Stopping, said: native.STOPPING } } }
 
 // ---- the download
 
-const PIECE: u64 = 2_097_152
+priv const PIECE: u64 = 2_097_152
 /// Ten times what a release has.
-const LARGEST_ARCHIVE: u64 = 500_000_000
+priv const LARGEST_ARCHIVE: u64 = 500_000_000
 
 /// So many bytes from there on. The answer has a 206 when that worked, and a 200 when somebody sends the whole at once.
-fn fetch_piece(url: str, at: u64) -> arrtery.WebResponse needs { arrtery.Web, TaskSignals } fails { arrtery.Problem } {
-    let tries = 0u64
+priv fn fetch_piece(url: str, at: u64) -> arrtery.WebResponse needs { arrtery.Web, TaskSignals } fails { arrtery.Problem } {
+    let tries: u64 = 0
     loop {
         tries += 1
         let ask = arrtery.WebRequest {
@@ -160,8 +169,8 @@ fn fetch_piece(url: str, at: u64) -> arrtery.WebResponse needs { arrtery.Web, Ta
         rest_or_stop(tries * 1_000)?
     }
 }
-fn fetch_whole(url: str) -> Vec<u8> needs { arrtery.Web, TaskSignals } fails { arrtery.Problem } { fetch_piece(url, 0)?.body }
-fn fetch_archive(url: str) -> Vec<u8> needs { arrtery.Web, UpdateJob, TaskSignals, ChangeFeed } fails { arrtery.Problem } {
+priv fn fetch_whole(url: str) -> Vec<u8> needs { arrtery.Web, TaskSignals } fails { arrtery.Problem } { fetch_piece(url, 0)?.body }
+priv fn fetch_archive(url: str) -> Vec<u8> needs { arrtery.Web, UpdateJob, TaskSignals, ChangeFeed } fails { arrtery.Problem } {
     let all: Vec<u8> = []
     loop {
         let a = fetch_piece(url, all.len())?
@@ -174,22 +183,23 @@ fn fetch_archive(url: str) -> Vec<u8> needs { arrtery.Web, UpdateJob, TaskSignal
     }
 }
 /// "bytes 0-99/1234" begins at 0 and is part of 1234.
-fn range_of(said: str) -> Option<(u64, u64)> {
+priv fn range_of(said: str) -> Option<(u64, u64)> {
     let words = said.replace("bytes ", "").replace("/", "-").split("-")
     if words.len() != 3 || !said.starts_with("bytes ") { return .None }
     .Some((number_from(words[0])?, number_from(words[2])?))
 }
 
 /// The checksum of one file, in what `sha256sum` writes about several.
-fn sum_for(sums: str, name: str) -> Option<str> {
+priv fn sum_for(sums: str, name: str) -> Option<str> {
     for line in sums.split("\n") {
         let words = line.trim().split("  ")
         if words.len() == 2 && words[0].len() == 64 && words[1].trim() == name { return .Some(std.text.lower(words[0])) }
     }
     .None
 }
-fn is_signed(message: [u8], signature: [u8], key: str) -> bool {
+priv fn is_signed(message: [u8], signature: [u8], key: str) -> bool needs { crypto.Crypto } {
     let k: [u8; 32] = [0; 32]
     if key.len() != 64 || signature.len() != 64 || (try std.enc.hex_decode(key, mut k)) is .Err(_) { return false }
-    std.crypto.ed25519_verify_bytes(k, message, signature) is .Valid
+    let sig = crypto.ed25519.Signature.from_bytes(signature) ?? return false
+    crypto.ed25519.PublicKey.new(k).verify(message, sig)
 }

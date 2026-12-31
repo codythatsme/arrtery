@@ -6,57 +6,57 @@ namespace core
 
 // ---- the mock server -----------------------------------------------------------------------------------
 
-const DOWNLOADER_STATUS: ConnectionId = ConnectionId { n: 1 }
-const OTHER: ConnectionId = ConnectionId { n: 2 }     // takes the same kind
+priv const DOWNLOADER_STATUS: ConnectionId = ConnectionId { n: 1 }
+priv const OTHER: ConnectionId = ConnectionId { n: 2 }     // takes the same kind
 
-struct Item { downloader_status: ConnectionId, told: str, print: str, got: u64 = 0, dead: Option<arrtery.FaultKind> = .None }
+priv struct Item { priv downloader_status: ConnectionId, priv told: str, priv print: str, priv got: u64 = 0, priv dead: Option<arrtery.FaultKind> = .None }
 /// Mistakes that somebody could make in a store, a downloader or a shelf. The model must notice every one.
-@derive(Copy, Eq, Show) enum Slip { None, SavesOver, OpensBlindly, Doubles, ForgetsWipes, KeepsQuiet }
+@derive(Copy, Eq, Show) priv enum Slip { None, SavesOver, OpensBlindly, Doubles, ForgetsWipes, KeepsQuiet }
 
 /// What somebody who is about to download knew when they began to ask the sources.
-struct Known { needed: Vec<UnitId>, tried: Vec<Tried> }
-struct State {
-    pages: MemoryDownloads = MemoryDownloads {}
-    items: Vec<Item> = []
-    units: Vec<UnitId> = []               // in the library
-    by: Vec<DownloadId> = []
-    away: bool = false
-    hidden: bool = false                  // `DOWNLOADER_STATUS` does not answer
-    apart: bool = true                    // nobody has looked at `DOWNLOADER_STATUS` since it did, or since arrtery began
-    plan: Option<Known> = .None
-    far: bool = false                     // the library is on another disk, and bringing something there takes a while
-    load: Option<DownloadId> = .None         // whose file is on its way there now
-    brought: Vec<DownloadId> = []            // whose arrived, and nobody has asked since
+priv struct Known { priv needed: Vec<UnitId>, priv tried: Vec<Tried> }
+priv struct State {
+    priv pages: MemoryDownloads = MemoryDownloads {}
+    priv items: Vec<Item> = []
+    priv units: Vec<UnitId> = []               // in the library
+    priv by: Vec<DownloadId> = []
+    priv away: bool = false
+    priv hidden: bool = false                  // `DOWNLOADER_STATUS` does not answer
+    priv apart: bool = true                    // nobody has looked at `DOWNLOADER_STATUS` since it did, or since arrtery began
+    priv plan: Option<Known> = .None
+    priv far: bool = false                     // the library is on another disk, and bringing something there takes a while
+    priv load: Option<DownloadId> = .None         // whose file is on its way there now
+    priv brought: Vec<DownloadId> = []            // whose arrived, and nobody has asked since
     // How much bad luck is left.
-    kills: u64 = 0
-    wipes: u64 = 0
-    removals: u64 = 0
-    stops: u64 = 0
-    naps: u64 = 0
-    rivals: u64 = 0
+    priv kills: u64 = 0
+    priv wipes: u64 = 0
+    priv removals: u64 = 0
+    priv stops: u64 = 0
+    priv naps: u64 = 0
+    priv rivals: u64 = 0
     // What the rules are about.
-    begun: Vec<str> = []                  // prints of every download a client ever began, and which client
-    excused: Vec<str> = []                // prints that may be begun once more: see `State.excuse`
-    lost_work: bool = false               // a finished file was thrown away while somebody needed it
-    wiped: Vec<DownloadId> = []              // vanished all at once, and nobody has answered
-    stopped: Vec<DownloadId> = []            // the owner said stop
-    torn: bool = false                    // a file was thrown away while it was being copied
-    judged: bool = false                  // one of those was given up without asking
-    retried: bool = false                 // a post was ordered after it was ruled out everywhere
-    slip: Slip = .None
+    priv begun: Vec<str> = []                  // prints of every download a client ever began, and which client
+    priv excused: Vec<str> = []                // prints that may be begun once more: see `State.excuse`
+    priv lost_work: bool = false               // a finished file was thrown away while somebody needed it
+    priv wiped: Vec<DownloadId> = []              // vanished all at once, and nobody has answered
+    priv stopped: Vec<DownloadId> = []            // the owner said stop
+    priv torn: bool = false                    // a file was thrown away while it was being copied
+    priv judged: bool = false                  // one of those was given up without asking
+    priv retried: bool = false                 // a post was ordered after it was ruled out everywhere
+    priv slip: Slip = .None
     // One step's fuse: when it is spent, the process is dead and nothing it does counts.
-    fuse: Option<u64> = .None
-    stop_at: Option<u64> = .None          // the owner stops the first download after so many effects
-    rival: bool = false                   // another task downloads for the same units a moment earlier
-    key: str = ""
+    priv fuse: Option<u64> = .None
+    priv stop_at: Option<u64> = .None          // the owner stops the first download after so many effects
+    priv rival: bool = false                   // another task downloads for the same units a moment earlier
+    priv key: str = ""
 }
 impl std.Eq for State { fn eq(a: State, b: State) -> bool { a.key == b.key } }
 impl std.Hash for State { fn hash(v: State) -> u64 { std.Hash.hash(v.key) } }
 
-fn dead() -> arrtery.Problem { arrtery.Problem { cause: .Unclear, said: "killed" } }
+priv fn dead() -> arrtery.Problem { arrtery.Problem { cause: .Unclear, said: "killed" } }
 
 /// True when the process is still alive to do this.
-fn State.lives(mut w: State) -> bool {
+priv fn State.lives(mut w: State) -> bool {
     if w.stop_at is .Some(n) {
         if n == 0 {
             w.stop_at = .None
@@ -68,7 +68,7 @@ fn State.lives(mut w: State) -> bool {
     w.fuse = .Some(n - 1)
     true
 }
-fn State.owner_stops(mut w: State) -> () {
+priv fn State.owner_stops(mut w: State) -> () {
     let .Some(i) = w.pages.downloads.find_index({ o => o.is_live() }) else { return }
     w.stopped.push(w.pages.downloads[i].id)
     w.pages.downloads[i].ended = JAN
@@ -77,16 +77,16 @@ fn State.owner_stops(mut w: State) -> () {
 }
 /// A job that went before we could write down that it was there looks just like one that never got there.
 /// Asking again is then right, and nobody could do better.
-fn State.excuse(mut w: State, i: Item) -> () {
+priv fn State.excuse(mut w: State, i: Item) -> () {
     if w.pages.downloads.any({ o => o.stage == .Asked && o.id.told("m") == i.told }) { w.excused.push(at_downloader_status(i.print, i.downloader_status)) }
 }
-fn at_downloader_status(print: str, downloader_status: ConnectionId) -> str { "$print@${downloader_status.n}" }
-fn State.gone(w: State) -> bool { w.fuse == .Some(0) }
+priv fn at_downloader_status(print: str, downloader_status: ConnectionId) -> str { "$print@${downloader_status.n}" }
+priv fn State.gone(w: State) -> bool { w.fuse == .Some(0) }
 
 
 // ---- everything the book talks to, over that model -----------------------------------------------
 
-layer State.Ledger(s: std.sync.Shared<std.sync.Mutex<State>>): DownloadStore {
+priv layer State.Ledger(s: std.sync.Shared<std.sync.Mutex<State>>): DownloadStore {
     fn open(download: Download, payload: arrtery.Payload, beside: Vec<DownloadId>, news: Vec<News>) -> Option<DownloadId> fails { arrtery.Problem } {
         let alive = std.sync.Shared.with_mutex(s) { mut w => w.lives() }
         if !alive { fail dead() }
@@ -120,20 +120,20 @@ layer State.Ledger(s: std.sync.Shared<std.sync.Mutex<State>>): DownloadStore {
     fn excuse(ids: Vec<DownloadId>, now: u64, news: Vec<News>) -> () {}
     fn take_up(id: DownloadId, downloader: ConnectionId, now: u64) -> bool { false }
 }
-fn State.open(mut w: State, download: Download, payload: arrtery.Payload, beside: Vec<DownloadId>, news: Vec<News>) -> Option<DownloadId> {
+priv fn State.open(mut w: State, download: Download, payload: arrtery.Payload, beside: Vec<DownloadId>, news: Vec<News>) -> Option<DownloadId> {
     let out = w.pages.downloads.any({ o => o.post == download.post && ends_it(o.stage) })
     let r = w.open_now(download, payload, beside, news)
     if out && r.is_some() { w.retried = true }
     r
 }
 /// True after an end that keeps every downloader from being asked for the post again.
-fn ends_it(s: Stage) -> bool {
+priv fn ends_it(s: Stage) -> bool {
     match s {
         .Asked | .Held => false
         .Leaving { how } | .Closed { how } => how == .Cancelled || how == .Removed || how == .Bad { fault_kind: .Damaged }
     }
 }
-fn State.open_now(mut w: State, download: Download, payload: arrtery.Payload, beside: Vec<DownloadId>, news: Vec<News>) -> Option<DownloadId> {
+priv fn State.open_now(mut w: State, download: Download, payload: arrtery.Payload, beside: Vec<DownloadId>, news: Vec<News>) -> Option<DownloadId> {
     if w.rival {
         w.rival = false
         let first = w.pages.open(download, payload, beside, news)
@@ -147,7 +147,7 @@ fn State.open_now(mut w: State, download: Download, payload: arrtery.Payload, be
     }
     w.pages.open(download, payload, beside, news)
 }
-fn State.save(mut w: State, download: Download, news: Vec<News>) -> bool {
+priv fn State.save(mut w: State, download: Download, news: Vec<News>) -> bool {
     let o = download.clone()
     if w.slip == .SavesOver && w.pages.downloads.find({ x => x.id == o.id }) is .Some(x) { o.rev = x.rev }
     let ok = w.pages.save(o, news)
@@ -155,7 +155,7 @@ fn State.save(mut w: State, download: Download, news: Vec<News>) -> bool {
     ok
 }
 
-layer State.Downloader(s: std.sync.Shared<std.sync.Mutex<State>>, downloader_status: ConnectionId): arrtery.Downloader {
+pub layer State.Downloader(s: std.sync.Shared<std.sync.Mutex<State>>, downloader_status: ConnectionId): arrtery.Downloader {
     fn look() -> arrtery.DownloaderView fails { arrtery.Problem } {
         let hidden = std.sync.Shared.with_mutex(s) { mut w => w.hides(downloader_status) || w.gone() }
         if hidden { fail dead() }
@@ -177,20 +177,20 @@ layer State.Downloader(s: std.sync.Shared<std.sync.Mutex<State>>, downloader_sta
         std.sync.Shared.with_mutex(s) { mut w => w.drop(id) }
     }
 }
-fn State.hides(w: State, downloader_status: ConnectionId) -> bool { w.hidden && downloader_status == DOWNLOADER_STATUS }
-fn State.view(w: State, downloader_status: ConnectionId) -> arrtery.DownloaderView {
+priv fn State.hides(w: State, downloader_status: ConnectionId) -> bool { w.hidden && downloader_status == DOWNLOADER_STATUS }
+priv fn State.view(w: State, downloader_status: ConnectionId) -> arrtery.DownloaderView {
     let jobs: Vec<arrtery.Job> = []
     let busy: u64 = 0
     for i in w.items {
         if i.downloader_status != downloader_status { continue }
         let state: arrtery.State = if i.dead is .Some(fault_kind) { .Failed { fault: arrtery.Fault { fault_kind, said: "" } } } else if i.got == 2 { .Done } else { .Working { doing: "" } }
-        if state is .Working { .. } { busy += 1 }
+        if state is .Working { busy += 1 }
         jobs.push(arrtery.Job { id: i.told.clone(), title: "", state, got: i.got })
     }
     arrtery.DownloaderView { jobs, room: if busy < 2 { 2 - busy } else { 0 } }
 }
 /// Two files each. The first is whole when half of it has come; the second is only a sample.
-fn State.listed(w: State, id: str) -> Vec<arrtery.File> {
+priv fn State.listed(w: State, id: str) -> Vec<arrtery.File> {
     let out: Vec<arrtery.File> = []
     for i in w.items {
         if i.told != id { continue }
@@ -200,12 +200,12 @@ fn State.listed(w: State, id: str) -> Vec<arrtery.File> {
     }
     out
 }
-fn State.put(mut w: State, downloader_status: ConnectionId, o: arrtery.Download) -> () {
+priv fn State.put(mut w: State, downloader_status: ConnectionId, o: arrtery.Download) -> () {
     if w.slip != .Doubles && w.items.any({ i => i.told == o.id }) { return }
     w.begun.push(at_downloader_status(o.payload.prints[0], downloader_status))
     w.items.push(Item { downloader_status, told: o.id.clone(), print: o.payload.prints[0].clone() })
 }
-fn State.drop(mut w: State, id: str) -> () {
+priv fn State.drop(mut w: State, id: str) -> () {
     if w.load is .Some(o) && o.told("m") == id { w.torn = true }
     for i in w.items {
         if i.told != id || i.got == 0 { continue }
@@ -216,7 +216,7 @@ fn State.drop(mut w: State, id: str) -> () {
     w.items.retain({ i => i.told != id })
 }
 
-layer State.Shelf(s: std.sync.Shared<std.sync.Mutex<State>>): Filer {
+pub layer State.Shelf(s: std.sync.Shared<std.sync.Mutex<State>>): Filer {
     fn take(download: Download, file: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> FilingResult fails { arrtery.Fault, arrtery.Problem } {
         let alive = std.sync.Shared.with_mutex(s) { mut w => !w.away && w.lives() }
         if !alive { fail dead() }
@@ -245,7 +245,7 @@ layer State.Shelf(s: std.sync.Shared<std.sync.Mutex<State>>): Filer {
     }
 }
 /// True while something is on its way, this or another. One at a time.
-fn State.sets_out(mut w: State, o: Download) -> bool {
+priv fn State.sets_out(mut w: State, o: Download) -> bool {
     if !w.far { return false }
     if w.brought.contains(o.id) {
         w.brought.retain({ x => x != o.id })
@@ -254,14 +254,14 @@ fn State.sets_out(mut w: State, o: Download) -> bool {
     if w.load is .None { w.load = .Some(o.id) }
     true
 }
-fn State.shelve(mut w: State, by: DownloadId, units: Vec<UnitId>) -> () {
+priv fn State.shelve(mut w: State, by: DownloadId, units: Vec<UnitId>) -> () {
     for x in units {
         if w.units.contains(x) { continue }
         w.units.push(x)
         w.by.push(by)
     }
 }
-layer State.Sources(s: std.sync.Shared<std.sync.Mutex<State>>): Sources {
+pub layer State.Sources(s: std.sync.Shared<std.sync.Mutex<State>>): Sources {
     fn find(source: ConnectionId, query: arrtery.Query, after: str) -> arrtery.Page { arrtery.Page { offers: [] } }
     fn fetch(source: ConnectionId, key: str) -> arrtery.Payload { arrtery.Payload { kind: HERE_KIND.clone(), body: [], prints: [key.clone()] } }
 }
@@ -269,9 +269,9 @@ layer State.Sources(s: std.sync.Shared<std.sync.Mutex<State>>): Sources {
 // ---- what can happen -----------------------------------------------------------------------------
 
 /// "a" and "b" both hold unit 1; "c" holds unit 2.
-fn unit_of(print: str) -> UnitId { if print == "c" { u(2) } else { u(1) } }
+priv fn unit_of(print: str) -> UnitId { if print == "c" { u(2) } else { u(1) } }
 
-@derive(Copy, Eq, Show) enum Act {
+@derive(Copy, Eq, Show) priv enum Act {
     Look { kill: Option<u64> }            // one look, killed after so many effects
     LookThere                             // one look at the other downloader
     Chase { kill: Option<u64> }           // download what is needed, killed after so many effects
@@ -292,9 +292,9 @@ fn unit_of(print: str) -> UnitId { if print == "c" { u(2) } else { u(1) } }
     Nap                                   // a long time in which nothing moves
 }
 
-struct Small { slip: Slip = .None, kills: u64 = 1, wipes: u64 = 1, removals: u64 = 1, stops: u64 = 0, naps: u64 = 0, rivals: u64 = 0, trouble: bool = false, slow: bool = false, both: bool = false, far: bool = false, posts: Vec<str> }
+priv struct Small { priv slip: Slip = .None, priv kills: u64 = 1, priv wipes: u64 = 1, priv removals: u64 = 1, priv stops: u64 = 0, priv naps: u64 = 0, priv rivals: u64 = 0, priv trouble: bool = false, priv slow: bool = false, priv both: bool = false, priv far: bool = false, priv posts: Vec<str> }
 
-fn Small.context(m: Small, w: State) -> (SearchContext, Vec<Candidate>) {
+priv fn Small.context(m: Small, w: State) -> (SearchContext, Vec<Candidate>) {
     let b = a_context(2)
     b.units[0].id = u(1)
     b.units[1].id = u(2)
@@ -314,23 +314,23 @@ fn Small.context(m: Small, w: State) -> (SearchContext, Vec<Candidate>) {
     (b, all)
 }
 
-@derive(Copy, Eq) enum Errand { Look { downloader_status: ConnectionId }, Chase, Finish, Answer { removed: bool } }
-fn State.run(mut w: State, m: Small, e: Errand) -> () {
+@derive(Copy, Eq) priv enum Errand { Look { downloader_status: ConnectionId }, Chase, Finish, Answer { removed: bool } }
+priv fn State.run(mut w: State, m: Small, e: Errand) -> () {
     let (b, all) = m.context(w)
     if e is .Finish && w.plan is .Some(p) {
         b.needed = p.needed.clone()
         b.tried = p.tried.clone()
     }
     // The clock stands still here. What was a moment ago is long enough ago for a look to count.
-    if e is .Look { .. } { for o in mut w.pages.downloads { if o.looked > JAN - MINUTE { o.looked = JAN - APART } } }
+    if e is .Look { for o in mut w.pages.downloads { if o.looked > JAN - MINUTE { o.looked = JAN - APART } } }
     let apart = w.apart
     let s = std.sync.Shared.new_mutex(std.mem.replace(mut w, move State {}))
     let at = match e {
         .Look { downloader_status } => downloader_status
-        .Chase | .Finish | .Answer { .. } => DOWNLOADER_STATUS
+        .Chase | .Finish | .Answer => DOWNLOADER_STATUS
     }
     let met = false
-    provide { State.Ledger(s), State.Downloader(s, at), State.Shelf(s), State.Sources(s) } {
+    provide { TestMarks, State.Ledger(s), State.Downloader(s, at), State.Shelf(s), State.Sources(s) } {
         match e {
             .Look { downloader_status } => met = tend(downloader_status, "m", { => JAN }, if downloader_status == DOWNLOADER_STATUS && apart { .Some(JAN) } else { .None }).met
             .Chase | .Finish => { let _ = order_best(mut b, all, decide(b, all)) ?? StartedDownloads {} }
@@ -347,13 +347,13 @@ fn State.run(mut w: State, m: Small, e: Errand) -> () {
     } else if e is .Look { downloader_status } && downloader_status == DOWNLOADER_STATUS { w.apart = !met }
 }
 
-fn Small.go(m: Small, from: State, a: Act) -> State {
+priv fn Small.go(m: Small, from: State, a: Act) -> State {
     let w = from.clone()
     m.advance(mut w, a)
     w.record_key()
     w
 }
-fn Small.advance(m: Small, mut w: State, a: Act) -> () {
+priv fn Small.advance(m: Small, mut w: State, a: Act) -> () {
     w.fuse = .None
     w.stop_at = .None
     match a {
@@ -439,7 +439,7 @@ fn Small.advance(m: Small, mut w: State, a: Act) -> () {
     w.tidy()
 }
 /// Forgets what nobody looks at, so that two states that will behave the same are the same.
-fn State.tidy(mut w: State) -> () {
+priv fn State.tidy(mut w: State) -> () {
     w.fuse = .None
     w.stop_at = .None
     w.rival = false
@@ -450,7 +450,7 @@ fn State.tidy(mut w: State) -> () {
     }
 }
 /// Only the explorer compares states. Recovery follows a single path.
-fn State.record_key(mut w: State) -> () {
+priv fn State.record_key(mut w: State) -> () {
     let k = "${w.away} ${w.hidden} ${w.apart} ${w.kills} ${w.wipes} ${w.removals} ${w.stops} ${w.naps} ${w.rivals} ${w.lost_work} ${w.torn} ${w.judged} ${w.retried} ${w.load} ${w.brought}|"
     if w.plan is .Some(p) { k.push("${p.needed} ${p.tried}|") }
     for o in w.pages.downloads {
@@ -464,7 +464,7 @@ fn State.record_key(mut w: State) -> () {
     w.key = move k
 }
 /// How many effects a full run has: the moments at which it can be killed.
-fn Small.effects(m: Small, from: State, e: Errand) -> u64 {
+priv fn Small.effects(m: Small, from: State, e: Errand) -> u64 {
     let w = from.clone()
     w.fuse = .Some(1_000)
     w.stop_at = .None
@@ -483,7 +483,7 @@ impl verify.Model<State, Act> for Small {
         out.push(.Look { kill: .None })
         out.push(.Chase { kill: .None })
         if m.both { out.push(.LookThere) }
-        if m.slow { out.push(if s.plan is .None { Act.Plan } else { Act.Finish }) }
+        if m.slow { out.push(if s.plan is .None { .Plan } else { .Finish }) }
         if s.load is .Some(_) { out.push(.Arrive) }
         if s.rivals > 0 { out.push(.ChaseBeaten) }
         if s.kills > 0 {
@@ -515,13 +515,13 @@ impl verify.Model<State, Act> for Small {
     }
     fn step(m: Self, s: State, a: Act) -> Option<State> { .Some(m.go(s, a)) }
     fn check(m: Self, s: State, mut broken: Vec<verify.FailureId>) {
-        for rule in move m.broken_by(s) { broken.push(verify.FailureId.invariant("book", verify.FailureKind.Custom(rule))) }
+        for rule in move m.broken_by(s) { broken.push(verify.FailureId.invariant("book", .Custom(rule))) }
     }
 }
 
 // ---- the rules ------------------------------------------------------------------------------------
 
-fn Small.broken_by(m: Small, w: State) -> Vec<str> {
+priv fn Small.broken_by(m: Small, w: State) -> Vec<str> {
     let out: Vec<str> = []
     // Written down before it was asked for, so nothing of ours is ever a stranger.
     for i in w.items { if !w.pages.downloads.any({ o => o.id.told("m") == i.told }) { out.push("a job nobody wrote down") } }
@@ -547,7 +547,7 @@ fn Small.broken_by(m: Small, w: State) -> Vec<str> {
     out
 }
 /// From here on nothing goes wrong. Everything must then come to an end, and what can be had must be here.
-fn Small.ends_from(m: Small, from: State) -> Option<str> {
+priv fn Small.ends_from(m: Small, from: State) -> Option<str> {
     let w = from.clone()
     w.away = false
     w.hidden = false
@@ -573,11 +573,11 @@ fn Small.ends_from(m: Small, from: State) -> Option<str> {
     .None
 }
 
-fn explored(m: Small) -> verify.Proof<Act> {
+priv fn explored(m: Small) -> verify.Proof<Act> {
     verify.spec<Small, State, Act>(m.clone()).try_explore(.{ name: "book", max_states: .Some(400_000), deadlock: true }).verdict
 }
 /// Says every step that led to a mistake, for the message of a failed proof names only the rule.
-fn prove(m: Small) -> () needs { std.test.Asserts } {
+priv fn prove(m: Small) -> () needs { std.test.Asserts } {
     let p = explored(m)
     if p is .Violated { witness, .. } && witness is .Trace { steps, .. } { assert "$steps" == "" }
     p.assert_proved()
@@ -617,7 +617,7 @@ test "the model notices a store, a client or a memory that makes mistakes" {
         ("a book that forgets what vanished together", Small { slip: .ForgetsWipes, posts: ["a", "c"], kills: 0, removals: 0 }, "a job that vanished with all the others was given up without asking"),
     ]
     for c in cases {
-        verify.breaks(c.0, explored(c.1), op: .Some("book"), kind: .Some(verify.FailureKind.Custom(c.2.clone()))).assert_caught()
+        verify.breaks(c.0, explored(c.1), op: .Some("book"), kind: .Some(.Custom(c.2.clone()))).assert_caught()
     }
 }
 

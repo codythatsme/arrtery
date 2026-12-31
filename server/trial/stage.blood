@@ -10,21 +10,21 @@ pub shareable service Stage {
     fn tick() -> ()
 }
 
-fn broken(rule: str, saw: str) -> Broken { Broken { rule: rule.clone(), saw: saw.clone() } }
+priv fn broken(rule: str, saw: str) -> Broken { Broken { rule: rule.clone(), saw: saw.clone() } }
 
 /// Every failure passes through here: none may tell a secret, and each must say something.
-fn hushed(s: arrtery.Problem) -> arrtery.Problem needs { Stage } fails { Broken } {
+priv fn hushed(s: arrtery.Problem) -> arrtery.Problem needs { Stage } fails { Broken } {
     for secret in Stage.secrets() { if s.said.contains(secret) { fail broken("no secret is in what is said", s.said) } }
     if s.said.trim().is_empty() { fail broken("trouble is said in words", "nothing, for ${s.cause}") }
     s.clone()
 }
 /// What was asked must not have worked, and for that reason.
-fn refused(rule: str, got: Option<arrtery.Problem>, cause: arrtery.Cause) needs { Stage } fails { Broken } {
+priv fn refused(rule: str, got: Option<arrtery.Problem>, cause: arrtery.Cause) needs { Stage } fails { Broken } {
     let .Some(s) = got else { fail broken(rule, "it says that all is well") }
     let s = hushed(s)?
     if s.cause != cause { fail broken(rule, "${s.cause}: ${s.said}") }
 }
-fn unique(rule: str, keys: Vec<str>) fails { Broken } {
+priv fn unique(rule: str, keys: Vec<str>) fails { Broken } {
     let seen: Set<str> = Set.new()
     for k in keys { if k.is_empty() || !seen.insert(k.clone()) { fail broken(rule, "“$k” more than once, or empty") } }
 }

@@ -1,35 +1,35 @@
 /// A server with an owner that knows films, with two empty folders that nobody chose yet.
 namespace tests
 
-pub fn library() needs { Effects } {
+priv fn library() needs { Effects } {
     arrtery()
     owner()
     knows_films()
 }
 /// TMDB wants a key.
-pub fn knows_films() needs { Effects } {
+priv fn knows_films() needs { Effects } {
     let id = get("/api/connections").text("connections/[part=tmdb]/id")
     let _ = put("/api/connections/$id", "{part: tmdb, settings: {key: ${quoted(key_of("tmdb").text("key"))}}}")
 }
-pub fn choose_folders() -> Json needs { Effects } { put("/api/folders", "{tv: ${quoted(tv())}, films: ${quoted(films())}}") }
+priv fn choose_folders() -> Json needs { Effects } { put("/api/folders", "{tv: ${quoted(tv())}, films: ${quoted(films())}}") }
 /// Files of the mock server's making, named as people name them. Answers their paths. `titles` is "all" or "[copperwing, two-moons]".
-pub fn shelve(folder: str, titles: str, kind: str) -> Vec<str> needs { Effects } { shelve_with(folder, titles, kind, "{}") }
-pub fn shelve_with(folder: str, titles: str, kind: str, more: str) -> Vec<str> needs { Effects } {
+priv fn shelve(folder: str, titles: str, kind: str) -> Vec<str> needs { Effects } { shelve_with(folder, titles, kind, "{}") }
+priv fn shelve_with(folder: str, titles: str, kind: str, more: str) -> Vec<str> needs { Effects } {
     mock_set("shelve", json("{folder: ${quoted(folder)}, titles: $titles, kind: $kind}").with(more).encode()).rows("made", "")
 }
 
-pub fn recognition() -> Json needs { Effects } { get("/api/recognition") }
+priv fn recognition() -> Json needs { Effects } { get("/api/recognition") }
 /// Until nothing is left to look at. What only the owner can say may be left.
-pub fn settled() -> Json needs { Effects } { settled_within(60) }
-pub fn settled_within(secs: u64) -> Json needs { Effects } {
-    let _ = eventually_every(200, "everything to be looked at", secs) { => is_settled(recognition()) }
+priv fn settled() -> Json needs { Effects } { settled_within(60) }
+priv fn settled_within(secs: u64) -> Json needs { Effects } {
+    let _ = expect_eventually_every(200, "everything to be looked at", secs) { => is_settled(recognition()) }
     recognition()
 }
-fn is_settled(r: Json) -> bool needs { Effects } { !r.is("first") && !r.is("busy") }
+priv fn is_settled(r: Json) -> bool needs { Effects } { !r.is("first") && !r.is("busy") }
 /// Somebody presses "look now".
-pub fn look_now() needs { Effects } { let _ = post("/api/recognition", "{do: go}") }
+priv fn look_now() needs { Effects } { let _ = post("/api/recognition", "{do: go}") }
 /// The same, until all that comes of it is over.
-pub fn look_again() -> Json needs { Effects } {
+priv fn look_again() -> Json needs { Effects } {
     // Looks are told apart by the second in which they ended.
     advance_clock("1m")
     let since = mock_now()
@@ -38,15 +38,15 @@ pub fn look_again() -> Json needs { Effects } {
     settled()
 }
 /// So much time passes, and arrtery goes through every folder again by itself: "7h" is enough for that.
-pub fn sweep(much: str) needs { Effects } {
+priv fn sweep(much: str) needs { Effects } {
     advance_clock(much)
     all_gone_through(mock_now())
 }
 /// Every root that is not away was gone through since then, by the clock of the mock server.
-pub fn all_gone_through(since: i64) needs { Effects } {
-    let _ = eventually("every folder to be gone through", 40) { => not_gone_through(since) == 0 }
+priv fn all_gone_through(since: i64) needs { Effects } {
+    let _ = expect_eventually("every folder to be gone through", 40) { => not_gone_through(since) == 0 }
 }
-fn not_gone_through(since: i64) -> i64 needs { Effects } {
+priv fn not_gone_through(since: i64) -> i64 needs { Effects } {
     // The file list is committed before the scanner schedules its next pass.
     // Wait for it to finish before advancing the mock clock another day.
     db_number(sql"SELECT count(*) FROM root r WHERE r.away = '' AND (r.swept < ${since - 5} OR NOT EXISTS (
@@ -54,46 +54,46 @@ fn not_gone_through(since: i64) -> i64 needs { Effects } {
 }
 
 /// All of them, page after page. `query` is "" or "?status=here".
-pub fn titles(query: str) -> Vec<Json> needs { Effects } { every_page("/api/titles$query", "titles") }
+priv fn titles(query: str) -> Vec<Json> needs { Effects } { every_page("/api/titles$query", "titles") }
 /// Everything under `what` in an answer that comes in pages.
-pub fn every_page(path: str, what: str) -> Vec<Json> needs { Effects } {
+priv fn every_page(path: str, what: str) -> Vec<Json> needs { Effects } {
     let out: Vec<Json> = []
     let next = ""
     loop {
-        let page = get(if next == "" { path.clone() } else { "$path${if path.contains("?") { "&" } else { "?" }}after=${in_url(next)}" })
+        let page = if next == "" { get(path) } else { get("$path${if path.contains("?") { "&" } else { "?" }}after=${in_url(next)}") }
         for x in page.all(what) { out.push(x.clone()) }
         next = page.said("next")
         if next == "" { return out }
     }
 }
 /// Everything about it, or null.
-pub fn title(name: str) -> Json needs { Effects } { title_of(name, "") }
-pub fn title_of(name: str, year: str) -> Json needs { Effects } {
+priv fn title(name: str) -> Json needs { Effects } { title_of(name, "") }
+priv fn title_of(name: str, year: str) -> Json needs { Effects } {
     for t in titles("") { if t.text("title") == name && (year == "" || t.text("year") == year) { return one(t.num("id")) } }
     .Null
 }
 /// "1x02" of every episode that is here.
-pub fn here(name: str) -> Vec<str> needs { Effects } { here_of(name, "") }
-pub fn here_of(name: str, year: str) -> Vec<str> needs { Effects } {
+priv fn here(name: str) -> Vec<str> needs { Effects } { here_of(name, "") }
+priv fn here_of(name: str, year: str) -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for (which, u) in units_in(title_of(name, year)) { if u.text("status") == "here" { out.push(which.clone()) } }
     out.sort()
     out
 }
-pub fn one(id: i64) -> Json needs { Effects } { get("/api/titles/$id") }
+priv fn one(id: i64) -> Json needs { Effects } { get("/api/titles/$id") }
 /// ("1x02", unit) of a show, or ("", unit) of a film.
-pub fn units(id: i64) -> Vec<(str, Json)> needs { Effects } { units_in(one(id)) }
-pub fn units_in(t: Json) -> Vec<(str, Json)> needs { Effects } {
+priv fn units(id: i64) -> Vec<(str, Json)> needs { Effects } { units_in(one(id)) }
+priv fn units_in(t: Json) -> Vec<(str, Json)> needs { Effects } {
     if t.has("unit") && !t.is_null("unit") { return [("", t.at("unit"))] }
     let out: Vec<(str, Json)> = []
     for s in t.all("seasons") { for u in s.all("units") { out.push((which_of(s.num("number"), u.num("episode")), u.clone())) } }
     out
 }
-pub fn which_of(season: i64, episode: i64) -> str { "${season}x${if episode < 10 { "0" } else { "" }}$episode" }
-pub fn unit(id: i64, which: str) -> Json needs { Effects } {
+priv fn which_of(season: i64, episode: i64) -> str { "${season}x${if episode < 10 { "0" } else { "" }}$episode" }
+priv fn unit(id: i64, which: str) -> Json needs { Effects } {
     for (w, u) in units(id) { if w == which { return u.clone() } }
     wrong("title $id has no unit \"$which\"")
     .Null
 }
-pub fn news() -> Vec<str> needs { Effects } { get("/api/news").rows("news", "said") }
-pub fn news_with(part: str) -> Vec<str> needs { Effects } { news().filter({ n => n.contains(part) }) }
+priv fn news() -> Vec<str> needs { Effects } { get("/api/news").rows("news", "said") }
+priv fn news_with(part: str) -> Vec<str> needs { Effects } { news().filter({ n => n.contains(part) }) }

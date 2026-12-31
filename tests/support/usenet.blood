@@ -7,10 +7,10 @@
 /// somebody else can use as well it is tagged "program", and does not run with the engine.
 namespace tests
 
-pub struct Usenet {}
+@derive(Copy) pub struct Usenet {}
 
 /// Whether it is arrtery's own engine. A test that is about one of them says so: `Usenet.is("own")`, `Usenet.is("sabnzbd")`.
-pub fn is_own() -> bool needs { Effects } {
+priv fn is_own() -> bool needs { Effects } {
     let said = TestEnv.noted("usenet")
     if said == "" { std.sys.Env.var("ARRTERY_USENET") is .Some("own") } else { said == "own" }
 }
@@ -43,28 +43,34 @@ pub fn Usenet.takes(seconds: u64) needs { Effects } { let _ = mock_set(if is_own
 pub fn Usenet.paused(yes: bool) needs { Effects } { let _ = mock_set("sab", "{paused: $yes}") }
 /// Its disk is full, or no longer.
 pub fn Usenet.full(yes: bool) needs { Effects } {
-    if !is_own() { let _ = mock_set("sab", "{full: $yes}"); return }
+    if !is_own() {
+        let _ = mock_set("sab", "{full: $yes}")
+        return
+    }
     let strings = TestEnv.noted("always").lines().filter({ x => x != "" })
     if yes { strings.push("full") }
     Server.inject(strings)
 }
 /// It knows of nothing any more, and nothing is left of it.
 pub fn Usenet.forgets() needs { Effects } {
-    if !is_own() { let _ = mock_set("sab", "{forget: true}"); return }
+    if !is_own() {
+        let _ = mock_set("sab", "{forget: true}")
+        return
+    }
     Server.kill()
     if exists("${home()}/parts/usenet") { remove("${home()}/parts/usenet") }
     for j in Usenet.jobs() { remove(j) }
     Server.start()
 }
 /// A folder for each download of its own engine: "Title.[k3-17]".
-pub fn Usenet.jobs() -> Vec<str> needs { Effects } {
+priv fn Usenet.jobs() -> Vec<str> needs { Effects } {
     let out: Vec<str> = []
     for n in names_in(Usenet.folder()) { if n.ends_with("]") { out.push("${Usenet.folder()}/$n") } }
     out
 }
 /// How many it has not finished, and how many it has finished and not let go.
 pub fn Usenet.queue() -> u64 needs { Effects } { Usenet.queued().len() }
-pub fn Usenet.queued() -> Vec<Json> needs { Effects } {
+priv fn Usenet.queued() -> Vec<Json> needs { Effects } {
     if !is_own() { return mock("sab").all("queue") }
     downloads().all("now").filter({ o => o.said("downloader") == Usenet.called() && (o.said("status") == "ordered" || o.said("status") == "fetching") && o.is_null("question") })
 }

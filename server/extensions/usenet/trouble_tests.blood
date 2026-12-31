@@ -4,7 +4,7 @@ namespace usenet
 
 /// The same disk, and something about it that is odd. `refuses`: no file with this in its name can be made. `huge`: files are as
 /// large as it says.
-layer Odd(refuses: str, huge: u64): arrtery.Workspace needs { arrtery.Workspace } {
+priv layer Odd(refuses: str, huge: u64): arrtery.Workspace needs { arrtery.Workspace } {
     fn open(at: arrtery.WorkPath, bytes: u64) -> arrtery.OpenFile fails { arrtery.Problem } {
         if refuses != "" && at.path.contains(refuses) { fail arrtery.Problem { cause: .Setup, said: "The disk refused it." } }
         arrtery.Workspace.open(at, bytes)?
@@ -22,7 +22,7 @@ layer Odd(refuses: str, huge: u64): arrtery.Workspace needs { arrtery.Workspace 
     fn room(shelf: arrtery.WorkArea) -> arrtery.DiskSpace fails { arrtery.Problem } { arrtery.Workspace.room(shelf)? }
 }
 /// Somebody lets go of this download while it is written down.
-layer Impatient(board: std.sync.Mutex<Board>, id: str): arrtery.Workspace needs { arrtery.Workspace, std.sys.Clock } {
+priv layer Impatient(board: std.sync.Mutex<Board>, id: str): arrtery.Workspace needs { arrtery.Workspace, std.sys.Clock } {
     fn open(at: arrtery.WorkPath, bytes: u64) -> arrtery.OpenFile fails { arrtery.Problem } { arrtery.Workspace.open(at, bytes)? }
     fn size(s: arrtery.OpenFile) -> u64 fails { arrtery.Problem } { arrtery.Workspace.size(s)? }
     fn rename(from: arrtery.WorkPath, to: arrtery.WorkPath) -> () fails { arrtery.Problem } {
@@ -49,11 +49,11 @@ layer Impatient(board: std.sync.Mutex<Board>, id: str): arrtery.Workspace needs 
     fn remove(at: arrtery.WorkPath) -> () fails { arrtery.Problem } { arrtery.Workspace.remove(at)? }
     fn room(shelf: arrtery.WorkArea) -> arrtery.DiskSpace fails { arrtery.Problem } { arrtery.Workspace.room(shelf)? }
 }
-fn write_down_while_let_go(board: std.sync.Mutex<Board>, id: str) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } { provide { Impatient(board, id) } { write_down("c1", board, 1, "watch")? } }
+priv fn write_down_while_let_go(board: std.sync.Mutex<Board>, id: str) needs { arrtery.Workspace, std.sys.Clock } fails { arrtery.Problem } { provide { Impatient(board, id) } { write_down("c1", board, 1, "watch")? } }
 
 /// What the rooms and disks do meanwhile, in another task.
-@derive(Copy) enum Mishap { Quota, Full }
-fn happens(what: Mishap, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>) needs { std.sys.Clock } {
+@derive(Copy) priv enum Mishap { Quota, Full }
+priv fn happens(what: Mishap, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>) needs { std.sys.Clock } {
     match what {
         .Quota => {
             wait_for_served(room, 34)
@@ -78,7 +78,7 @@ fn happens(what: Mishap, room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: 
     }
 }
 /// What became of a film for which that happens.
-fn meanwhile(what: Mishap, quota: Option<u64>, looks: u64) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+priv fn meanwhile(what: Mishap, quota: Option<u64>, looks: u64) -> Outcome needs { digest.C, std.sys.Clock, std.tasks.Tasks } {
     let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 20 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
     std.sync.Shared.with_mutex(disk) { mut d => { d.quota = quota } }
     if what is .Quota {
@@ -98,7 +98,7 @@ fn meanwhile(what: Mishap, quota: Option<u64>, looks: u64) -> Outcome needs { st
     o
 }
 /// Until so many articles were handed out.
-fn wait_for_served(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, n: u64) needs { std.sys.Clock } {
+priv fn wait_for_served(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, n: u64) needs { std.sys.Clock } {
     for _ in 0..30_000 {
         if (std.sync.Shared.with_mutex(room) { mut r => r.served.len() }) >= n { return }
         std.sys.Clock.sleep(std.time.millis(2))
@@ -120,23 +120,23 @@ test "a free space check cannot clear a write failure that arrived during the ch
     }
 }
 test "a disk that takes only so much, and says that there is room, is not filled again and again for nothing" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(10) } {
         let o = meanwhile(.Quota, .Some(100_000), 12_000)
         assert "${o.said}: ${first_wrong(o.film, film(300_000, 1))}" == "done: nothing"
     } }
 }
 test "a disk that says it is full is waited for" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(5) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(5) } {
         let o = meanwhile(.Full, .None, 6_000)
         assert o.asked == 0 && "${o.said}: ${first_wrong(o.film, film(300_000, 1))}" == "done: nothing"
     } }
 }
 test "the last gigabyte of a disk is left alone, and a twentieth of a small one" {
-    let gb = 1_000_000_000u64
+    let gb: u64 = 1_000_000_000
     for (free, all, left) in [(1_500_000_000u64, 4_000 * gb, 500_000_000u64), (gb, 4_000 * gb, 0), (0, 4_000 * gb, 0), (1_500_000_000, 10 * gb, gb), (100_000_000, 10 * gb, 0)] { assert left_on(arrtery.DiskSpace { free, all }) == left }
 }
 test "what is refused each time although the disk is well is the post's own fault, after a few minutes" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(100) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(100) } {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("a.mkv.001", film(9_000, 1)), ("a.mkv.002", film(9_000, 2))], 3_000, OLD) }
         let said = provide { News(room), arrtery.Workspace.Mock(disk) } { provide { Odd("out/a.mkv", 0) } { a_life_on(servers([]), "k1-1", body, 60_000) } }
@@ -146,10 +146,13 @@ test "what is refused each time although the disk is well is the post's own faul
     } }
 }
 /// Whether it goes on when it is asked again after so many seconds each time, and whether it was given up as lost.
-fn watched(board: std.sync.Mutex<Board>, after: Vec<i64>) -> (Vec<bool>, bool) needs { std.sys.Clock, std.sys.Clock.TestControl } {
+priv fn watched(board: std.sync.Mutex<Board>, after: Vec<i64>) -> (Vec<bool>, bool) needs { std.sys.Clock, std.sys.Clock.TestControl } {
     provide { Watched(board, 1, 25_000_000_000) } {
         let on: Vec<bool> = [!Patience.stop()]
-        for s in after { std.sys.Clock.Test.advance(std.time.seconds(s)); on.push(!Patience.stop()) }
+        for s in after {
+            std.sys.Clock.Test.advance(std.time.seconds(s))
+            on.push(!Patience.stop())
+        }
         (on, Patience.lost())
     }
 }
@@ -166,7 +169,7 @@ test "a few kilobytes keep nobody busy for days" {
         assert slept == ([true, true, true, true], false) && busy == ([true, true, true, false], true) && gone == ([false, false], false)
     }
 }
-fn begun_and_let_go(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>, body: Vec<u8>) -> str needs { arrtery.Tcp, arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
+priv fn begun_and_let_go(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.sync.Shared<std.sync.Mutex<arrtery.MockDisk>>, body: Vec<u8>) -> str needs { digest.C, arrtery.Tcp, arrtery.Workspace, std.sys.Clock, std.tasks.Tasks } {
     provide { Usenet(of_k1(), "/work") } { scope {
         let work = fork { arrtery.Downloader.work() }
         let trouble: str = try {
@@ -182,7 +185,7 @@ fn begun_and_let_go(room: std.sync.Shared<std.sync.Mutex<Newsroom>>, disk: std.s
     } }
 }
 test "what somebody lets go of leaves nothing behind, whenever that is" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 10 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(300_000, 1))], 3_000, OLD) }
         let trouble = ""
@@ -216,7 +219,7 @@ test "a list as large as no post has is not read" {
     }
 }
 test "what is bought and used up is written down at once" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 5 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(300_000, 1))], 3_000, OLD) }
         let config = servers([("allowance", "0.0001")])
@@ -240,7 +243,7 @@ test "what is bought and used up is written down at once" {
 
 /// A film, or archives of one, and a disk that something happens to. `free`: when it is full somebody makes room again after so
 /// many ms.
-fn on_a_disk(files: Vec<(str, Vec<u8>)>, times: u64, free: i64, spoil: |mut arrtery.MockDisk| -> () from {}) -> Outcome needs { std.sys.Clock, std.tasks.Tasks } {
+priv fn on_a_disk(files: Vec<(str, Vec<u8>)>, times: u64, free: i64, spoil: (mut arrtery.MockDisk) -> () from {}) -> Outcome needs { digest.C, std.sys.Clock, std.tasks.Tasks } {
     let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
     let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", files, 3_000, OLD) }
     std.sync.Shared.with_mutex(disk) { mut d => spoil(mut d) }
@@ -261,16 +264,16 @@ fn on_a_disk(files: Vec<(str, Vec<u8>)>, times: u64, free: i64, spoil: |mut arrt
     std.sync.Shared.release_mutex(move disk)
     o
 }
-fn cut_up() -> Vec<(str, Vec<u8>)> { [("paper.lanterns.mkv.001", film(9_000, 1)), ("paper.lanterns.mkv.002", film(9_000, 2))] }
+priv fn cut_up() -> Vec<(str, Vec<u8>)> { [("paper.lanterns.mkv.001", film(9_000, 1)), ("paper.lanterns.mkv.002", film(9_000, 2))] }
 test "a disk that fills up while something is put together is not the post's fault, however often" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(100) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(100) } {
         // Eight times, and five in a row would be the end of it if anybody blamed the post.
         let full = on_a_disk(cut_up(), 8, 20_000, { mut d => { d.fills = [("/out/", 8)] } })
         assert "${full.said}: ${std.text.join(full.names, ", ")}" == "done: $WHERE_IT_GOES"
     } }
 }
 test "unpacking resumes when there is room again after half an hour" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(500) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(500) } {
         let tight = on_a_disk(cut_up(), 1, 1_800_000, { mut d => { d.free = 1_000_010_000 } })
         assert "${tight.said}: ${std.text.join(tight.names, ", ")}" == "done: $WHERE_IT_GOES"
     } }
@@ -279,7 +282,7 @@ test "to put a film together takes half an hour at most, and a second more for e
     assert longest_for(0) == 1_800_000_000_000 && longest_for(1_000_000) == 1_801_000_000_000 && longest_for(50_000_000_000) == 51_800_000_000_000 && longest_for(std.u64.MAX) > LONGEST_NS
 }
 test "what does not fit on the disk is not fetched, and it is said how much is missing" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } {
         // Nearly nothing comes before anybody has looked how much room there is.
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 1_000 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(300_000, 1))], 3_000, OLD) }
@@ -293,13 +296,13 @@ test "what does not fit on the disk is not fetched, and it is said how much is m
     }
 }
 test "a log that the disk refused once is written all the same, and nothing is fetched twice for it" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(3) } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Swift(3) } {
         let o = on_a_disk([("paper.lanterns.mkv", film(300_000, 1))], 0, 0, { mut d => { d.refuses = [("/log", 1)] } })
         assert "${o.said}: ${first_wrong(o.film, film(300_000, 1))}" == "done: nothing" && "${o.twice}, ${o.twice <= 6}" == "${o.twice}, true"
     } }
 }
 test "whoever ends arrtery in good order is not counted as an end of the post" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { down: ["one.example"] }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(30_000, 1))], 3_000, OLD) }
         // It begins and nothing comes, and each time somebody updates arrtery.
@@ -316,11 +319,11 @@ test "files of a download that is over are closed" {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom {}), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         // Most of the first file is gone, so it fails while the others are half here. And another download goes on for long after, so
         // that nobody goes home and closes everything behind them.
-        let files: Vec<(str, Vec<u8>)> = [ ("a.part0$i.rar", film(60_000, i)) for i in 1..7u64 ]
+        let files: Vec<(str, Vec<u8>)> = [ ("a.part0$i.rar", film(60_000, i)) for i in 1..7 ]
         let body = std.sync.Shared.with_mutex(room) { mut r => {
             r.takes_ms = 5
             r.stat = .Some("500 what?\r\n")
-            for i in 2..20u64 { r.lacks.push(("", "p.0.$i@news.example")) }
+            for i in 2..20 { r.lacks.push(("", "p.0.$i@news.example")) }
             r.upload("p", files, 3_000, OLD)
         } }
         let more = std.sync.Shared.with_mutex(room) { mut r => r.upload("q", [("b.mkv", film(3_000_000, 9))], 1_000, OLD) }
@@ -330,12 +333,11 @@ test "files of a download that is over are closed" {
                 arrtery.Downloader.put(download_for("k1-1", body))?
                 arrtery.Downloader.put(download_for("k1-2", more))?
                 let said = until_settled("k1-1", 2_000)?
-                let held = 99u64
+                let held: u64 = 99
                 // The one that is open then is the other download's.
                 for _ in 0..400 {
                     held = std.sync.Shared.with_mutex(disk) { mut d => if d.names().any({ n => n.contains("b.mkv") }) { d.held() } else { 99 } }
-                    if held <= 1 { break }
-                    std.sys.Clock.sleep(std.time.millis(10))
+                    if held <= 1 || std.tasks.scope_token().wait_timeout(10_000_000) { break }
                 }
                 (said, held)
             } catch { arrtery.Problem { said, .. } => (said.clone(), 99), arrtery.Fault { said, .. } => (said.clone(), 99) }
@@ -348,12 +350,17 @@ test "files of a download that is over are closed" {
     }
 }
 test "how much was used of a bought amount is on the disk within seconds" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 40 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", film(3_000_000, 1))], 3_000, OLD) }
         // It is killed after five seconds in the middle of things.
         let _ = scope {
-            let end = fork { std.sys.Clock.sleep(std.time.millis(5_000)); std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(0) } } }
+            let stop = std.tasks.scope_token()
+            let end = fork {
+                if !stop.wait_timeout(5_000_000_000) {
+                    std.sync.Shared.with_mutex(disk) { mut d => { d.changes = .Some(0) } }
+                }
+            }
             let _ = a_life(servers([("allowance", "5")]), room, disk, "k1-1", body, 520)
             end.join_ok()
         }
@@ -364,7 +371,7 @@ test "how much was used of a bought amount is on the disk within seconds" {
     }
 }
 test "a file that is gone or too short after a restart is not built on" {
-    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { for short in [false, true] {
+    provide { digest.C, std.sys.Clock.Live, std.tasks.PoolTasks } { for short in [false, true] {
         let (room, disk) = (std.sync.Shared.new_mutex(Newsroom { takes_ms: 20 }), std.sync.Shared.new_mutex(arrtery.MockDisk.new()))
         let bytes = film(300_000, 1)
         let body = std.sync.Shared.with_mutex(room) { mut r => r.upload("p", [("paper.lanterns.mkv", bytes.clone())], 3_000, OLD) }
@@ -383,10 +390,10 @@ test "a file that is gone or too short after a restart is not built on" {
     } }
 }
 /// What was noted of how far unpacking is.
-layer Noted(notes: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Notebook { fn write(work: str) -> () fails { arrtery.Problem } { std.sync.Shared.with_mutex(notes) { mut n => n.push(work.clone()) } } }
+priv layer Noted(notes: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Notebook { fn write(work: str) -> () fails { arrtery.Problem } { std.sync.Shared.with_mutex(notes) { mut n => n.push(work.clone()) } } }
 test "how far unpacking is, is noted only when all before that is on the disk for good" {
     provide { std.sys.Clock.Test } {
-        let (disk, notes) = (std.sync.Shared.new_mutex(arrtery.MockDisk.new()), std.sync.Shared.new_mutex(Vec.new<str>()))
+        let (disk, notes) = (std.sync.Shared.new_mutex(arrtery.MockDisk.new()), std.sync.Shared.new_mutex<Vec<str>>([]))
         let r = try { provide { arrtery.Workspace.Mock(disk), Noted(notes), Patience.Endless } { provide { Unpacking(arrtery.WorkPath { shelf: .Work, path: "in" }, arrtery.WorkPath { shelf: .Work, path: "out" }) } {
             unpack.Folder.make("a.mkv", 6, false)?
             unpack.Folder.put("a.mkv", 0, b"abc")?

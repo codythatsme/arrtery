@@ -8,58 +8,58 @@
 ///   a free block: the next one (4). While they are joined: a mark (2), units (2), next (4), previous (4)
 namespace unpack
 
-const UNIT: u64 = 12
-const MOST_OFTEN: u64 = 124
+priv const UNIT: u64 = 12
+priv const MOST_OFTEN: u64 = 124
 
-@derive(Copy) struct Seen { sum: u32, shift: u32, count: u32 }
+@derive(Copy) pub struct Seen { pub sum: u32, pub shift: u32, pub count: u32 }
 
-struct Model {
-    m: Vec<u8>
-    size: u64
-    order: u64
-    min: u64 = 0                      // the context at hand,
-    max: u64 = 0                      // and the longest
-    found: u64 = 0                    // the letter that was found last
-    fall: u64 = 0
-    escape: u64 = 0
-    success: u64 = 0
-    high: u64 = 0
-    run: i64 = 0
-    run_start: i64 = 0
-    text: u64 = 0
-    low: u64 = 0                      // free memory lies between these two,
-    top: u64 = 0
-    units: u64 = 0                    // and between text and this
-    glue: u64 = 0
-    free: Vec<u64>
-    to_units: Vec<u64>                // sizes come in 38 steps
-    to_step: Vec<u64>
-    to_seen: Vec<u64>
-    seen: Vec<Seen>
-    one: Vec<u16>
-    masked: Vec<u32>                  // letters that it is not have the number of this turn
-    turn: u32 = 0
+pub struct Model {
+    pub m: Vec<u8>
+    pub size: u64
+    pub order: u64
+    pub min: u64 = 0                      // the context at hand,
+    pub max: u64 = 0                      // and the longest
+    pub found: u64 = 0                    // the letter that was found last
+    pub fall: u64 = 0
+    pub escape: u64 = 0
+    pub success: u64 = 0
+    pub high: u64 = 0
+    pub run: i64 = 0
+    pub run_start: i64 = 0
+    pub text: u64 = 0
+    pub low: u64 = 0                      // free memory lies between these two,
+    pub top: u64 = 0
+    pub units: u64 = 0                    // and between text and this
+    pub glue: u64 = 0
+    pub free: Vec<u64>
+    pub to_units: Vec<u64>                // sizes come in 38 steps
+    pub to_step: Vec<u64>
+    pub to_seen: Vec<u64>
+    pub seen: Vec<Seen>
+    pub one: Vec<u16>
+    pub masked: Vec<u32>                  // letters that it is not have the number of this turn
+    pub turn: u32 = 0
     // the range coder
-    code: u32 = 0
-    range: u32 = 0
-    bottom: u32 = 0
-    at: u64 = 0
-    broken: bool = false              // it was asked for a letter that cannot be. There is nothing behind that
-    seven: bool = false               // 7z's range coder has no bottom, and one byte in front
+    pub code: u32 = 0
+    pub range: u32 = 0
+    pub bottom: u32 = 0
+    pub at: u64 = 0
+    pub broken: bool = false              // it was asked for a letter that cannot be. There is nothing behind that
+    pub seven: bool = false               // 7z's range coder has no bottom, and one byte in front
 }
-const STEPS: u64 = 38
-const TOP: u32 = 0x0100_0000
-const FIRST_ESCAPES: [u64; 8] = [0x3CDD, 0x1F3F, 0x59BF, 0x48F3, 0x64A1, 0x5ABC, 0x6632, 0x6051]
-const ESCAPES: [u8; 16] = [25, 14, 9, 7, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 2, 2]
+priv const STEPS: u64 = 38
+priv const TOP: u32 = 0x0100_0000
+priv const FIRST_ESCAPES: [u64; 8] = [0x3CDD, 0x1F3F, 0x59BF, 0x48F3, 0x64A1, 0x5ABC, 0x6632, 0x6051]
+priv const ESCAPES: [u8; 16] = [25, 14, 9, 7, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 2, 2]
 
-fn Model.new(order: u64, size: u64) -> Model {
+pub fn Model.new(order: u64, size: u64) -> Model {
     let (to_units, to_step): (Vec<u64>, Vec<u64>) = ([], [])
     for i in 0..STEPS {
         for _ in 0..(if i >= 12 { 4 } else { i / 4 + 1 }) { to_step.push(i) }
         to_units.push(to_step.len())
     }
     let to_seen: Vec<u64> = [0, 1, 2]
-    let (m, k) = (3u64, 1u64)
+    let (m, k): (u64, u64) = (3, 1)
     while to_seen.len() < 256 {
         to_seen.push(m)
         k -= 1
@@ -70,21 +70,21 @@ fn Model.new(order: u64, size: u64) -> Model {
     }
     let x = Model {
         m: Vec.filled(4 + size + UNIT, 0), size, order, free: Vec.filled(STEPS, 0), to_units, to_step, to_seen
-        seen: [Seen { sum: 0, shift: 0, count: 0 } for _ in 0..400u64], one: Vec.filled(128 * 64, 0), masked: Vec.filled(256, 0)
+        seen: [Seen { sum: 0, shift: 0, count: 0 } for _ in 0..400], one: Vec.filled(128 * 64, 0), masked: Vec.filled(256, 0)
     }
     x.restart()
     x
 }
-@inline(always) fn Model.two(x: Model, at: u64) -> u64 { std.bytes.load_u16_le(x.m, at).to_u64() }
-@inline(always) fn Model.four(x: Model, at: u64) -> u64 { std.bytes.load_u32_le(x.m, at).to_u64() }
-@inline(always) fn Model.set_two(mut x: Model, at: u64, n: u64) -> () { std.bytes.store_u16_le_slice(mut x.m, at, (n & 0xFFFF).to_u16()) }
-@inline(always) fn Model.set_four(mut x: Model, at: u64, n: u64) -> () { std.bytes.store_u32_le_slice(mut x.m, at, (n & 0xFFFF_FFFF).to_u32()) }
-@inline(always) fn Model.byte(x: Model, at: u64) -> u64 { x.m[at].to_u64() }
-@inline(always) fn Model.set_byte(mut x: Model, at: u64, n: u64) -> () { x.m[at] = (n & 255).to_u8() }
+@inline(always) priv fn Model.two(x: Model, at: u64) -> u64 { std.bytes.load_u16_le(x.m, at).to_u64() }
+@inline(always) priv fn Model.four(x: Model, at: u64) -> u64 { std.bytes.load_u32_le(x.m, at).to_u64() }
+@inline(always) priv fn Model.set_two(mut x: Model, at: u64, n: u64) -> () { std.bytes.store_u16_le_slice(mut x.m, at, (n & 0xFFFF).to_u16()) }
+@inline(always) priv fn Model.set_four(mut x: Model, at: u64, n: u64) -> () { std.bytes.store_u32_le_slice(mut x.m, at, (n & 0xFFFF_FFFF).to_u32()) }
+@inline(always) priv fn Model.byte(x: Model, at: u64) -> u64 { x.m[at].to_u64() }
+@inline(always) priv fn Model.set_byte(mut x: Model, at: u64, n: u64) -> () { x.m[at] = (n & 255).to_u8() }
 /// One letter with all that is known of it, from one place to another.
-fn Model.move_letter(mut x: Model, to: u64, from: u64) -> () { for i in 0..6u64 { x.m[to + i] = x.m[from + i] } }
-fn Model.swap(mut x: Model, a: u64, b: u64) -> () {
-    for i in 0..6u64 {
+priv fn Model.move_letter(mut x: Model, to: u64, from: u64) -> () { for i in 0..6 { x.m[to + i] = x.m[from + i] } }
+priv fn Model.swap(mut x: Model, a: u64, b: u64) -> () {
+    for i in 0..6 {
         let t = x.m[a + i]
         x.m[a + i] = x.m[b + i]
         x.m[b + i] = t
@@ -93,16 +93,16 @@ fn Model.swap(mut x: Model, a: u64, b: u64) -> () {
 
 // ---- memory
 
-fn Model.insert(mut x: Model, at: u64, step: u64) -> () {
+priv fn Model.insert(mut x: Model, at: u64, step: u64) -> () {
     x.set_four(at, x.free[step])
     x.free[step] = at
 }
-fn Model.remove(mut x: Model, step: u64) -> u64 {
+priv fn Model.remove(mut x: Model, step: u64) -> u64 {
     let at = x.free[step]
     x.free[step] = x.four(at)
     at
 }
-fn Model.split(mut x: Model, at: u64, old: u64, new: u64) -> () {
+priv fn Model.split(mut x: Model, at: u64, old: u64, new: u64) -> () {
     let n = x.to_units[old] - x.to_units[new]
     let p = at + x.to_units[new] * UNIT
     let i = x.to_step[n - 1]
@@ -114,7 +114,7 @@ fn Model.split(mut x: Model, at: u64, old: u64, new: u64) -> () {
     x.insert(p, i)
 }
 /// Joins free blocks that lie beside each other.
-@overflow(wrap) fn Model.join(mut x: Model) -> () {
+@overflow(wrap) priv fn Model.join(mut x: Model) -> () {
     let head = x.first() + x.size
     let n = head
     x.glue = 255
@@ -167,7 +167,7 @@ fn Model.split(mut x: Model, at: u64, old: u64, new: u64) -> () {
     }
 }
 /// 0 when there is no room left.
-fn Model.rare(mut x: Model, step: u64) -> u64 {
+priv fn Model.rare(mut x: Model, step: u64) -> u64 {
     if x.glue == 0 {
         x.join()
         if x.free[step] != 0 { return x.remove(step) }
@@ -188,7 +188,7 @@ fn Model.rare(mut x: Model, step: u64) -> u64 {
     x.split(at, i, step)
     at
 }
-fn Model.room(mut x: Model, step: u64) -> u64 {
+priv fn Model.room(mut x: Model, step: u64) -> u64 {
     if x.free[step] != 0 { return x.remove(step) }
     let n = x.to_units[step] * UNIT
     if n <= x.top - x.low {
@@ -197,12 +197,12 @@ fn Model.room(mut x: Model, step: u64) -> u64 {
     }
     x.rare(step)
 }
-fn Model.copy_units(mut x: Model, to: u64, from: u64, units: u64) -> () { x.m.copy_within(to, from, units * UNIT) }
+priv fn Model.copy_units(mut x: Model, to: u64, from: u64, units: u64) -> () { x.m.copy_within(to, from, units * UNIT) }
 
 // ---- the tree
 
-fn Model.first(x: Model) -> u64 { 4 - (x.size & 3) }
-fn Model.restart(mut x: Model) -> () {
+priv fn Model.first(x: Model) -> u64 { 4 - (x.size & 3) }
+priv fn Model.restart(mut x: Model) -> () {
     for i in 0..STEPS { x.free[i] = 0 }
     x.text = x.first()
     x.top = x.text + x.size
@@ -222,25 +222,25 @@ fn Model.restart(mut x: Model) -> () {
     x.found = x.low
     x.low += 128 * UNIT
     x.set_four(x.min + 4, x.found)
-    for i in 0..256u64 {
+    for i in 0..256 {
         x.set_byte(x.found + i * 6, i)
         x.set_byte(x.found + i * 6 + 1, 1)
         x.set_four(x.found + i * 6 + 2, 0)
     }
-    for i in 0..128u64 {
-        for k in 0..64u64 { x.one[i * 64 + k] = (0x4000 - FIRST_ESCAPES[k & 7] / (i + 2)).to_u16() }
+    for i in 0..128 {
+        for k in 0..64 { x.one[i * 64 + k] = (0x4000 - FIRST_ESCAPES[k & 7] / (i + 2)).to_u16() }
     }
-    for i in 0..25u64 {
-        for k in 0..16u64 { x.seen[i * 16 + k] = Seen { sum: (5 * i + 10).to_u32() << 3, shift: 3, count: 4 } }
+    for i in 0..25 {
+        for k in 0..16 { x.seen[i * 16 + k] = Seen { sum: (5 * i + 10).to_u32() << 3, shift: 3, count: 4 } }
     }
 }
 /// The letter in this context that is the one that was found.
-@inline fn Model.same(x: Model, context: u64, letter: u64) -> u64 {
+@inline priv fn Model.same(x: Model, context: u64, letter: u64) -> u64 {
     let s = x.four(context + 4)
     while x.byte(s) != letter { s += 6 }
     s
 }
-@overflow(wrap) fn Model.successors(mut x: Model, skip: bool) -> u64 {
+@overflow(wrap) priv fn Model.successors(mut x: Model, skip: bool) -> u64 {
     let c = x.min
     let branch = x.four(x.found + 2)
     let letter = x.byte(x.found)
@@ -261,7 +261,7 @@ fn Model.restart(mut x: Model) -> () {
     let often = if x.two(c) == 1 { x.byte(c + 3) } else {
         let cf = x.byte(x.same(c, new) + 1) - 1
         let s0 = x.two(c + 2) - x.two(c) - cf
-        1 + (if 2 * cf <= s0 { if 5 * cf > s0 { 1u64 } else { 0u64 } } else { (2 * cf + 3 * s0 - 1) / (2 * s0) })
+        1 + (if 2 * cf <= s0 { if 5 * cf > s0 { 1 } else { 0 } } else { (2 * cf + 3 * s0 - 1) / (2 * s0) })
     }
     while !todo.is_empty() {
         let c1 = if x.top != x.low {
@@ -280,7 +280,7 @@ fn Model.restart(mut x: Model) -> () {
     }
     c
 }
-@overflow(wrap) fn Model.update(mut x: Model) -> () {
+@overflow(wrap) priv fn Model.update(mut x: Model) -> () {
     let letter = x.byte(x.found)
     let often = x.byte(x.found + 1)
     let next = x.four(x.found + 2)
@@ -376,7 +376,7 @@ fn Model.restart(mut x: Model) -> () {
     x.min = next
 }
 /// Halves all counts of a context, and puts its letters in order again.
-@overflow(wrap) fn Model.rescale(mut x: Model) -> () {
+@overflow(wrap) priv fn Model.rescale(mut x: Model) -> () {
     let stats = x.four(x.min + 4)
     let s = x.found
     while s != stats {
@@ -384,7 +384,7 @@ fn Model.restart(mut x: Model) -> () {
         s -= 6
     }
     let escape = x.two(x.min + 2) - x.byte(s + 1)
-    let add = if x.fall != 0 { 1u64 } else { 0u64 }
+    let add = if x.fall != 0 { 1 } else { 0 }
     x.set_byte(s + 1, x.byte(s + 1) + 4 + add >> 1)
     let sum = x.byte(s + 1)
     for _ in 1..x.two(x.min) {
@@ -436,7 +436,7 @@ fn Model.restart(mut x: Model) -> () {
     x.set_two(x.min + 2, sum + escape - (escape >> 1))
     x.found = x.four(x.min + 4)
 }
-fn Model.next(mut x: Model) -> () {
+priv fn Model.next(mut x: Model) -> () {
     let c = x.four(x.found + 2)
     if x.fall == 0 && c > x.text {
         x.min = c
@@ -446,7 +446,7 @@ fn Model.next(mut x: Model) -> () {
 
 // ---- the range coder
 
-fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
+pub fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
     x.at = if x.seven { at + 1 } else { at }
     x.bottom = 0
     x.range = 0xFFFF_FFFF
@@ -454,22 +454,22 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
     for _ in 0..4 { x.code = x.code << 8 | x.read(src) }
 }
 /// Behind the end there are noughts. Whoever reads far beyond it is told so afterwards.
-@inline(always) fn Model.read(mut x: Model, src: [u8]) -> u32 {
+@inline(always) priv fn Model.read(mut x: Model, src: [u8]) -> u32 {
     let b: u32 = if x.at < src.len { src[x.at].to_u32() } else { 0 }
-    x.at += 1
+    x.at = x.at.saturating_add(1)
     b
 }
-@inline(always) @overflow(wrap) fn Model.share(mut x: Model, total: u64) -> u64 {
+@inline(always) @overflow(wrap) priv fn Model.share(mut x: Model, total: u64) -> u64 {
     x.range = x.range / std.num.max(total.to_u32(), 1)
     if x.range == 0 { return total }
     ((x.code - x.bottom) / x.range).to_u64()
 }
-@inline(always) @overflow(wrap) fn Model.took(mut x: Model, src: [u8], from: u64, n: u64) -> () {
+@inline(always) @overflow(wrap) priv fn Model.took(mut x: Model, src: [u8], from: u64, n: u64) -> () {
     if x.seven { x.code = x.code - from.to_u32() * x.range } else { x.bottom = x.bottom + from.to_u32() * x.range }
     x.range = x.range * n.to_u32()
     x.settle(src)
 }
-@inline(always) @overflow(wrap) fn Model.settle(mut x: Model, src: [u8]) -> () {
+@inline(always) @overflow(wrap) priv fn Model.settle(mut x: Model, src: [u8]) -> () {
     while x.range != 0 {
         if x.bottom ^ (x.bottom + x.range) >= TOP {
             if x.seven || x.range >= 0x8000 { break }
@@ -482,10 +482,10 @@ fn Model.start(mut x: Model, src: [u8], at: u64) -> () {
 }
 
 /// How often those of `n` letters came that are still possible.
-fn Model.others(x: Model, first: u64, n: u64) -> u64 {
+priv fn Model.others(x: Model, first: u64, n: u64) -> u64 {
     let m = x.m.view_of()[first..first + n * 6]
     let (masked, turn) = (x.masked.view_of()[0..256], x.turn)
-    let (sum, i) = (0u64, 0u64)
+    let (sum, i): (u64, u64) = (0, 0)
     while i + 6 <= m.len {
         if masked[m[i].to_u64()] != turn { sum += m[i + 1].to_u64() }
         i += 6
@@ -494,13 +494,13 @@ fn Model.others(x: Model, first: u64, n: u64) -> u64 {
 }
 
 /// The next letter. None when what is packed makes no sense, and from then on.
-fn Model.letter(mut x: Model, src: [u8]) -> Option<u64> {
+pub fn Model.letter(mut x: Model, src: [u8]) -> Option<u64> {
     if x.broken { return .None }
     let c = x.guess(src)
     x.broken = c is .None
     c
 }
-@overflow(wrap) fn Model.guess(mut x: Model, src: [u8]) -> Option<u64> {
+@overflow(wrap) priv fn Model.guess(mut x: Model, src: [u8]) -> Option<u64> {
     let count = x.two(x.min)
     if count != 1 {
         let s = x.four(x.min + 4)
@@ -593,7 +593,7 @@ fn Model.letter(mut x: Model, src: [u8]) -> Option<u64> {
         if n < gone { return .None }
         let sum = x.others(first, n)
         // How likely it is that it is none of these either was learned from cases like this one.
-        let (k, escape) = (400u64, 1u64)
+        let (k, escape): (u64, u64) = (400, 1)
         if n != 256 {
             let new = n - gone
             k = x.to_seen[new - 1] * 16 + (if new < x.two(x.four(x.min + 8)) - n { 1 } else { 0 }) + (if x.two(x.min + 2) < 11 * n { 2 } else { 0 }) + (if gone > new { 4 } else { 0 }) + x.high
@@ -618,7 +618,7 @@ fn Model.letter(mut x: Model, src: [u8]) -> Option<u64> {
                 x.seen[k].count -= 1
                 if x.seen[k].count == 0 {
                     x.seen[k].sum = x.seen[k].sum << 1 & 0xFFFF
-                    x.seen[k].count = 3u32 << x.seen[k].shift & 255
+                    x.seen[k].count = 3 << x.seen[k].shift & 255
                     x.seen[k].shift += 1
                 }
             }
@@ -640,7 +640,7 @@ fn Model.letter(mut x: Model, src: [u8]) -> Option<u64> {
 }
 
 /// PPMd as 7z has it: nothing but letters.
-fn unmodel(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> () needs { Folder } fails { Trouble } {
+priv fn unmodel(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> () needs { digest.C, Folder } fails { Trouble } {
     let (order, size) = (byte_at(about, 0), le(about, 1, 4))
     if about.len < 5 || order < 2 || order > 64 || size < 2_048 || size > 0xFFFF_FFD0 { fail foreign("Unusual PPMd settings") }
     if size > memory { fail too_much("Needs ${size >> 20} MB of memory") }
@@ -659,7 +659,7 @@ fn unmodel(mut f: Feed, about: [u8], mut d: Drain, mut w: Work, memory: u64) -> 
         m.at = 0
         out.clear()
         while done < end && m.at <= stop && out.len() < FLUSH {
-            let Some(c) = m.letter(f.ahead()) else { fail f.broken() }
+            let .Some(c) = m.letter(f.ahead()) else { fail f.broken() }
             out.push_byte(c.to_u8())
             done += 1
         }

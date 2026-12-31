@@ -13,7 +13,7 @@ namespace tests
     for s in ["newznab", "torznab", "sabnzbd", "qbittorrent"] { let _ = connect(s, "{}") }
     sharp_shows()
     let _ = post("/api/setup/step", "{at: done}")
-    let _ = eventually("what they had to be known", 60) { => titles("").len() == 6 }
+    let _ = expect_eventually("what they had to be known", 60) { => titles("").len() == 6 }
     let _ = settled()
     servers_look()
     let _ = connect("plex", "{}")
@@ -31,24 +31,24 @@ namespace tests
     posts_of("harbour-nine-2025", "{sites: []}")
     for e in ["WEB-DL.DDP5.1.H.264", "WEB.H264"] { let _ = new_post("harbour-nine-2025", "Harbour.Nine.1080p.$e-VAGUE", "{group: VAGUE, bytes: 6100000000, posted: '2026-06-01', sites: [newznab]}") }
     let office = ask_for_with("tidewater-office", "{monitor: new}")
-    let _ = eventually("its episodes", 20) { => units(office) }
+    let _ = expect_eventually("its episodes", 20) { => units(office) }
 
-    play(["one-product"])
+    verify_scenarios(["one-product"])
     for name in ["Copperwing", "Harbour Nine", "Orbital Janitors"] { if title(name).text("status") != "here" { wrong("$name is ${title(name).text("status")}") } }
     // The film is one file with two names, and is still shared.
-    let t = eventually("a torrent of the film", 5) { => torrents_of("Copperwing") }[0]
+    let t = expect_eventually("a torrent of the film", 5) { => torrents_of("Copperwing") }[0]
     let film = title("Copperwing")
     assert which_file(film.text("unit/file/path")) == which_file("${t.text("folder")}/${t.text("files/0/name")}")
     assert !t.is("stopped")
     assert same(languages_beside(film.num("id")), ["en", "nl"])
     let other = title("Harbour Nine").num("id")
-    let _ = eventually("subtitles for the other film", 40) { => languages_beside(other) == ["en", "nl"] }
+    let _ = expect_eventually("subtitles for the other film", 40) { => languages_beside(other) == ["en", "nl"] }
     // Half of the uploads of this one call its second episode the first. Each file holds what it is called.
     assert filed_right("orbital-janitors", title("Orbital Janitors").num("id")) == 11
-    let _ = eventually_every(500, "what the friend asked for", 90) { => title("Eleven Doors Down").text("status") == "here" }
+    let _ = expect_eventually_every(500, "what the friend asked for", 90) { => title("Eleven Doors Down").text("status") == "here" }
 
-    play(["one-product-desk"])
+    verify_scenarios(["one-product-desk"])
     assert questions().is_empty()
-    no_strangers()
+    assert_no_strangers()
 } }
-fn torrents_of(name: str) -> Vec<Json> needs { Effects } { mock("qbittorrent").all("torrents").filter({ t => t.text("name").contains(name) }) }
+priv fn torrents_of(name: str) -> Vec<Json> needs { Effects } { mock("qbittorrent").all("torrents").filter({ t => t.text("name").contains(name) }) }

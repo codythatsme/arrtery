@@ -2,8 +2,8 @@
 namespace console
 
 pub struct Call {
-    leaf: Leaf
-    values: Map<str, std.json.Value> = Map.new()
+    pub leaf: Leaf
+    pub values: Map<str, std.json.Value> = Map.new()
 }
 
 pub fn Call.has(c: Call, key: str) -> bool { c.values.contains(key) }
@@ -28,15 +28,15 @@ pub fn wants_json(args: Vec<str>) -> bool {
     false
 }
 
-fn private_url(s: str) -> bool {
+priv fn private_url(s: str) -> bool {
     let tail = std.text.split_once(s, "://") ?? { return false }
     let host = tail.after.split("/")[0].clone()
     host.contains("@") || tail.after.contains("?") || tail.after.contains("#")
 }
 
-fn digits(s: str) -> bool { !s.is_empty() && std.bytes.of_str(s).all({ b => b >= '0' && b <= '9' }) }
+priv fn digits(s: str) -> bool { !s.is_empty() && std.bytes.of_str(s).all({ b => b >= '0' && b <= '9' }) }
 
-fn convert(f: Field, raw: str) -> std.json.Value fails { Failure } {
+priv fn convert(f: Field, raw: str) -> std.json.Value fails { Failure } {
     let name = f.name
     if raw.is_empty() || raw.contains("\0") || raw.contains("\r") || raw.contains("\n") {
         fail invalid(name, "Provide a non-empty value on one line for $name.")
@@ -78,7 +78,7 @@ fn convert(f: Field, raw: str) -> std.json.Value fails { Failure } {
     string(raw)
 }
 
-fn add(mut c: Call, f: Field, raw: str) fails { Failure } {
+priv fn add(mut c: Call, f: Field, raw: str) fails { Failure } {
     let v = convert(f, raw)?
     if f.many {
         let list = rows(c.get(f.name))
@@ -91,14 +91,14 @@ fn add(mut c: Call, f: Field, raw: str) fails { Failure } {
     }
 }
 
-fn option(options: Vec<Field>, name: str) -> Option<Field> {
+priv fn option(options: Vec<Field>, name: str) -> Option<Field> {
     for f in options { if f.name == name { return .Some(f.clone()) } }
     .None
 }
 
-struct Raw { key: str, word: str }
+priv struct Raw { priv key: str, priv word: str }
 
-fn early_option(name: str) -> Option<Field> {
+priv fn early_option(name: str) -> Option<Field> {
     for group in ["output", "http", "key", "preview", "review", "input", "revision", "wait"] {
         let list = std.json.decode<Vec<Field>>(control_group(group)) ?? []
         if option(list, name) is .Some(f) { return .Some(f.clone()) }
@@ -110,15 +110,24 @@ pub fn parse(args: Vec<str>) -> Purpose fails { Failure } {
     let path = ""
     let raw: Vec<Raw> = []
     let operands: Vec<str> = []
-    let (explain, all, stop, as_json, i) = (false, false, false, false, 0u64)
+    let (explain, all, stop, as_json, i): (bool, bool, bool, bool, u64) = (false, false, false, false, 0)
     let leaf: Option<Leaf> = .None
     while i < args.len() {
         let word = args[i].clone()
         i += 1
         if !stop {
-            if word == "--" { stop = true; continue }
-            if word == "--help" || word == "-h" || (word == "help" && path == "") { explain = true; continue }
-            if word == "--help-all" { all = true; continue }
+            if word == "--" {
+                stop = true
+                continue
+            }
+            if word == "--help" || word == "-h" || (word == "help" && path == "") {
+                explain = true
+                continue
+            }
+            if word == "--help-all" {
+                all = true
+                continue
+            }
             if word == "--json" {
                 if as_json { fail usage("Use --json once.") }
                 as_json = true
@@ -156,7 +165,10 @@ pub fn parse(args: Vec<str>) -> Purpose fails { Failure } {
             }
             if word.starts_with("-") && word != "--version" && word != "-" { fail usage("Use -- before a value beginning with a dash.") }
         }
-        if leaf.is_some() { operands.push(word); continue }
+        if leaf.is_some() {
+            operands.push(word)
+            continue
+        }
         let next = if word == "--version" && path == "" && !stop { "version" } else if path == "" { word.clone() } else { "$path $word" }
         if next.is_empty() || word.contains(" ") || screen(next) == "" {
             let suggestion = if path == "" { "arrtery --help" } else { "arrtery $path --help" }
@@ -180,7 +192,7 @@ pub fn parse(args: Vec<str>) -> Purpose fails { Failure } {
         let f = option(d.options, r.key) ?? { fail usage("Unsupported option for arrtery $path. Try arrtery $path --help.") }
         add(mut c, f, r.word)?
     }
-    let n = 0u64
+    let n: u64 = 0
     for word in operands {
         if n >= d.args.len() { fail usage("Unexpected argument. Try arrtery $path --help.") }
         add(mut c, d.args[n], word)?

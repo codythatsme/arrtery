@@ -4,8 +4,14 @@
 namespace tests
 
 /// From here on nothing ends the test, until somebody asks what was wrong.
-fn forgiven() needs { Effects } { TestEnv.note("patient", "yes"); TestEnv.note("last trouble", "") }
-fn what_was_wrong() -> str needs { Effects } { TestEnv.note("patient", ""); TestEnv.noted("last trouble") }
+priv fn forgiven() needs { Effects } {
+    TestEnv.note("patient", "yes")
+    TestEnv.note("last trouble", "")
+}
+priv fn what_was_wrong() -> str needs { Effects } {
+    TestEnv.note("patient", "")
+    TestEnv.noted("last trouble")
+}
 
 test "json is read as people write it, and found by paths" { provide { TestEnv.Set } {
     let j = json("{name: rowan, at: 'a, b: {c}', gb: 4.5, less: -1_000, yes: true, none: null, empty: [], link: http://127.0.0.1:9/x?y=1, 'two words': \"\\u00e9\\n\\\"\", list: [{part: tmdb, of: {id: 3}}, {part: tvmaze, of: {id: 4}}]}")
@@ -50,23 +56,23 @@ test "an example with another name, kind or order does not fit" { provide { Test
         forgiven()
         fits_example(json(other), wanted, "it")
         let said = what_was_wrong()
-        if !said.starts_with(about) { give_up("$other should be told by \"$about\", not \"$said\"") }
+        assert said.starts_with(about)
     }
 } }
 
 test "what is waited for is seen when it comes, and missed when it does not" { provide { TestEnv.Set } {
     // Something that goes wrong on the way means not yet.
-    assert eventually_every(10, "the third look", 20) { => third_look() } == "tea"
+    assert expect_eventually_every(10, "the third look", 20) { => third_look() } == "tea"
     assert TestEnv.noted("looks") == "3"
     let began = tick()
-    never("a cup", 1) { => false }
+    assert_never("a cup", 1) { => false }
     assert tick() - began >= 1_000
     forgiven()
-    let _ = eventually("a cup", 1) { => json("{pot: 1}").at("cup") }
+    let _ = expect_eventually("a cup", 1) { => json("{pot: 1}").at("cup") }
     let missed = what_was_wrong()
     assert missed.starts_with("not within 1 seconds: a cup. The last that went wrong: there is no \"cup\" in")
     forgiven()
-    never("a cup", 1) { => true }
+    assert_never("a cup", 1) { => true }
     assert what_was_wrong().starts_with("that should not have happened: a cup")
     // What comes to its end by itself.
     TestEnv.note("looks", "")
@@ -74,11 +80,11 @@ test "what is waited for is seen when it comes, and missed when it does not" { p
     assert settles("the pouring", 1) { => pours() } == "5"
     assert tick() - began >= 1_800
 } }
-fn third_look() -> str needs { Effects } {
+priv fn third_look() -> str needs { Effects } {
     TestEnv.note("looks", "${(std.num.parse_u64(TestEnv.noted("looks")) ?? 0) + 1}")
     if TestEnv.noted("looks") == "3" { "tea" } else { json("{tea: null}").text("milk") }
 }
-fn pours() -> str needs { Effects } {
+priv fn pours() -> str needs { Effects } {
     let n = std.num.min((std.num.parse_u64(TestEnv.noted("looks")) ?? 0) + 1, 5)
     TestEnv.note("looks", "$n")
     "$n"
@@ -117,7 +123,7 @@ test "a string ends arrtery at a place in its code, and then it goes on" { provi
     assert last_of(Server.passed()) == "died before download.held"
     assert !Server.passed().contains("after download.held")
     Server.start()
-    let _ = eventually("the download to be held", 30) { => Server.passed().contains("after download.held") }
+    let _ = expect_eventually("the download to be held", 30) { => Server.passed().contains("after download.held") }
 } }
 
 test "a test keeps its port while its server is stopped" { provide { TestEnv.Set } {
@@ -129,10 +135,10 @@ test "a test keeps its port while its server is stopped" { provide { TestEnv.Set
 
 test "a program on the server's port is noticed, and so is a server that does not start" { provide { TestEnv.Set } {
     start_mock([])
-    no_strangers()
+    assert_no_strangers()
     let _ = call(mock_port(), Ask { path: "/at/tracker.example/hello" })
     forgiven()
-    no_strangers()
+    assert_no_strangers()
     let odd = what_was_wrong()
     assert odd.contains("tracker.example") && odd.contains("/hello")
     Server.env("ARRTERY_ADDRESS", "nowhere")

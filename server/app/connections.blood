@@ -4,22 +4,22 @@
 /// used only at the address it was given for, and nothing here writes settings to the log.
 namespace app
 
-@derive(std.Json, Eq, Show) struct Parts { parts: Vec<PartSaid> }
-@derive(std.Json, Eq, Show) struct PartSaid { id: str, name: str, role: str, about: str, sign_in: bool, settings: Vec<SettingSaid>, credit: Option<CreditSaid>, not_yet: Option<str>, several: Option<str> }
-@derive(std.Json, Eq, Show) struct CreditSaid { said: str, link: str }
-@derive(std.Json, Eq, Show) struct SettingSaid { key: str, label: str, help: str, input: str, needed: bool, options: Vec<OptionSaid>, each: bool }
-@derive(std.Json, Eq, Show) struct OptionSaid { id: str, label: str }
-@derive(std.Json) struct Connections { connections: Vec<ConnectionSaid> }
+@derive(std.Json, Eq, Show) priv struct Parts { priv parts: Vec<PartSaid> }
+@derive(std.Json, Eq, Show) priv struct PartSaid { priv id: str, priv name: str, priv role: str, priv about: str, priv sign_in: bool, priv settings: Vec<SettingSaid>, priv credit: Option<CreditSaid>, priv not_yet: Option<str>, priv several: Option<str> }
+@derive(std.Json, Eq, Show) priv struct CreditSaid { priv said: str, priv link: str }
+@derive(std.Json, Eq, Show) priv struct SettingSaid { priv key: str, priv label: str, priv help: str, priv input: str, priv needed: bool, priv options: Vec<OptionSaid>, priv each: bool }
+@derive(std.Json, Eq, Show) priv struct OptionSaid { priv id: str, priv label: str }
+@derive(std.Json) priv struct Connections { priv connections: Vec<ConnectionSaid> }
 /// `found`: what arrtery found out by itself about settings that were left empty. `hints`: what stops nothing and is worth knowing.
-@derive(std.Json) struct ConnectionSaid { id: u64, part: str, name: str, role: str, settings: Map<str, std.json.Value>, found: Map<str, str>, problem: Option<ProblemSaid>, hints: Vec<str>, list: Option<ListSaid> }
+@derive(std.Json) priv struct ConnectionSaid { priv id: u64, priv part: str, priv name: str, priv role: str, priv settings: Map<str, std.json.Value>, priv found: Map<str, str>, priv problem: Option<ProblemSaid>, priv hints: Vec<str>, priv list: Option<ListSaid> }
 /// Of a watchlist: where it begins, and how many titles on it are left alone because of that.
-@derive(std.Json, Eq, Show) struct ListSaid { begin: str, passed: u64 }
-@derive(std.Json, Eq, Show) struct ConnectionTest { ok: bool, said: str, hints: Vec<str>, field: Option<str>, list: Option<WatchlistSize>, waits: Option<str> = .None, name: Option<str> = .None, @std.Json(rename: "test") receipt: Option<Receipt> = .None }
+@derive(std.Json, Eq, Show) priv struct ListSaid { priv begin: str, priv passed: u64 }
+@derive(std.Json, Eq, Show) priv struct ConnectionTest { priv ok: bool, priv said: str, priv hints: Vec<str>, priv field: Option<str>, priv list: Option<WatchlistSize>, priv waits: Option<str> = .None, priv name: Option<str> = .None, @std.Json(rename: "test") priv receipt: Option<Receipt> = .None }
 
-fn role_word(r: arrtery.Role) -> str {
+priv fn role_word(r: arrtery.Role) -> str {
     match r {
         .Source => "source"
-        .Downloader { .. } => "downloader"
+        .Downloader => "downloader"
         .MediaServer => "media_server"
         .Requests => "requests"
         .Subtitles => "subtitles"
@@ -28,10 +28,10 @@ fn role_word(r: arrtery.Role) -> str {
     }
 }
 
-fn PartSaid.of(p: arrtery.Part) -> PartSaid {
+priv fn PartSaid.of(p: arrtery.Part) -> PartSaid {
     PartSaid { id: p.id.clone(), name: p.name.clone(), role: role_word(p.role), about: p.about.clone(), sign_in: p.sign_in, settings: p.settings.map({ s => SettingSaid.of(s) }), credit: if p.credit is .Some(c) { .Some(CreditSaid { said: c.said.clone(), link: c.link.clone() }) } else { .None }, not_yet: some_text(p.not_yet), several: some_text(p.several) }
 }
-fn SettingSaid.of(s: arrtery.Setting) -> SettingSaid {
+priv fn SettingSaid.of(s: arrtery.Setting) -> SettingSaid {
     let (input, options): (str, Vec<OptionSaid>) = match s.input {
         .Text => ("text", [])
         .Secret => ("secret", [])
@@ -41,11 +41,11 @@ fn SettingSaid.of(s: arrtery.Setting) -> SettingSaid {
     }
     SettingSaid { key: s.key.clone(), label: s.label.clone(), help: s.help.clone(), input, needed: s.needed, options, each: s.each }
 }
-pub fn parts() -> http.Response needs { BundledKeys } { answer(Parts { parts: parts_with(KeySet { tmdb: BundledKeys.tmdb(), opensubtitles: BundledKeys.opensubtitles() }).map({ p => PartSaid.of(p) }) }) }
+priv fn parts() -> http.Response needs { BundledKeys } { answer(Parts { parts: parts_with(KeySet { tmdb: BundledKeys.tmdb(), opensubtitles: BundledKeys.opensubtitles() }).map({ p => PartSaid.of(p) }) }) }
 
 /// Every field of a form that is filled in, or half: of what there may be several of, those of each.
-struct FormField { key: str, n: u64, of: arrtery.Setting }
-fn blanks(part: arrtery.Part, keys: Vec<str>) -> Vec<FormField> {
+priv struct FormField { priv key: str, priv n: u64, priv of: arrtery.Setting }
+priv fn blanks(part: arrtery.Part, keys: Vec<str>) -> Vec<FormField> {
     let most: u64 = 1
     for k in keys {
         for s in part.settings { if s.each && which_of(s.key, k) is .Some(n) { most = std.num.max(most, n) } }
@@ -55,7 +55,7 @@ fn blanks(part: arrtery.Part, keys: Vec<str>) -> Vec<FormField> {
     out
 }
 /// 2 for "address.2", and 1 for "address" itself. `.None`: it is another setting.
-fn which_of(key: str, said: str) -> Option<u64> {
+priv fn which_of(key: str, said: str) -> Option<u64> {
     if said == key { return .Some(1) }
     if !said.starts_with("$key.") { return .None }
     let n = number_from(arrtery.cut(said, key.len() + 1, said.len()))?
@@ -63,17 +63,18 @@ fn which_of(key: str, said: str) -> Option<u64> {
 }
 
 /// What may be said of settings: that a secret is there, and never what it is.
-fn shown(part: arrtery.Part, settings: Map<str, str>) -> Map<str, std.json.Value> {
+priv fn shown(part: arrtery.Part, settings: Map<str, str>) -> Map<str, std.json.Value> {
     let out: Map<str, std.json.Value> = Map.new()
     for b in blanks(part, settings.keys()) {
-        if settings.lookup(b.key) is .Some(v) { out.insert(b.key.clone(), if b.of.input is .Secret { is_set() } else { .Str { value: without_password(v) } }) }
+        if !settings.contains(b.key) { continue }
+        if b.of.input is .Secret { out.insert(b.key.clone(), is_set()) }
+        else if settings.get_cloned(b.key) is .Some(v) { out.insert(b.key.clone(), .Str { value: without_password(v) }) }
     }
     out
 }
-@derive(std.Json, Copy) struct IsSet { set: bool }
-fn is_set() -> std.json.Value { std.json.decode<std.json.Value>(std.json.encode(IsSet { set: true })) ?? .Null }
+priv fn is_set() -> std.json.Value { console.object([("set", console.boolean(true))]) }
 
-fn said(c: store.SavedConnection, begun: Vec<store.WatchlistBegin>) -> ConnectionSaid {
+priv fn said(c: store.SavedConnection, begun: Vec<store.WatchlistBegin>) -> ConnectionSaid {
     let c0 = c.connection
     let (role, settings): (str, Map<str, std.json.Value>) = match part_of(c0.part) {
         .Some(p) => (role_word(p.role), shown(p, c.settings))
@@ -86,12 +87,12 @@ fn said(c: store.SavedConnection, begun: Vec<store.WatchlistBegin>) -> Connectio
         list: if role != "requests" { .None } else if begun.find({ b => b.connection == c0.id.n }) is .Some(b) { .Some(ListSaid { begin: if b.how == .Careful { "usual" } else { b.how.text() }, passed: b.passed }) } else { .Some(ListSaid { begin: "usual", passed: 0 }) }
     }
 }
-fn problem_of(c: store.SavedConnection) -> Option<ProblemSaid> {
+priv fn problem_of(c: store.SavedConnection) -> Option<ProblemSaid> {
     if part_of(c.connection.part) is .None { return .Some(problem_said(unknown(c.connection.name))) }
-    match c.connection.problem { .Some(s) => .Some(problem_said(s)), .None => .None }
+    if c.connection.problem is .Some(s) { .Some(problem_said(s)) } else { .None }
 }
 
-pub fn connections() -> http.Response needs { native.Db } fails { native.DbError } {
+priv fn connections() -> http.Response needs { crypto.Crypto, native.Db } fails { native.DbError } {
     let begun = store.lists_begun()?
     let saved = store.connections()?
     let visible = Connections { connections: saved.map({ c => said(c, begun) }) }
@@ -99,7 +100,7 @@ pub fn connections() -> http.Response needs { native.Db } fails { native.DbError
     answer(visible).with_added_header(REVISION,stamp)
 }
 
-fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { native.DbError } {
+priv fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { native.DbError } {
     store.connections()?.map({ c => {
         let s = said(c, [])
         ConnectionHealth { id: s.id, part: s.part.clone(), name: s.name.clone(), role: s.role.clone(), problem: s.problem.clone() }
@@ -110,10 +111,10 @@ fn connections_health() -> Vec<ConnectionHealth> needs { native.Db } fails { nat
 
 /// A connection as it is typed in, checked against the form of its part.
 /// `begin`: what to do with what is on a watchlist already.
-struct ConnectionInput { part: arrtery.Part, name: str, settings: Map<str, str>, id: Option<u64>, earned_name: str, begin: Option<core.WatchlistStart> = .None }
+priv struct ConnectionInput { priv part: arrtery.Part, priv name: str, priv settings: Map<str, str>, priv id: Option<u64>, priv earned_name: str, priv begin: Option<core.WatchlistStart> = .None }
 
 /// `kept` is the connection that is changed, if one is. A secret that is left out is the one it has.
-fn read_typed(req: http.Request, who: str, owner: bool) -> ConnectionInput needs { native.Db, PendingSignIns, Now, BundledKeys } fails { native.DbError, ApiError } {
+priv fn read_typed(req: http.Request, who: str, owner: bool) -> ConnectionInput needs { digest.C, native.Db, PendingSignIns, Now, BundledKeys } fails { native.DbError, ApiError } {
     let v = body_of<std.json.Value>(req)?
     if !v.is_object() || !console.unique_keys(v) { fail bad("", "Use a connection form with unique fields.") }
     let part_id = (v.get_view("part") ?? { fail bad("part", "\"part\" is required") }).as_str() ?? ""
@@ -127,8 +128,7 @@ fn read_typed(req: http.Request, who: str, owner: bool) -> ConnectionInput needs
         if c.connection.part != part.id { fail bad("part", "Wrong kind of connection") }
         kept = .Some(c.settings.clone())
     }
-    let given: Map<str, std.json.Value> = Map.new()
-    if v.get_view("settings") is .Some(s) { given = std.json.decode<Map<str, std.json.Value>>(s.encode()) catch { std.json.Bad { .. } => fail bad("settings", "\"settings\" must be an object") } }
+    let given = given_settings(part, v)?
     let earned: Option<arrtery.SignInResult> = .None
     if v.get_view("ticket") is .Some(t) && !t.is_null() { earned = .Some(PendingSignIns.earned(door_id(who,t.as_str() ?? ""), part.id, given, Now.running()) ?? { fail door_gone() }) }
     for key in console.keys_of(v) {
@@ -138,10 +138,31 @@ fn read_typed(req: http.Request, who: str, owner: bool) -> ConnectionInput needs
     ConnectionInput { settings: checked(part, given, kept, if earned is .Some(e) { e.settings.clone() } else { [] })?, part, name: "", id, earned_name }
 }
 
-const LONGEST_SETTING: u64 = 4_000
+/// Only names in the form can become map keys, including numbered fields.
+priv fn given_settings(part: arrtery.Part, v: std.json.Value) -> Map<str, std.json.Value> fails { ApiError } {
+    let given: Map<str, std.json.Value> = Map.new()
+    if v.get_view("settings") is .Some(s) {
+        let .Object { keys, values } = s else { fail bad("settings", "\"settings\" must be an object") }
+        let limit = part.settings.len() + part.settings.count({ f => f.each }) * (arrtery.MOST_OF_ONE - 1)
+        // Allow one extra name through validation to identify the offending
+        // field on a full form. Only declared, distinct keys reach the map.
+        if keys.len() > limit + 1 { fail bad("settings", "Too many settings.") }
+        for i in 0..keys.len() {
+            let key = keys.get(i).clone()
+            if !part.settings.any({ f => key == f.key || f.each && which_of(f.key, key) is .Some(_) }) {
+                fail bad(key, "${part.name} has no setting called \"$key\".")
+            }
+            if given.contains(key) { fail bad(key, "Repeated setting.") }
+            given.insert(key, values.get(i).clone())
+        }
+    }
+    given
+}
+
+priv const LONGEST_SETTING: u64 = 4_000
 
 /// What to keep of what was given. Pure, and the only way settings get into the database.
-fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map<str, str>>, earned: Vec<arrtery.Pair>) -> Map<str, str> fails { ApiError } {
+priv fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map<str, str>>, earned: Vec<arrtery.Pair>) -> Map<str, str> fails { ApiError } {
     let form = blanks(part, given.keys())
     for key in given.keys_view() { if !form.any({ b => b.key == key }) { fail bad(key, "${part.name} has no setting called \"$key\".") } }
     let out: Map<str, str> = Map.new()
@@ -158,8 +179,8 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
                 .Number { value: n } => { value = .Some(n.text.clone()) }
                 .Str { value: t } => { if !t.trim().is_empty() { value = .Some(t.trim()) } }
                 // {"set": true} is what we say ourselves. Whoever sends it back means "as it was".
-                .Object { .. } => { if !(s.input is .Secret) { fail bad(b.key, "${s.label} is not valid") } }
-                .List { .. } => fail bad(b.key, "${s.label} is not valid")
+                .Object => { if !(s.input is .Secret) { fail bad(b.key, "${s.label} is not valid") } }
+                .List => fail bad(b.key, "${s.label} is not valid")
             }
         }
         // An address that came from here, with its password still hidden.
@@ -210,25 +231,25 @@ fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Option<Map
     out
 }
 /// 0: it is none.
-fn whole_number(text: str) -> u64 {
+priv fn whole_number(text: str) -> u64 {
     let parts = text.split(".")
     if parts.len() > 2 || (parts.len() == 2 && std.text.skip_bytes(parts[1], 0, { b => b == '0' }) != parts[1].len()) { return 0 }
     std.num.parse_u64(parts[0]) ?? 0
 }
 /// A secret as it was, when all that decides where it goes is as it was. One of several may have changed places with
 /// another, or the one before it is gone: then it is found by where it goes, and best of all by whose it is.
-fn kept_for(part: arrtery.Part, b: FormField, new: Map<str, str>, old: Map<str, str>) -> Option<str> {
+priv fn kept_for(part: arrtery.Part, b: FormField, new: Map<str, str>, old: Map<str, str>) -> Option<str> {
     let places: Vec<u64> = [b.n]
     if b.of.each { for m in 1..arrtery.MOST_OF_ONE + 1 { if m != b.n { places.push(m) } } }
     let fit = places.filter({ m => elsewhere(part, b.n, m, new, old) is .None })
     let m = fit.find({ m => is_whole_same(part, b.n, m, new, old) }) ?? fit.get_cloned(0)?
     old.lookup(arrtery.nth_key(b.of.key, m))
 }
-fn is_whole_same(part: arrtery.Part, n: u64, m: u64, new: Map<str, str>, old: Map<str, str>) -> bool {
+priv fn is_whole_same(part: arrtery.Part, n: u64, m: u64, new: Map<str, str>, old: Map<str, str>) -> bool {
     part.settings.all({ s => !(s.each && s.needed) || s.input is .Secret || new.lookup(arrtery.nth_key(s.key, n)) == old.lookup(arrtery.nth_key(s.key, m)) })
 }
 /// What leads somewhere else than it did, by its label. `n`: which of several it is now, `m`: and which it was.
-fn elsewhere(part: arrtery.Part, n: u64, m: u64, new: Map<str, str>, old: Map<str, str>) -> Option<str> {
+priv fn elsewhere(part: arrtery.Part, n: u64, m: u64, new: Map<str, str>, old: Map<str, str>) -> Option<str> {
     for s in part.settings {
         if !s.leads { continue }
         let (is, was) = if s.each { (arrtery.nth_key(s.key, n), arrtery.nth_key(s.key, m)) } else { (s.key.clone(), s.key.clone()) }
@@ -241,21 +262,21 @@ fn elsewhere(part: arrtery.Part, n: u64, m: u64, new: Map<str, str>, old: Map<st
 }
 
 /// The machine an address leads to, or nothing for a setting that is no address.
-fn where_to(key: str, value: str) -> str {
+priv fn where_to(key: str, value: str) -> str {
     let at = value.find("://") catch { std.NotFound { .. } => if key != "address" { return "" } else { return std.text.lower(value.split("/")[0]) } }
     let rest: str = value[at + 3..].clone()
     // "http://nas@evil.example" leads to evil.example.
     std.text.lower("${value[..at]} ${rest.split("/")[0].split("?")[0].split("#")[0]}")
 }
 /// The same for anything that decides where secrets go: of an address the machine, and of all else every letter.
-fn leads_to(key: str, value: str) -> str {
+priv fn leads_to(key: str, value: str) -> str {
     let machine = where_to(key, value)
     if machine == "" { value.clone() } else { machine }
 }
 
-const HIDDEN: str = "…"
+priv const HIDDEN: str = "…"
 /// Where the password in "http://name:password@nas" begins and ends. People behind a proxy have such addresses.
-fn password_in(address: str) -> Option<(u64, u64)> {
+priv fn password_in(address: str) -> Option<(u64, u64)> {
     let from = (address.find("://") ?? { return .None }) + 3
     let end = address.len()
     for mark in ["/", "?", "#"] { end = std.num.min(end, address.find_from(mark, from) ?? end) }
@@ -264,10 +285,10 @@ fn password_in(address: str) -> Option<(u64, u64)> {
     if at < from || colon >= at || colon + 1 == at { return .None }
     .Some((colon + 1, at))
 }
-fn without_password(address: str) -> str { if password_in(address) is .Some(p) { "${address[..p.0]}$HIDDEN${address[p.1..]}" } else { address.clone() } }
+priv fn without_password(address: str) -> str { if password_in(address) is .Some(p) { "${address[..p.0]}$HIDDEN${address[p.1..]}" } else { address.clone() } }
 
 /// "https://api.example.org/x" is "example.org" to a person.
-fn site_name(address: str) -> str {
+priv fn site_name(address: str) -> str {
     let host = where_to("address", address)
     if host.contains(" ") { host = host.split(" ")[1].clone() }
     let bits = host.split("@")
@@ -277,10 +298,10 @@ fn site_name(address: str) -> str {
 }
 
 /// Programs with many sites behind one address. All of those would have the same name, so which one it is belongs to it.
-const HAVE_MANY: [str; 4] = ["prowlarr", "jackett", "nzbhydra", "nzbhydra2"]
+priv const HAVE_MANY: [str; 4] = ["prowlarr", "jackett", "nzbhydra", "nzbhydra2"]
 /// Which of the sites behind such an address is meant: "tidepool" of ".../indexers/tidepool/results/torznab", "4" of
 /// "http://nas:9696/4/api". Empty: the address does not say.
-fn site_behind(address: str) -> str {
+priv fn site_behind(address: str) -> str {
     let bits = address.split("?")[0].split("/")
     for i in 1..bits.len() { if bits[i - 1] == "indexers" && bits[i] != "" && bits[i] != "all" { return bits[i].clone() } }
     let from: u64 = if address.contains("://") { 3 } else { 1 }
@@ -288,7 +309,7 @@ fn site_behind(address: str) -> str {
     ""
 }
 /// What a site is called when nobody says otherwise. `title`: what it calls itself.
-fn site_called(title: str, address: str) -> str {
+priv fn site_called(title: str, address: str) -> str {
     let (host, behind) = (site_name(address), site_behind(address))
     let clean = title.trim()
     if clean == "" || !one_line(clean) || std.text.char_count(clean) > 40 { return if host != "" && behind != "" { "$host, $behind" } else { host } }
@@ -297,7 +318,7 @@ fn site_called(title: str, address: str) -> str {
 }
 
 /// What a connection is called unless somebody says otherwise. Two never have the same name.
-fn call_it(t: ConnectionInput, others: Vec<store.SavedConnection>, title: str = "") -> str {
+priv fn call_it(t: ConnectionInput, others: Vec<store.SavedConnection>, title: str = "") -> str {
     if !t.name.is_empty() { return t.name.clone() }
     let address = t.settings.lookup("address") ?? ""
     let site = if t.part.role is .Notifier { "" } else { site_name(address) }
@@ -306,7 +327,7 @@ fn call_it(t: ConnectionInput, others: Vec<store.SavedConnection>, title: str = 
     let taken = others.map({ o => o.connection.name.clone() })
     if !taken.contains(base) { return base }
     for more in [t.earned_name.clone(), site] { if !more.is_empty() && more != base && !taken.contains("$base ($more)") { return "$base ($more)" } }
-    let n = 2u64
+    let n: u64 = 2
     while taken.contains("$base $n") { n += 1 }
     "$base $n"
 }
@@ -314,9 +335,9 @@ fn call_it(t: ConnectionInput, others: Vec<store.SavedConnection>, title: str = 
 // ---- trying
 
 /// Longer than this nobody waits at a form.
-const TRY_S: u64 = 20
+priv const TRY_S: u64 = 20
 
-fn try_it(req: http.Request, home: str, caller: Caller) -> http.Response needs { Edits, native.Db, native.Disk, PendingSignIns, Now, ChangeFeed, Outside, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn try_it(req: http.Request, home: str, caller: Caller) -> http.Response needs { digest.C, crypto.Crypto, Edits, native.Db, native.Disk, PendingSignIns, Now, ChangeFeed, Outside, std.sys.Fs, std.sys.Random } fails { native.DbError, ApiError } {
     let t = read_typed(req,caller.who,caller.session.is_some())?
     let (word, hints): (CheckResult, Vec<str>) = (CheckResult {}, [])
     if fetches_itself(t.part.id) {
@@ -345,7 +366,7 @@ fn try_it(req: http.Request, home: str, caller: Caller) -> http.Response needs {
 }
 /// Of several things in one connection each is tried by itself, as if it were the only one: so what is wrong is said under
 /// its own fields. Those that are as they were are left out, unless all of them are.
-fn one_by_one(t: ConnectionInput, before: Map<str, str>) -> Vec<(u64, Map<str, str>)> {
+priv fn one_by_one(t: ConnectionInput, before: Map<str, str>) -> Vec<(u64, Map<str, str>)> {
     if t.part.several == "" { return [(1, t.settings.clone())] }
     let most = blanks(t.part, t.settings.keys()).fold(1u64, { m, b => std.num.max(m, b.n) })
     let had: Vec<Map<str, str>> = []
@@ -356,28 +377,28 @@ fn one_by_one(t: ConnectionInput, before: Map<str, str>) -> Vec<(u64, Map<str, s
     if new.is_empty() { all } else { new }
 }
 /// The settings of one of several, as if it were the only one.
-fn alone(part: arrtery.Part, all: Map<str, str>, n: u64) -> Map<str, str> {
+priv fn alone(part: arrtery.Part, all: Map<str, str>, n: u64) -> Map<str, str> {
     let out: Map<str, str> = Map.new()
     for s in part.settings { if all.lookup(if s.each { arrtery.nth_key(s.key, n) } else { s.key.clone() }) is .Some(v) { out.insert(s.key.clone(), v.clone()) } }
     out
 }
 
 /// In words that fit what it is: nobody talks to a "Newznab site", or to messages.
-fn it_works(p: arrtery.Part) -> str {
+priv fn it_works(p: arrtery.Part) -> str {
     match p.role {
         .Source => "Connected"
         .Requests => "Connected"
         .Subtitles => "Connected"
         .Notifier => "Test message sent"
         .Catalogue => "Connected"
-        .Downloader { .. } | .MediaServer => if fetches_itself(p.id) { "Connected" } else { "Connected" }
+        .Downloader | .MediaServer => if fetches_itself(p.id) { "Connected" } else { "Connected" }
     }
 }
 
 /// What a downloader fetches has to be in a folder that is here. Another machine and a container have other names for it, and
 /// that is better said while somebody sits at the form than after the first download. So is that arrtery may not take
 /// anything out of it.
-fn nowhere(part: arrtery.Part, puts: arrtery.Place) -> Option<str> needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbError } {
+priv fn nowhere(part: arrtery.Part, puts: arrtery.Place) -> Option<str> needs { native.Db, native.Disk, std.sys.Fs } fails { native.DbError } {
     let top = if puts.root == arrtery.MACHINE { "" } else { if store.roots()?.find({ r => r.id == puts.root }) is .Some(r) { r.path.clone() } else { return .None } }
     let path = "$top/${puts.path}"
     if (try follow(path)) is .Ok(s) && s.kind == .Dir {
@@ -389,7 +410,7 @@ fn nowhere(part: arrtery.Part, puts: arrtery.Place) -> Option<str> needs { nativ
 }
 
 /// `n`: of which of several, from 1.
-fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Problem, n: u64 = 1) -> ConnectionTest {
+priv fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Problem, n: u64 = 1) -> ConnectionTest {
     // One that was left empty, because most people need none there, is the one to fill in.
     let secret = part.settings.find({ x => x.input is .Secret && settings.contains(x.key) })
     if secret is .None { secret = part.settings.find({ x => x.input is .Secret }) }
@@ -423,7 +444,7 @@ fn did_not_work(part: arrtery.Part, settings: Map<str, str>, s: arrtery.Problem,
 
 // ---- keeping
 
-fn connect(t: ConnectionInput) -> http.Response needs { native.Db, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
+priv fn connect(t: ConnectionInput) -> http.Response needs { native.Db, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
     let all = store.connections()?
     let same = all.filter({ c => c.connection.part == t.part.id })
     // An answer that got lost is asked for again, and that must not connect it twice.
@@ -435,13 +456,13 @@ fn connect(t: ConnectionInput) -> http.Response needs { native.Db, Now, ChangeFe
     kept_now(id)?
 }
 
-fn reconnect(t: ConnectionInput, id: u64) -> http.Response needs { native.Db, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
+priv fn reconnect(t: ConnectionInput, id: u64) -> http.Response needs { native.Db, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
     if t.begin is .Some(b) { store.begin_list(id, b)? }
     store.reconnect(id, t.name, t.settings, Now.seconds(), t.part.role is .Notifier)?
     kept_now(id)?
 }
 
-fn kept_now(id: u64) -> http.Response needs { native.Db, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
+priv fn kept_now(id: u64) -> http.Response needs { native.Db, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
     // Whoever saves it again wants it asked again, whatever happened the last time.
     store.asked(id)?
     CrashGuard.look(id)
@@ -451,7 +472,7 @@ fn kept_now(id: u64) -> http.Response needs { native.Db, ChangeFeed, CrashGuard 
 }
 
 /// A catalogue stays, because without one nothing has a name. It forgets what was filled in.
-pub fn disconnect(req: http.Request, home: str, owner: bool) -> http.Response needs { native.Db, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
+priv fn disconnect(req: http.Request, home: str, owner: bool) -> http.Response needs { native.Db, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
     let id = number_in(req)?
     let c = store.connection(id)? ?? { fail ApiError { status: 404, code: "nothing", said: "No longer connected" } }
     if !owner && part_of(c.connection.part) is .Some(p) && p.role is .Notifier { fail ApiError { status: 403, code: "owner", said: "Sign in to manage notifications." } }
@@ -463,10 +484,10 @@ pub fn disconnect(req: http.Request, home: str, owner: bool) -> http.Response ne
     answer(Nothing {})
 }
 
-@derive(std.Json) struct Download { ids: Vec<u64> }
+@derive(std.Json) priv struct Download { priv ids: Vec<u64> }
 
 /// All of one kind, first choice first.
-pub fn put_in_order(req: http.Request, owner: bool) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
+priv fn put_in_order(req: http.Request, owner: bool) -> http.Response needs { native.Db, ChangeFeed } fails { native.DbError, ApiError } {
     let ids = body_of<Download>(req)?.ids
     let all = store.connections()?
     let role = ""
@@ -486,7 +507,7 @@ pub fn put_in_order(req: http.Request, owner: bool) -> http.Response needs { nat
 }
 
 /// Catalogues work without anybody doing anything, so they are connected from the start.
-pub fn connect_catalogues(now: u64) needs { native.Db } fails { native.DbError } {
+priv fn connect_catalogues(now: u64) needs { native.Db } fails { native.DbError } {
     let there = store.connections()?
     for p in every_part() {
         if p.role is .Catalogue && !there.any({ c => c.connection.part == p.id }) { let _ = store.connect(p.id, p.name, Map.new(), now)? }

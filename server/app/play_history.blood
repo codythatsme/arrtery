@@ -5,9 +5,9 @@
 /// plays would undo each other's work.
 namespace app
 
-enum HistoryPage { Plays { all: Vec<arrtery.PastPlay> }, Problem { problem: arrtery.Problem } }
+priv enum HistoryPage { Plays { all: Vec<arrtery.PastPlay> }, Problem { problem: arrtery.Problem } }
 
-shareable service HistoryReader {
+priv shareable service HistoryReader {
     // For the loop that watches.
     fn ask(since: u64)
     /// What came of it, once.
@@ -19,7 +19,7 @@ shareable service HistoryReader {
     fn give(r: HistoryPage)
 }
 /// Two in one, so that nobody waits for a page that nobody wants any more. The rest are not asked for.
-layer HistoryReader.Kept: HistoryReader, arrtery.Web needs { arrtery.Web } {
+pub layer HistoryReader.Kept: HistoryReader, arrtery.Web needs { arrtery.Web } {
     let asks: std.sync.Channel<u64> = no_asks()
     defer end_asks(move asks)
     let got: std.sync.Mutex<Option<HistoryPage>> = no_memory()
@@ -27,28 +27,28 @@ layer HistoryReader.Kept: HistoryReader, arrtery.Web needs { arrtery.Web } {
     fn ask(since: u64) { let _ = asks.try_send(since) }
     fn answer() -> Option<HistoryPage> { got.with { mut g => std.mem.replace(mut g, .None) } }
     fn stop() { asks.close() }
-    fn next() -> Option<u64> { match (try asks.recv()) { .Ok(since) => .Some(since), .Err(_) => .None } }
+    fn next() -> Option<u64> { (try asks.recv()).ok() }
     fn give(r: HistoryPage) { got.with { mut g => { g = .Some(r.clone()) } } }
     fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } {
         if asks.is_closed() { fail arrtery.Problem { cause: .Offline, said: "No longer needed" } }
         arrtery.Web.send(ask)?
     }
 }
-fn no_asks() -> std.sync.Channel<u64> { std.sync.Channel.new(1) }
-fn end_asks(move c: std.sync.Channel<u64>) { std.sync.Channel.release(move c) }
-fn no_memory() -> std.sync.Mutex<Option<HistoryPage>> { std.sync.Mutex.new(.None) }
-fn end_memory(move m: std.sync.Mutex<Option<HistoryPage>>) { let _ = std.sync.Mutex.into_inner(move m) }
+priv fn no_asks() -> std.sync.Channel<u64> { std.sync.Channel.new(1) }
+priv fn end_asks(move c: std.sync.Channel<u64>) { std.sync.Channel.release(move c) }
+priv fn no_memory() -> std.sync.Mutex<Option<HistoryPage>> { std.sync.Mutex.new(.None) }
+priv fn end_memory(move m: std.sync.Mutex<Option<HistoryPage>>) { let _ = std.sync.Mutex.into_inner(move m) }
 
 /// All pages together may take so long.
-const RECALL_S: u64 = 600
+priv const RECALL_S: u64 = 600
 
 /// The reader. Runs until `HistoryReader.stop`.
-fn recall(v: ConnectionConfig) needs { arrtery.MediaServer, Deadline, HistoryReader, Now, native.Db } {
+priv fn recall(v: ConnectionConfig) needs { arrtery.MediaServer, Deadline, HistoryReader, Now, native.Db } {
     while HistoryReader.next() is .Some(since) {
         HistoryReader.give(try { read_back(v, since)? } catch { t => .Problem { problem: t.problem() } })
     }
 }
-fn read_back(v: ConnectionConfig, since: u64) -> HistoryPage needs { arrtery.MediaServer, Deadline, Now, native.Db } fails { native.DbError } {
+priv fn read_back(v: ConnectionConfig, since: u64) -> HistoryPage needs { arrtery.MediaServer, Deadline, Now, native.Db } fails { native.DbError } {
     // Something in it may be more than arrtery can read. Then only the past is left alone, and not the server.
     let what = "the history of ${v.id}"
     if store.asking_about(0, what, VERSION, Now.seconds())? > 0 { return .Problem { problem: skipped() } }
@@ -62,22 +62,25 @@ fn read_back(v: ConnectionConfig, since: u64) -> HistoryPage needs { arrtery.Med
 }
 
 /// What the loop still has to write down of it.
-struct HistoryImport { asked: u64 = 0, all: Option<Vec<arrtery.PastPlay>> = .None, done: u64 = 0, new: u64 = 0 }
+priv struct HistoryImport { priv asked: u64 = 0, priv all: Option<Vec<arrtery.PastPlay>> = .None, priv done: u64 = 0, priv new: u64 = 0 }
 /// So many in one go. Who is watching is asked in between.
-const RECALL_AT_ONCE: u64 = 500
+priv const RECALL_AT_ONCE: u64 = 500
 
 /// Asks for the history when it may have something for us: all of it the first time, and later from a while before we last
 /// looked, because one of us may have been away.
-fn think_back(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64, now: u64) needs { HistoryReader, native.Db } fails { native.DbError } {
+priv fn think_back(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64, now: u64) needs { HistoryReader, native.Db } fails { native.DbError } {
     if !m.past_due || m.past.asked > 0 || ms < m.past_at { return }
     let s = store.server_state(v.id)?
-    let since = if s.past is .Some(p) { let last = std.num.max(p, s.looked); last - std.num.min(last, GOES_ON) } else { 0 }
+    let since = if s.past is .Some(p) {
+        let last = std.num.max(p, s.looked)
+        last.saturating_sub(GOES_ON)
+    } else { 0 }
     m.past = HistoryImport { asked: std.num.max(now, 1) }
     m.past_due = false
     HistoryReader.ask(since)
 }
 /// Writes down what came, piece by piece. What we have is not doubled, so being stopped in the middle costs nothing.
-fn remember(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { HistoryReader, ChangeFeed, native.Db, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+priv fn remember(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { HistoryReader, ChangeFeed, native.Db, Now, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     if m.past.asked == 0 { return }
     if m.past.all is .None {
         let .Some(r) = HistoryReader.answer() else { return }
@@ -100,7 +103,7 @@ fn remember(v: ConnectionConfig, mut m: PlaybackPolling, ms: u64) needs { Histor
         m.past.done = upto
         // One that we saw only the beginning of may have been finished.
         let now = Now.seconds()
-        m.recent = store.plays_since(v.id, now - std.num.min(now, GOES_ON))?
+        m.recent = store.plays_since(v.id, now.saturating_sub(GOES_ON))?
     }
     if upto < all.len() { return }
     if m.past.new > 0 {

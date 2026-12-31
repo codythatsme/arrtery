@@ -2,11 +2,11 @@
 /// preview. Keep only opaque handles in the client directory.
 namespace console
 
-fn public_preview(preview: std.json.Value, id: str) -> std.json.Value {
+priv fn public_preview(preview: std.json.Value, id: str) -> std.json.Value {
     put(omit(preview,["ticket"]),"ref",string(id))
 }
 
-fn draft_for(id: str, preview: std.json.Value) -> std.json.Value {
+priv fn draft_for(id: str, preview: std.json.Value) -> std.json.Value {
     let roots = rows(at(preview,"roots"))
     let root = if roots.is_empty() { string("") } else { roots[0].clone() }
     object([
@@ -17,12 +17,12 @@ fn draft_for(id: str, preview: std.json.Value) -> std.json.Value {
     ])
 }
 
-fn partial_title(t: std.json.Value) -> bool { count(t,"missing") > 0 && count(t,"present") > 0 }
+priv fn partial_title(t: std.json.Value) -> bool { count(t,"missing") > 0 && count(t,"present") > 0 }
 
-fn quality_groups(titles: Vec<std.json.Value>) -> std.json.Value {
+priv fn quality_groups(titles: Vec<std.json.Value>) -> std.json.Value {
     let groups: Vec<std.json.Value> = []
     let numbers: Vec<Vec<u64>> = []
-    let index: Map<str,u64> = Map.new()
+    let index: std.BTreeMap<str,u64> = std.BTreeMap.new()
     for row in titles {
         if at(row,"warnings").len() == 0 { continue }
         let key = select(row,["profile_id","allowed","warnings"]).encode()
@@ -31,13 +31,13 @@ fn quality_groups(titles: Vec<std.json.Value>) -> std.json.Value {
             groups.push(select(row,["profile_id","profile","allowed","warnings"]))
             numbers.push([])
         }
-        if index.lookup(key) is .Some(i) && i < numbers.len() { numbers[i].push(count(row,"id")) }
+        if index.get_cloned(key) is .Some(i) && i < numbers.len() { numbers[i].push(count(row,"id")) }
     }
     for i in 0..numbers.len() { groups[i] = put(groups[i],"ids",json(numbers[i])) }
     array(groups)
 }
 
-fn import_section(c: Call, preview: std.json.Value) -> std.json.Value fails { Failure } {
+priv fn import_section(c: Call, preview: std.json.Value) -> std.json.Value fails { Failure } {
     if text(preview,"state") != "ready" || !c.has("section") { return preview.clone() }
     let section = c.word("section")
     let output = put(select(preview,["ref","state"]),"section",string(section))
@@ -67,7 +67,7 @@ fn import_section(c: Call, preview: std.json.Value) -> std.json.Value fails { Fa
         if partial_title(a) != partial_title(b) { if partial_title(a) { .Less } else { .Greater } }
         else { std.text.lower(text(a,"name")).cmp(std.text.lower(text(b,"name"))) }
     })
-    let page = if c.has("page") { c.num("page") } else { 1u64 }
+    let page = if c.has("page") { c.num("page") } else { 1 }
     let first = std.num.min((page - 1)*25,titles.len())
     let end = std.num.min(first+25,titles.len())
     output = put(output,"page",number(page))

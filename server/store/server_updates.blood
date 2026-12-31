@@ -3,10 +3,10 @@
 namespace store
 
 /// To be said wherever a file of the library is put, replaced or deleted. `gone`: there is nothing there any more.
-fn places_changed(mut tx: native.Tx, places: Vec<arrtery.Place>, gone: bool, at: u64) needs { native.Db } fails { native.DbError } {
+priv fn places_changed(mut tx: native.Tx, places: Vec<arrtery.Place>, gone: bool, at: u64) needs { native.Db } fails { native.DbError } {
     if places.is_empty() { return }
     // Nobody needs to know tomorrow what is there today.
-    tx.run(sql"DELETE FROM place_changed WHERE at < ${at - std.num.min(at, 86_400)}")?
+    tx.run(sql"DELETE FROM place_changed WHERE at < ${at.saturating_sub(86_400)}")?
     for p in places {
         // Only what is true of a place now is worth telling, and it is told anew.
         tx.run(sql"DELETE FROM place_changed WHERE root = ${p.root} AND path = ${p.path}")?
@@ -19,7 +19,7 @@ pub fn note_places(places: Vec<arrtery.Place>, gone: bool, at: u64) needs { nati
 }
 
 /// Something a media server should know. `times` 0: it was not told yet.
-@derive(Eq, Show, sql.Row) pub struct ServerUpdate { id: u64, root: str, path: str, gone: bool, at: u64, times: u64, looks: u64, next: u64 }
+@derive(Eq, Show, sql.Row) pub struct ServerUpdate { pub id: u64, pub root: str, pub path: str, pub gone: bool, pub at: u64, pub times: u64, pub looks: u64, pub next: u64 }
 pub fn ServerUpdate.place(t: ServerUpdate) -> arrtery.Place { arrtery.Place { root: t.root.clone(), path: t.path.clone() } }
 
 /// What a server has still to notice, the oldest first.
@@ -44,7 +44,7 @@ pub fn was_asked(server: u64, place: u64, done: bool, next: u64) needs { native.
 }
 
 /// What is remembered of a media server. `past`: up to when its own history was read. `.None`: it never was.
-@derive(Copy, Eq, Show, sql.Row) pub struct ServerState { looked: u64, past: Option<u64> }
+@derive(Copy, Eq, Show, sql.Row) pub struct ServerState { pub looked: u64, pub past: Option<u64> }
 /// One that is new hears of what changes from now on.
 pub fn server_state(server: u64) -> ServerState needs { native.Db } fails { native.DbError } {
     if native.first<ServerState>(sql"SELECT looked, past FROM server_state WHERE connection = $server")? is .Some(s) { return s }

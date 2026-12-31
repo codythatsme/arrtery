@@ -1,60 +1,60 @@
 /// Read only the settings and library facts used in setup. Nothing from a source response is relayed as JSON.
 namespace app
 
-@derive(std.Json) struct ImportPreview {
-    ticket: str = ""
-    state: str = "ready"
-    message: str = ""
-    addresses: Vec<str> = []
-    roots: Vec<str> = []
-    titles: Vec<ImportSummary> = []
-    profiles: Vec<ImportProfile> = []
-    naming: Option<NamingPreview> = .None
-    links: Vec<ImportLink> = []
-    notifications: Vec<ImportNotification> = []
-    omissions: Vec<ImportOmission> = []
-    history: Option<HistoryPreview> = .None
-    conflicts: u64 = 0
-    retention: Option<ImportRetention> = .None
-    blocks: Vec<ImportBlock> = []
-    block_notice: str = ""
+@derive(std.Json) priv struct ImportPreview {
+    priv ticket: str = ""
+    priv state: str = "ready"
+    priv message: str = ""
+    priv addresses: Vec<str> = []
+    priv roots: Vec<str> = []
+    priv titles: Vec<ImportSummary> = []
+    priv profiles: Vec<ImportProfile> = []
+    priv naming: Option<NamingPreview> = .None
+    priv links: Vec<ImportLink> = []
+    priv notifications: Vec<ImportNotification> = []
+    priv omissions: Vec<ImportOmission> = []
+    priv history: Option<HistoryPreview> = .None
+    priv conflicts: u64 = 0
+    priv retention: Option<ImportRetention> = .None
+    priv blocks: Vec<ImportBlock> = []
+    priv block_notice: str = ""
 }
-@derive(std.Json) struct ImportProfile { id: u64, details: Vec<str> = [] }
-@derive(std.Json) struct ImportOmission { kind: str, reason: str, names: Vec<str> }
-@derive(std.Json) struct ImportSummary {
-    id: u64
-    name: str
-    root: str
-    monitored: bool
-    future: bool
-    seasons: Vec<ImportSeason> = []
-    present: u64 = 0
-    missing: u64 = 0
-    upcoming: u64 = 0
-    unknown: u64 = 0
-    bytes: u64 = 0
-    profile_id: u64 = 0
-    profile: str = ""
-    resolution: str = ""
-    allowed: Vec<str> = []
-    warnings: Vec<str> = []
-    tagged: bool = false
-    skipped_tags: bool = false
+@derive(std.Json) priv struct ImportProfile { priv id: u64, priv details: Vec<str> = [] }
+@derive(std.Json) priv struct ImportOmission { priv kind: str, priv reason: str, priv names: Vec<str> }
+@derive(std.Json) priv struct ImportSummary {
+    priv id: u64
+    priv name: str
+    priv root: str
+    priv monitored: bool
+    priv future: bool
+    priv seasons: Vec<ImportSeason> = []
+    priv present: u64 = 0
+    priv missing: u64 = 0
+    priv upcoming: u64 = 0
+    priv unknown: u64 = 0
+    priv bytes: u64 = 0
+    priv profile_id: u64 = 0
+    priv profile: str = ""
+    priv resolution: str = ""
+    priv allowed: Vec<str> = []
+    priv warnings: Vec<str> = []
+    priv tagged: bool = false
+    priv skipped_tags: bool = false
 }
-@derive(std.Json) struct ImportSeason { number: u32, monitored: bool, episodes: u64 = 0, exceptions: u64 = 0 }
-@derive(std.Json) struct ImportLink { part: str, address: str, name: str, user: str = "", needs_key: bool = false, category: str = "" }
+@derive(Copy, std.Json) priv struct ImportSeason { priv number: u32, priv monitored: bool, priv episodes: u64 = 0, priv exceptions: u64 = 0 }
+@derive(std.Json) priv struct ImportLink { priv part: str, priv address: str, priv name: str, priv user: str = "", priv needs_key: bool = false, priv category: str = "" }
 
-struct Imported {
-    preview: ImportPreview = ImportPreview {}
-    shows: Vec<store.ImportTitle> = []
-    history: HistoryRead = HistoryRead {}
-    links: Vec<store.ImportConnection> = []
-    notifications: Vec<store.ImportConnection> = []
+pub struct Imported {
+    pub preview: ImportPreview = ImportPreview {}
+    pub shows: Vec<store.ImportTitle> = []
+    pub history: HistoryRead = HistoryRead {}
+    pub links: Vec<store.ImportConnection> = []
+    pub notifications: Vec<store.ImportConnection> = []
 }
 
 /// Rejected connections can have credentials even when disabled. Only show a
 /// display name, falling back to the source ID when the name is unsafe.
-fn import_label(v: std.json.Value, kind: str, key: str) -> str {
+priv fn import_label(v: std.json.Value, kind: str, key: str) -> str {
     let name = field_text(v, if kind == "Title" { "title" } else { "name" }).trim()
     let id = field_n(v, "id")
     let fallback = if id == 0 { "$kind (unnamed)" } else { "$kind #$id" }
@@ -67,7 +67,7 @@ fn import_label(v: std.json.Value, kind: str, key: str) -> str {
     }
     name
 }
-fn Imported.skip(mut a: Imported, kind: str, reason: str, name: str) -> () {
+pub fn Imported.skip(mut a: Imported, kind: str, reason: str, name: str) -> () {
     for item in mut a.preview.omissions {
         if item.kind == kind && item.reason == reason {
             item.names.push(name.clone())
@@ -77,19 +77,19 @@ fn Imported.skip(mut a: Imported, kind: str, reason: str, name: str) -> () {
     a.preview.omissions.push(ImportOmission { kind: kind.clone(), reason: reason.clone(), names: [name.clone()] })
 }
 
-fn ImportSummary.warn(mut row: ImportSummary, reason: str) -> () {
+priv fn ImportSummary.warn(mut row: ImportSummary, reason: str) -> () {
     if !row.warnings.contains(reason) { row.warnings.push(reason.clone()) }
 }
 
-struct SourceApp { app: str, address: str, key: str, blocklist: bool = false }
-fn source_address(input: str) -> Option<str> {
+pub struct SourceApp { pub app: str, pub address: str, pub key: str, pub blocklist: bool = false }
+priv fn source_address(input: str) -> Option<str> {
     let a = arrtery.address(input, "")
     if input.contains("?") || input.contains("#") || a.contains("@") || a.contains("\\") || a.contains(" ") || !one_line(a) || a.len() > 500 { return .None }
     if !a.starts_with("http://") && !a.starts_with("https://") { return .None }
     let host = arrtery.cut(a, ((a.find("://") ?? 0) + 3), a.len()).split("/").get_cloned(0)?
     if host.is_empty() || host.starts_with(":") { .None } else { .Some(a) }
 }
-fn SourceApp.get(s: SourceApp, path: str, most: u64) -> arrtery.WebResponse needs { arrtery.Web } fails { ApiError } {
+pub fn SourceApp.get(s: SourceApp, path: str, most: u64) -> arrtery.WebResponse needs { arrtery.Web } fails { ApiError } {
     let version = if s.app == "prowlarr" { "v1" } else { "v3" }
     let r = arrtery.Web.send(arrtery.WebRequest {
         url: "${s.address}/api/$version/$path", changes: false, redirects: false, wait_ms: 15_000, most: if path == "notification" { 1_048_576 } else { most }
@@ -100,26 +100,26 @@ fn SourceApp.get(s: SourceApp, path: str, most: u64) -> arrtery.WebResponse need
     if r.status != 200 { fail bad("address", "Could not read $path (HTTP ${r.status}). Check the app address.") }
     r
 }
-fn SourceApp.read(s: SourceApp, path: str) -> Vec<std.json.Value> needs { arrtery.Web } fails { ApiError } {
+priv fn SourceApp.read(s: SourceApp, path: str) -> Vec<std.json.Value> needs { arrtery.Web } fails { ApiError } {
     let r = s.get(path, 67_108_864)?
     std.json.decode_bytes<Vec<std.json.Value>>(r.body) catch { _ => fail bad("address", "Unexpected answer. Check the app and its base path.") }
 }
 
-fn field_text(v: std.json.Value, key: str) -> str {
+priv fn field_text(v: std.json.Value, key: str) -> str {
     let .Some(x) = v.get_view(key) else { return "" }
     if x.is_number() { return x.encode() }
     x.as_str() ?? ""
 }
-fn field_n(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(n) { n.as_u64() ?? 0 } else { 0 } }
-fn field_on(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(n) && n.as_bool() == .Some(true) }
-fn field_list(v: std.json.Value, key: str) -> Vec<std.json.Value> {
+priv fn field_n(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(n) { n.as_u64() ?? 0 } else { 0 } }
+priv fn field_on(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(n) && n.as_bool() == .Some(true) }
+priv fn field_list(v: std.json.Value, key: str) -> Vec<std.json.Value> {
     let .Some(a) = v.get_view(key) else { return [] }
     let out: Vec<std.json.Value> = []
     if a.is_array() { for i in 0..a.len() { if a.at_view(i) is .Some(x) { out.push(x.to_owned()) } } }
     out
 }
 
-fn import_resolution(n: u64) -> Option<core.Resolution> {
+priv fn import_resolution(n: u64) -> Option<core.Resolution> {
     match n {
         480 | 576 => .Some(.Sd)
         720 => .Some(.P720)
@@ -128,17 +128,17 @@ fn import_resolution(n: u64) -> Option<core.Resolution> {
         _ => .None
     }
 }
-fn profile_label(v: std.json.Value, fallback: str) -> str {
+priv fn profile_label(v: std.json.Value, fallback: str) -> str {
     let name = field_text(v, "name").trim()
     if name.is_empty() || !one_line(name) || name.len() > 160 { fallback.clone() } else { name }
 }
 
-fn scored(v: std.json.Value, key: str) -> bool {
+priv fn scored(v: std.json.Value, key: str) -> bool {
     !(field_text(v, key) is "" | "0")
 }
 
 /// A large library can share one profile with hundreds of scores. Send its details just once.
-fn profile_details(p: std.json.Value) -> ImportProfile {
+priv fn profile_details(p: std.json.Value) -> ImportProfile {
     let out = ImportProfile { id: field_n(p, "id") }
     let cutoff = field_n(p, "cutoff")
     if field_on(p, "upgradeAllowed") && cutoff != 0 {
@@ -167,7 +167,7 @@ fn profile_details(p: std.json.Value) -> ImportProfile {
 }
 
 /// Items are ordered from least to most preferred. A disabled group rules out all its children.
-fn import_profile(p: std.json.Value, mut row: ImportSummary) -> () {
+priv fn import_profile(p: std.json.Value, mut row: ImportSummary) -> () {
     row.profile = profile_label(p, if row.profile_id > 0 { "Profile #${row.profile_id}" } else { "" })
     let web = true
     let sources: Vec<str> = []
@@ -202,14 +202,14 @@ fn import_profile(p: std.json.Value, mut row: ImportSummary) -> () {
     if p.get_view("language") is .Some(l) && !(field_text(l, "name") is "" | "Original" | "Any") { row.warn("Language requirement") }
 }
 
-fn past(day: str, now: u64) -> bool {
+priv fn past(day: str, now: u64) -> bool {
     if day.is_empty() { return false }
     let .Day { day: n } = core.Out.from_text(day) else { return false }
     n < (now / 86_400).to_i64()
 }
 
 /// IDs belong to one source only. An ambiguous ID cannot identify a tag.
-fn source_tags(entries: Vec<std.json.Value>, key: str) -> Map<u64, str> {
+priv fn source_tags(entries: Vec<std.json.Value>, key: str) -> Map<u64, str> {
     let names: Map<u64, str> = Map.new()
     for entry in entries {
         let id = field_n(entry, "id")
@@ -222,7 +222,7 @@ fn source_tags(entries: Vec<std.json.Value>, key: str) -> Map<u64, str> {
     names
 }
 
-fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std.json.Value>, profiles: Vec<std.json.Value>, kind: arrtery.Kind, now: u64, source_key: str, labels: Map<u64, str>) -> () fails { ApiError } {
+pub fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std.json.Value>, profiles: Vec<std.json.Value>, kind: arrtery.Kind, now: u64, source_key: str, labels: Map<u64, str>) -> () fails { ApiError } {
     let id = field_n(v, "id")
     let name = field_text(v, "title")
     let path = field_text(v, "path")
@@ -245,15 +245,21 @@ fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std
     let future = kind == .Show && monitored && field_text(v, "monitorNewItems") == "all"
     let row = ImportSummary { id, name: name.clone(), root, monitored, future }
     let tags: Vec<str> = []
-    let seen: Set<str> = Set.new()
+    let seen: std.BTreeSet<str> = std.BTreeSet.new()
     if v.get_view("tags") is .Some(ids) {
         row.skipped_tags = !ids.is_array()
         if ids.is_array() { for i in 0..ids.len() {
             let tag = ids.at_view(i) ?? continue
             let label = labels.get_cloned(tag.as_u64() ?? 0) ?? ""
-            if label.is_empty() { row.skipped_tags = true; continue }
+            if label.is_empty() {
+                row.skipped_tags = true
+                continue
+            }
             if !seen.insert(std.text.lower(label)) { continue }
-            if tags.len() == TAGS_PER_TITLE { row.skipped_tags = true; break }
+            if tags.len() == TAGS_PER_TITLE {
+                row.skipped_tags = true
+                break
+            }
             tags.push(label)
         } }
     }
@@ -328,7 +334,7 @@ fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std
     result.preview.titles.push(row)
 }
 
-fn import_field(v: std.json.Value, name: str) -> str {
+priv fn import_field(v: std.json.Value, name: str) -> str {
     for f in field_list(v, "fields") {
         if field_text(f, "name") == name {
             if field_on(f, "value") { return "true" }
@@ -337,7 +343,7 @@ fn import_field(v: std.json.Value, name: str) -> str {
     }
     ""
 }
-fn Imported.link(mut a: Imported, l: ImportLink, secret: str, label: str) -> () {
+priv fn Imported.link(mut a: Imported, l: ImportLink, secret: str, label: str) -> () {
     if l.name.trim().is_empty() || !one_line(l.name) || l.name.len() > 160 || !one_line(l.user) || l.user.len() > 128 {
         a.skip(if l.part is "newznab" | "torznab" { "site" } else { "downloader" }, "Invalid name or account", label)
         return
@@ -353,7 +359,7 @@ fn Imported.link(mut a: Imported, l: ImportLink, secret: str, label: str) -> () 
 }
 /// The site's own API must work after the manager is gone. A torrent or Usenet
 /// protocol label alone says nothing about whether it needs a site-specific adapter.
-fn direct_site(v: std.json.Value, manager: str) -> Option<str> {
+priv fn direct_site(v: std.json.Value, manager: str) -> Option<str> {
     let base = import_field(v, "baseUrl").trim()
     if !base.starts_with("https://") && !base.starts_with("http://") { return .None }
     let path = import_field(v, "apiPath").trim()
@@ -370,11 +376,11 @@ fn direct_site(v: std.json.Value, manager: str) -> Option<str> {
 }
 
 /// A malformed restriction cannot safely be treated as permission to use the connection for every title.
-fn restricted_by_tags(v: std.json.Value) -> bool {
+priv fn restricted_by_tags(v: std.json.Value) -> bool {
     v.get_view("tags") is .Some(tags) && (!tags.is_array() || tags.len() > 0)
 }
 
-fn Imported.sites(mut a: Imported, s: SourceApp, sites: Vec<std.json.Value>, profiles: Vec<std.json.Value>) -> () {
+pub fn Imported.sites(mut a: Imported, s: SourceApp, sites: Vec<std.json.Value>, profiles: Vec<std.json.Value>) -> () {
     let ordered = sites.clone()
     ordered.sort_by({ (x: std.json.Value, y: std.json.Value) -> Ordering => field_n(x, "priority").cmp(field_n(y, "priority")) })
     for v in ordered {
@@ -419,7 +425,7 @@ fn Imported.sites(mut a: Imported, s: SourceApp, sites: Vec<std.json.Value>, pro
         a.link(ImportLink { name, part, address }, secret, label)
     }
 }
-fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>, key: str) -> () {
+pub fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>, key: str) -> () {
     for v in clients {
         let label = import_label(v, "Downloader", key)
         if !field_on(v, "enable") || restricted_by_tags(v) {
@@ -467,7 +473,7 @@ fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>, key: str) -> 
     }
 }
 
-fn discover(app: str, host: str, mock: str) -> Imported needs { arrtery.Web } {
+priv fn discover(app: str, host: str, mock: str) -> Imported needs { arrtery.Web } {
     let port = match app { "sonarr" => "8989", "radarr" => "7878", _ => "9696" }
     let out = Imported {}
     if !mock.is_empty() {
@@ -484,7 +490,7 @@ fn discover(app: str, host: str, mock: str) -> Imported needs { arrtery.Web } {
     }
     out
 }
-fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, Imports } fails { ApiError } {
+priv fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, Imports } fails { ApiError } {
     let out = Imported {}
     if s.app == "prowlarr" {
         out.sites(s, s.read("indexer")?, s.read("appprofile")?)
@@ -503,8 +509,8 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
     let tagged = titles.any({ t => t.get_view("tags") is .Some(ids) && ids.is_array() && ids.len() > 0 })
     let labels = source_tags(if tagged { s.read("tag") ?? [] } else { [] }, s.key)
     let now = Now.seconds()
-    let count = 0u64
-    let total = 0u64
+    let count: u64 = 0
+    let total: u64 = 0
     let seen: Map<u64, bool> = Map.new()
     let index = BlockIndex {}
     for v in titles {
@@ -529,12 +535,15 @@ fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, 
         index.index_titles(out)
         let review = match (try read_blocks(s, ticket, out, index)) {
             .Ok(r) => r.clone()
-            .Err(e) => { out.preview.block_notice = e.said.clone(); return out }
+            .Err(e) => {
+                out.preview.block_notice = e.said.clone()
+                return out
+            }
         }
         let notes: Vec<str> = []
         if review.duplicates == 1 { notes.push("1 duplicate entry combined") }
         else if review.duplicates > 1 { notes.push("${review.duplicates} duplicate entries combined") }
-        for why in review.skipped.keys_view() { notes.push("$why · ${review.skipped.get_cloned(why) ?? 0} skipped") }
+        for why in review.skipped.keys_cloned() { notes.push("$why · ${review.skipped.get_cloned(why) ?? 0} skipped") }
         if review.rows.is_empty() && notes.is_empty() { notes.push("No blocked releases found.") }
         out.preview.blocks = review.rows.clone()
         out.preview.block_notice = std.text.join(notes, ". ")

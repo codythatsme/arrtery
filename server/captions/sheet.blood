@@ -3,20 +3,20 @@
 namespace captions
 
 /// `line`: where it stood, for what is written back as it was.
-@derive(Eq, Show) pub struct Cue { from: u64, to: u64, text: str, line: u64 = 0 }
+@derive(Eq, Show) pub struct Cue { pub from: u64, pub to: u64, pub text: str, pub line: u64 = 0 }
 @derive(Copy, Eq, Show) pub enum Form { Srt, Vtt, Ass }
 
 pub struct Sheet {
-    form: Form
-    cues: Vec<Cue> = []                   // by when they begin
-    styled: bool = false                  // where the words stand matters, so it stays as it is
-    back: u64 = 0                         // cues that stood more than a minute behind where the ones before them had got to
-    adverts: u64 = 0                      // cues that only advertised, and are gone
+    pub form: Form
+    pub cues: Vec<Cue> = []                   // by when they begin
+    pub styled: bool = false                  // where the words stand matters, so it stays as it is
+    pub back: u64 = 0                         // cues that stood more than a minute behind where the ones before them had got to
+    pub adverts: u64 = 0                      // cues that only advertised, and are gone
     priv lines: Vec<str> = []
 }
 
 /// More than this no film has, and nobody shall fill our memory with one.
-const MOST_CUES: u64 = 60_000
+priv const MOST_CUES: u64 = 60_000
 pub const LARGEST: u64 = 8_388_608
 
 /// From bytes to cues. It fails when there is not one cue in them.
@@ -24,7 +24,7 @@ pub fn open(bytes: [u8], language: str) -> Sheet fails { Unreadable } {
     if bytes.len > LARGEST { fail Unreadable { said: "Too large for subtitles" } }
     read(decode(bytes, language)?)?
 }
-pub fn read(text: str) -> Sheet fails { Unreadable } {
+priv fn read(text: str) -> Sheet fails { Unreadable } {
     let lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     let first = ""
     for l in lines { if first == "" { first = bare(l) } }
@@ -35,12 +35,12 @@ pub fn read(text: str) -> Sheet fails { Unreadable } {
     s
 }
 /// Without what stands around it, a mark at its very beginning included.
-fn bare(line: str) -> str { line.replace("\u{FEFF}", "").trim() }
+priv fn bare(line: str) -> str { line.replace("\u{FEFF}", "").trim() }
 
 // ---- times
 
 /// "01:02:03,456", "2:03.4" and "0:00:01.23", in thousandths of a second.
-fn time_of(said: str) -> Option<u64> {
+priv fn time_of(said: str) -> Option<u64> {
     let parts = said.trim().split(":")
     if parts.len() < 2 || parts.len() > 3 { return .None }
     let total: u64 = 0
@@ -51,14 +51,14 @@ fn time_of(said: str) -> Option<u64> {
     if last.len() == 2 {
         let f = last[1].trim()
         if f.len() > 6 { return .None }
-        for i in 0..3u64 { ms = ms * 10 + if i < f.len() { digit(f.byte(i))? } else { 0 } }
+        for i in 0..3 { ms = ms * 10 + if i < f.len() { digit(f.byte(i))? } else { 0 } }
     }
     let t = (total * 60 + digits_of(last[0], 2)?) * 1_000 + ms
     // Nothing runs for four days.
     if t < 360_000_000 { .Some(t) } else { .None }
 }
-fn digit(b: u8) -> Option<u64> { if b >= '0' && b <= '9' { .Some(b.to_u64() - 48) } else { .None } }
-fn digits_of(said: str, most: u64) -> Option<u64> {
+priv fn digit(b: u8) -> Option<u64> { if b >= '0' && b <= '9' { .Some(b.to_u64() - 48) } else { .None } }
+priv fn digits_of(said: str, most: u64) -> Option<u64> {
     let s = said.trim()
     if s.is_empty() || s.len() > most { return .None }
     let n: u64 = 0
@@ -66,7 +66,7 @@ fn digits_of(said: str, most: u64) -> Option<u64> {
     .Some(n)
 }
 /// "00:00:01,000 --> 00:00:03,500", and whatever stands behind it.
-fn times_in(line: str) -> Option<(u64, u64)> {
+priv fn times_in(line: str) -> Option<(u64, u64)> {
     let at = line.find("-->") ?? { return .None }
     let to = line[at + 3..].trim()
     let end = to.find(" ") ?? to.find("\t") ?? to.len()
@@ -75,7 +75,7 @@ fn times_in(line: str) -> Option<(u64, u64)> {
 
 // ---- SRT and WebVTT
 
-fn read_cues(lines: Vec<str>, vtt: bool) -> Sheet {
+priv fn read_cues(lines: Vec<str>, vtt: bool) -> Sheet {
     let s = Sheet { form: if vtt { .Vtt } else { .Srt } }
     let at: Vec<u64> = []
     for i in 0..lines.len() { if at.len() < MOST_CUES && lines[i].contains("-->") && times_in(lines[i]) is .Some(_) { at.push(i) } }
@@ -109,7 +109,7 @@ fn read_cues(lines: Vec<str>, vtt: bool) -> Sheet {
     s
 }
 /// The last line in here that says something, when it is a number.
-fn number_before(lines: Vec<str>, from: u64, end: u64) -> Option<u64> {
+priv fn number_before(lines: Vec<str>, from: u64, end: u64) -> Option<u64> {
     let i = end
     while i > from {
         i -= 1
@@ -120,7 +120,7 @@ fn number_before(lines: Vec<str>, from: u64, end: u64) -> Option<u64> {
 }
 
 /// In order, and none that ends before it begins.
-fn Sheet.settle(mut s: Sheet) {
+pub fn Sheet.settle(mut s: Sheet) {
     let furthest: u64 = 0
     for c in s.cues {
         // Of two halves in one file the second begins at nothing again.
@@ -142,10 +142,10 @@ fn Sheet.settle(mut s: Sheet) {
 // ---- ASS
 
 /// One place for each field that matters, from the line that says how the others are laid out.
-@derive(Copy) struct Plan { start: u64 = 1, end: u64 = 2, style: u64 = 3, text: u64 = 9 }
+@derive(Copy) priv struct Plan { priv start: u64 = 1, priv end: u64 = 2, priv style: u64 = 3, priv text: u64 = 9 }
 /// What stands behind a word that a line begins with.
-fn behind(line: str, word: str) -> str { if line.starts_with(word) { line[word.len()..].clone() } else { "" } }
-fn plan_of(line: str) -> Plan {
+priv fn behind(line: str, word: str) -> str { if line.starts_with(word) { line[word.len()..].clone() } else { "" } }
+priv fn plan_of(line: str) -> Plan {
     let p = Plan {}
     let names = line.split(",").map({ n => std.text.ascii_lower_str(n.trim()) })
     if names.find_index({ n => n == "start" }) is .Some(i) { p.start = i }
@@ -154,7 +154,7 @@ fn plan_of(line: str) -> Plan {
     if names.find_index({ n => n == "text" }) is .Some(i) { p.text = i }
     p
 }
-fn read_ass(lines: Vec<str>) -> Sheet {
+priv fn read_ass(lines: Vec<str>) -> Sheet {
     let s = Sheet { form: .Ass }
     let plan = Plan {}
     let section = ""
@@ -163,7 +163,10 @@ fn read_ass(lines: Vec<str>) -> Sheet {
     let placed: u64 = 0
     for i in 0..lines.len() {
         let l = bare(lines[i])
-        if l.starts_with("[") { section = std.text.ascii_lower_str(l); continue }
+        if l.starts_with("[") {
+            section = std.text.ascii_lower_str(l)
+            continue
+        }
         if section.contains("styles") {
             if l.starts_with("Format:") { italic = behind(l, "Format:").split(",").map({ n => std.text.ascii_lower_str(n.trim()) }).find_index({ n => n == "italic" }) }
             else if l.starts_with("Style:") && italic is .Some(at) {
@@ -172,7 +175,10 @@ fn read_ass(lines: Vec<str>) -> Sheet {
             }
             continue
         }
-        if section.contains("events") && l.starts_with("Format:") { plan = plan_of(behind(l, "Format:")); continue }
+        if section.contains("events") && l.starts_with("Format:") {
+            plan = plan_of(behind(l, "Format:"))
+            continue
+        }
         if !l.starts_with("Dialogue:") || s.cues.len() >= MOST_CUES { continue }
         let f = behind(l, "Dialogue:").splitn(",", plan.text + 1)
         if f.len() <= plan.text || plan.start >= f.len() || plan.end >= f.len() { continue }
@@ -192,7 +198,7 @@ fn read_ass(lines: Vec<str>) -> Sheet {
     s
 }
 /// The words of one line without the commands to the player between them, and whether one of those puts, moves or draws it.
-fn plain_words(text: str, slanted: bool) -> (str, bool) {
+priv fn plain_words(text: str, slanted: bool) -> (str, bool) {
     let out = if slanted { "<i>" } else { "" }
     let (moves, drawn) = (false, false)
     let at: u64 = 0
@@ -221,7 +227,7 @@ fn plain_words(text: str, slanted: bool) -> (str, bool) {
 
 // ---- writing
 
-fn said_time(ms: u64, mark: str) -> str {
+priv fn said_time(ms: u64, mark: str) -> str {
     let out = ""
     push_wide(mut out, ms / 3_600_000, 2)
     out.push(":")
@@ -232,15 +238,15 @@ fn said_time(ms: u64, mark: str) -> str {
     push_wide(mut out, ms % 1_000, 3)
     out
 }
-fn push_wide(mut out: str, n: u64, width: u64) {
+priv fn push_wide(mut out: str, n: u64, width: u64) {
     let digits = "$n"
-    out.push("0".repeat(width - std.num.min(width, digits.len())))
+    out.push("0".repeat(width.saturating_sub(digits.len())))
     out.push(digits)
 }
 /// As ASS has it: hours without a nought, and hundredths.
-fn short_time(ms: u64) -> str {
+priv fn short_time(ms: u64) -> str {
     let s = said_time(ms, ".")
-    let from = if ms < 36_000_000 { 1u64 } else { 0 }
+    let from = if ms < 36_000_000 { 1 } else { 0 }
     s[from..s.len() - 1].clone()
 }
 

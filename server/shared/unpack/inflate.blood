@@ -1,30 +1,30 @@
 /// Deflate (RFC 1951), piece by piece, because what is in a zip may be larger than memory.
 namespace unpack
 
-const LENGTHS: [u16; 32] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258, 0, 0, 0]
-const LENGTH_BITS: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0, 0]
-const MIXED: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+priv const LENGTHS: [u16; 32] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258, 0, 0, 0]
+priv const LENGTH_BITS: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0, 0]
+priv const MIXED: [u8; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
 
 /// The tables in front of a block, and a little.
-const DEFLATE_AHEAD: u64 = 700
+priv const DEFLATE_AHEAD: u64 = 700
 
-struct Inflate {
-    words: Huff
-    back: Huff
-    skip: u64 = 0                     // bits of the first byte that were used already
-    raw: u64 = 0                      // so many bytes follow as they are
-    in_block: bool = false
-    last: bool = false
-    done: bool = false
+priv struct Inflate {
+    priv words: Huff
+    priv back: Huff
+    priv skip: u64 = 0                     // bits of the first byte that were used already
+    priv raw: u64 = 0                      // so many bytes follow as they are
+    priv in_block: bool = false
+    priv last: bool = false
+    priv done: bool = false
 }
 
-fn inflate(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { Folder } fails { Trouble } {
+priv fn inflate(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { digest.C, Folder } fails { Trouble } {
     let x = Window.new(32_768, 32_768, std.u64.MAX)?
     let z = Inflate { words: Huff.new(), back: Huff.new() }
     while !z.done {
         if f.left() < DEFLATE_AHEAD { f.more()? }
         let there = f.left()
-        let Some(used) = z.run(f.ahead(), 8 + (if f.ended { there } else { there - DEFLATE_AHEAD }), mut x) else { fail f.broken() }
+        let .Some(used) = z.run(f.ahead(), 8 + (if f.ended { there } else { there - DEFLATE_AHEAD }), mut x) else { fail f.broken() }
         // Whole bytes that wait among the bits were not used yet.
         if used > there * 8 { fail f.broken() }
         f.at += used / 8
@@ -33,7 +33,7 @@ fn inflate(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { Folder } fails 
     }
 }
 /// How many bits it used, or none when they make no sense. Bits are fetched eight bytes at a time, so `stop` is told with those.
-@overflow(wrap) fn Inflate.run(mut z: Inflate, src: [u8], stop: u64, mut x: Window) -> Option<u64> {
+@overflow(wrap) priv fn Inflate.run(mut z: Inflate, src: [u8], stop: u64, mut x: Window) -> Option<u64> {
     let b = Tail { word: 0, have: 0, at: 0 }
     b.fill(src)
     let _ = b.take(z.skip)
@@ -51,7 +51,7 @@ fn inflate(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { Folder } fails 
             continue
         }
         if z.in_block {
-            let Some(on) = z.block(src, stop, b, mut x, goal) else { return .None }
+            let .Some(on) = z.block(src, stop, b, mut x, goal) else { return .None }
             b = on
             continue
         }
@@ -70,13 +70,13 @@ fn inflate(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { Folder } fails 
                 z.raw = n
             }
             1 => {
-                let sizes: Vec<u8> = [if i < 144 { 8u8 } else if i < 256 { 9u8 } else if i < 280 { 7u8 } else { 8u8 } for i in 0..288u64]
+                let sizes: Vec<u8> = [if i < 144 { 8 } else if i < 256 { 9 } else if i < 280 { 7 } else { 8 } for i in 0..288]
                 let _ = z.words.fill(sizes, true)
                 let _ = z.back.fill(Vec.filled(30, 5u8), true)
                 z.in_block = true
             }
             2 => {
-                let Some(on) = z.tables(src, b) else { return .None }
+                let .Some(on) = z.tables(src, b) else { return .None }
                 b = on
                 z.in_block = true
             }
@@ -85,7 +85,7 @@ fn inflate(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { Folder } fails 
     }
     .Some(b.used())
 }
-@overflow(wrap) fn Inflate.tables(mut z: Inflate, src: [u8], start: Tail) -> Option<Tail> {
+@overflow(wrap) priv fn Inflate.tables(mut z: Inflate, src: [u8], start: Tail) -> Option<Tail> {
     let b = start
     let (words, back, codes) = (b.take(5) + 257, b.take(5) + 1, b.take(4) + 4)
     if words > 286 || back > 30 { return .None }
@@ -114,7 +114,7 @@ fn inflate(mut f: Feed, mut d: Drain, mut w: Work) -> () needs { Folder } fails 
     if all.len() != words + back || !z.words.fill(all.view_of()[0..words], true) || !z.back.fill(all.view_of()[words..], true) { return .None }
     .Some(b)
 }
-@overflow(wrap) fn Inflate.block(mut z: Inflate, src: [u8], stop: u64, start: Tail, mut x: Window, goal: u64) -> Option<Tail> {
+@overflow(wrap) priv fn Inflate.block(mut z: Inflate, src: [u8], stop: u64, start: Tail, mut x: Window, goal: u64) -> Option<Tail> {
     let b = start
     let (at, total) = (x.at, x.total)
     let buf = x.buf.view_of_mut()

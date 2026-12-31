@@ -2,24 +2,24 @@
 namespace tests
 
 /// The file by which arrtery knows a folder again.
-const FOLDER_MARK: str = ".arrtery-folder"
+priv const FOLDER_MARK: str = ".arrtery-folder"
 
 /// Chooses both folders, but for what `more` says: "{films: null}".
-fn chosen_with(more: str) -> Json needs { Effects } { put("/api/folders", both_folders(more)) }
-fn both_folders(more: str) -> str needs { Effects } { json("{tv: ${quoted(tv())}, films: ${quoted(films())}}").with(more).encode() }
+priv fn chosen_with(more: str) -> Json needs { Effects } { put("/api/folders", both_folders(more)) }
+priv fn both_folders(more: str) -> str needs { Effects } { json("{tv: ${quoted(tv())}, films: ${quoted(films())}}").with(more).encode() }
 /// So many videos without anything in them, in one folder below this one.
-fn some_videos(folder: str, n: u64, at: str) needs { Effects } {
+priv fn some_videos(folder: str, n: u64, at: str) needs { Effects } {
     for i in 0..n { let _ = put_file(folder, "$at/video $i.mkv", 0) }
 }
-fn root_in_health(which: str) -> Json needs { Effects } { get("/api/health").at("roots/[id=$which]") }
+priv fn root_in_health(which: str) -> Json needs { Effects } { get("/api/health").at("roots/[id=$which]") }
 /// Waits until the server sees it like this. Asking makes it look again.
-fn seen_as(which: str, want: str) -> Json needs { Effects } { eventually_every(300, "$which to be $want", 15) { => folder_if(which, want) } }
-fn folder_if(which: str, want: str) -> Json needs { Effects } {
+priv fn seen_as(which: str, want: str) -> Json needs { Effects } { expect_eventually_every(300, "$which to be $want", 15) { => folder_if(which, want) } }
+priv fn folder_if(which: str, want: str) -> Json needs { Effects } {
     let f = get("/api/folders").at(which)
     if f is .Null { return .Null }
     if f.with(want) == f { f } else { .Null }
 }
-fn names_sorted(folder: str) -> Vec<str> needs { Effects } {
+priv fn names_sorted(folder: str) -> Vec<str> needs { Effects } {
     let all = names_in(folder)
     all.sort()
     all
@@ -66,7 +66,7 @@ test "one folder is enough, and both are said" { provide { TestEnv.Set } {
     arrtery()
     owner()
     assert chosen_with("{films: null}").is_null("films")
-    assert refused(400, "PUT", "/api/folders", "{tv: ${quoted(tv())}}").text("field") == "films"
+    assert expect_refusal(400, "PUT", "/api/folders", "{tv: ${quoted(tv())}}").text("field") == "films"
     assert get("/api/folders").text("tv/path") == tv()
     assert chosen_with("{tv: null, films: null}") == json("{tv: null, films: null}")
 } }
@@ -102,7 +102,7 @@ test "folders that will not do" { provide { TestEnv.Set } {
         (quoted("/${std.text.repeat("x", 5000)}"), "null", 400, "tv"),
     ]
     for (shows, movies, status, field) in cases {
-        let why = refused(status, "PUT", "/api/folders", "{tv: $shows, films: $movies}")
+        let why = expect_refusal(status, "PUT", "/api/folders", "{tv: $shows, films: $movies}")
         if why.text("field") != field || why.said("said") == "" { wrong("tv ${cut_at(shows, 80)} and films $movies were refused with ${why.encode()}, not for $field") }
     }
     assert get("/api/folders") == json("{tv: null, films: null}")
@@ -123,7 +123,7 @@ test "a folder it may only read is said to be one, until that is mended" { provi
     // Mended, it is noticed by itself, and the folder gets its mark after all.
     permit(films(), "0755")
     let _ = seen_as("films", "{writable: true, said: null}")
-    let _ = eventually("its mark", 20) { => exists("${films()}/$FOLDER_MARK") }
+    let _ = expect_eventually("its mark", 20) { => exists("${films()}/$FOLDER_MARK") }
 } }
 
 test "a big tree is counted on the side" { provide { TestEnv.Set } {
@@ -141,12 +141,12 @@ test "a big tree is counted on the side" { provide { TestEnv.Set } {
     assert first.is("counting")
     let n = first.num("videos")
     assert n < 3000
-    let grown = eventually_every(300, "more of them to be counted", 20) { => more_videos_than(n) }
+    let grown = expect_eventually_every(300, "more of them to be counted", 20) { => more_videos_than(n) }
     assert grown <= 3000
     let _ = seen_as("tv", "{videos: 3000, counting: false}")
 } }
 /// How many videos there are in the folder with the shows, once they are more than that.
-fn more_videos_than(n: i64) -> u64 needs { Effects } {
+priv fn more_videos_than(n: i64) -> u64 needs { Effects } {
     let now = get("/api/folders").num("tv/videos")
     if now > n { now.to_u64() } else { 0 }
 }
@@ -164,7 +164,7 @@ test "an empty folder where the disk was is not the disk" { provide { TestEnv.Se
     assert seen_as("films", "{there: false}").text("said").contains("not found")
     // What a disk leaves behind.
     mkdir(films())
-    let _ = eventually_every(300, "the empty folder to be seen through", 15) { => get("/api/folders").text("films/said").contains("different disk") }
+    let _ = expect_eventually_every(300, "the empty folder to be seen through", 15) { => get("/api/folders").text("films/said").contains("different disk") }
     let h = root_in_health("films")
     assert h.show("there | free_bytes | problem/cause") == "false | null | storage"
     // The other one has nothing to do with it.
@@ -213,12 +213,12 @@ test "somebody who tidies away our file" { provide { TestEnv.Set } {
     let mark = "${films()}/$FOLDER_MARK"
     let was = read_text(mark)
     remove(mark)
-    let _ = eventually_every(300, "our file to be put back", 15) { => looked_and_there(mark) }
+    let _ = expect_eventually_every(300, "our file to be put back", 15) { => looked_and_there(mark) }
     assert read_text(mark) == was
     let _ = seen_as("films", "{there: true}")
 } }
 /// Whether it is there once somebody has looked at the folders.
-fn looked_and_there(path: str) -> bool needs { Effects } {
+priv fn looked_and_there(path: str) -> bool needs { Effects } {
     let _ = get("/api/folders")
     exists(path)
 }
@@ -278,10 +278,10 @@ test "open pages hear of a disk that goes away" { provide { TestEnv.Set } {
     let page = open_page()
     rename(films(), "${films()}-unplugged")
     let _ = seen_as("films", "{there: false}")
-    let _ = eventually("the page to hear of it", 20) { => heard_of_the_disk(page) }
+    let _ = expect_eventually("the page to hear of it", 20) { => heard_of_the_disk(page) }
 } }
 /// Health and folders in one word, so that no page shows the one without the other.
-fn heard_of_the_disk(page: Page) -> bool needs { Effects } {
+priv fn heard_of_the_disk(page: Page) -> bool needs { Effects } {
     for e in page.heard("changed") {
         let what = e.rows("what", "")
         if what.contains("health") && what.contains("folders") { return true }
@@ -291,8 +291,8 @@ fn heard_of_the_disk(page: Page) -> bool needs { Effects } {
 
 // ---- looking through the disk
 
-fn browsed(path: str) -> Json needs { Effects } { get("/api/browse?path=${in_url(path)}") }
-fn cannot_browse(status: u64, path: str) -> Json needs { Effects } { refused(status, "GET", "/api/browse?path=${in_url(path)}", "") }
+priv fn browsed(path: str) -> Json needs { Effects } { get("/api/browse?path=${in_url(path)}") }
+priv fn cannot_browse(status: u64, path: str) -> Json needs { Effects } { expect_refusal(status, "GET", "/api/browse?path=${in_url(path)}", "") }
 
 test "choosing shows only folders and the way up" { provide { TestEnv.Set } {
     arrtery()
@@ -315,8 +315,8 @@ test "choosing shows only folders and the way up" { provide { TestEnv.Set } {
     assert browsed("${films()}//Shows/../Shows/").text("path") == "${films()}/Shows"
 } }
 
-fn make_folders(names: [str], at: str) -> Json needs { Effects } { post("/api/browse", "{path: ${quoted(at)}, names: ${listed(names)}}") }
-fn cannot_make(status: u64, names: [str], at: str) -> Json needs { Effects } { refused(status, "POST", "/api/browse", "{path: ${quoted(at)}, names: ${listed(names)}}") }
+priv fn make_folders(names: [str], at: str) -> Json needs { Effects } { post("/api/browse", "{path: ${quoted(at)}, names: ${listed(names)}}") }
+priv fn cannot_make(status: u64, names: [str], at: str) -> Json needs { Effects } { expect_refusal(status, "POST", "/api/browse", "{path: ${quoted(at)}, names: ${listed(names)}}") }
 
 test "whoever starts with nothing makes the folders here" { provide { TestEnv.Set } {
     arrtery()
@@ -397,6 +397,6 @@ test "a folder whose name is no text is passed over" { provide { TestEnv.Set } {
     mkdir("${films()}/fine")
     let c = std.sys.command("sh")
     c.args = ["-c", "mkdir \"$$1/$$(printf 'caf\\351')\"", "sh", films()]
-    let _ = run_well(c)
+    let _ = expect_success(c)
     assert same(browsed(films()).rows("folders", "name"), ["fine"])
 } }

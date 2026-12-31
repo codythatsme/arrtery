@@ -2,15 +2,15 @@
 namespace unpack
 
 /// More than this no post has. Further ones inside stay closed.
-const MOST_ARCHIVES: u64 = 200
+priv const MOST_ARCHIVES: u64 = 200
 
 /// Looks at what came, by name, and says what is to be done. Files that belong to no archive are not in it.
-pub fn plan(names: Vec<str>) -> Work needs { Folder } fails { Trouble } {
+pub fn plan(names: Vec<str>) -> Work needs { digest.C, Folder } fails { Trouble } {
     Work { jobs: sets_of(names.map({ n => File { name: n.clone() } }))? }
 }
 
 /// Does all of it, or goes on where it was. When it fails, what `work.open` names is only half there.
-pub fn Work.run(mut w: Work, t: Terms) -> () needs { Folder } fails { Trouble } {
+pub fn Work.run(mut w: Work, t: Terms) -> () needs { digest.C, Folder } fails { Trouble } {
     for m in w.made { if m.opened { Folder.remove(m.name)? } }
     let j: u64 = 0
     while j < w.jobs.len() {
@@ -36,17 +36,21 @@ pub fn Work.run(mut w: Work, t: Terms) -> () needs { Folder } fails { Trouble } 
     for k in w.jobs { if k.depth == 0 && k.trouble is .Some(x) { fail x.clone() } }
 }
 /// So many times larger is what else came, at least, for an archive that does not open to be something nobody needs.
-const SMALL: u64 = 10
-fn Work.is_small(w: Work, j: u64, t: Terms) -> bool needs { Folder } fails { Trouble } {
+priv const SMALL: u64 = 10
+priv fn Work.is_small(w: Work, j: u64, t: Terms) -> bool needs { Folder } fails { Trouble } {
     let (own, others) = (0u64, t.beside)
     for i in 0..w.jobs.len() {
         if w.jobs[i].depth > 0 || (i != j && w.jobs[i].trouble is .Some(_)) { continue }
-        for f in w.jobs[i].files { let n = Folder.size(f)?; if i == j { own = plus(own, n) } else { others = plus(others, n) } }
+        for f in w.jobs[i].files {
+            let n = Folder.size(f)?
+            if i == j { own = plus(own, n) } else { others = plus(others, n) }
+        }
     }
     own < others / SMALL
 }
-fn Work.open_job(mut w: Work, j: u64, t: Terms) -> () needs { Folder } fails { Trouble } {
+priv fn Work.open_job(mut w: Work, j: u64, t: Terms) -> () needs { digest.C, Folder } fails { Trouble } {
     let ring = Ring.new(t.passwords, w.jobs[j].password)
+    defer ring.wipe()
     match w.jobs[j].kind {
         .Seven => unseven(mut w, j, t, mut ring)?
         .Zip => unzip(mut w, j, t, mut ring)?
@@ -56,7 +60,7 @@ fn Work.open_job(mut w: Work, j: u64, t: Terms) -> () needs { Folder } fails { T
     if ring.fits { w.jobs[j].password = .Some(ring.now) }
 }
 /// Archives among what came out are next. They do not count as something that came out, because they will be gone.
-fn Work.look_inside(mut w: Work, j: u64, t: Terms) -> () needs { Folder } fails { Trouble } {
+priv fn Work.look_inside(mut w: Work, j: u64, t: Terms) -> () needs { digest.C, Folder } fails { Trouble } {
     let depth = w.jobs[j].depth + 1
     for i in 0..w.made.len() { if w.jobs[j].files.any({ f => f.made && f.name == w.made[i].name }) { w.made[i].opened = true } }
     if depth >= t.depth { return }
@@ -68,13 +72,13 @@ fn Work.look_inside(mut w: Work, j: u64, t: Terms) -> () needs { Folder } fails 
     w.count()
 }
 /// What came out and is there to stay. Archives that are still to be opened do not count: what is in them will.
-fn Work.count(mut w: Work) -> () {
+pub fn Work.count(mut w: Work) -> () {
     let n: u64 = 0
     for m in w.made { if !m.opened && !w.jobs.any({ k => !k.done && k.files.any({ f => f.made && f.name == m.name }) }) { n = plus(n, m.bytes) } }
     w.bytes = n
 }
 /// An archive inside that cannot be opened is a file like any other, and nothing of what came out of it stays.
-fn Work.keep_shut(mut w: Work, j: u64, why: str) -> () needs { Folder } fails { Trouble } {
+priv fn Work.keep_shut(mut w: Work, j: u64, why: str) -> () needs { Folder } fails { Trouble } {
     let out = w.made.filter({ m => m.job == j }).map({ m => m.name.clone() })
     if w.open != "" { out.push(std.mem.take(mut w.open)) }
     for name in out { Folder.remove(name)? }
@@ -85,7 +89,7 @@ fn Work.keep_shut(mut w: Work, j: u64, why: str) -> () needs { Folder } fails { 
 }
 
 /// A file that was cut in pieces, put together again.
-fn join(mut w: Work, j: u64, t: Terms) -> () needs { Folder } fails { Trouble } {
+priv fn join(mut w: Work, j: u64, t: Terms) -> () needs { digest.C, Folder } fails { Trouble } {
     let files = w.jobs[j].files.clone()
     let all = joined(files)?
     let plan = Plan.new(w, j)

@@ -1,18 +1,18 @@
 /// Translate known formats into native choices. Source text, including unknown token names, stays out of the preview.
 namespace app
 
-@derive(std.Json) struct NamingPreview {
-    films: Option<core.FilmNames> = .None
-    series: Option<core.SeriesNames> = .None
-    included: Vec<str> = []
-    notes: Vec<str> = []
+@derive(std.Json) priv struct NamingPreview {
+    priv films: Option<core.FilmNames> = .None
+    priv series: Option<core.SeriesNames> = .None
+    priv included: Vec<str> = []
+    priv notes: Vec<str> = []
 }
 
-fn NamingPreview.note(mut p: NamingPreview, message: str) -> () {
+priv fn NamingPreview.note(mut p: NamingPreview, message: str) -> () {
     if !p.notes.contains(message) { p.notes.push(message.clone()) }
 }
 
-fn read_naming(kind: arrtery.Kind, bytes: Vec<u8>, titles: Vec<std.json.Value>) -> NamingPreview {
+priv fn read_naming(kind: arrtery.Kind, bytes: Vec<u8>, titles: Vec<std.json.Value>) -> NamingPreview {
     let missing = NamingPreview { notes: ["Could not read naming settings. Check file names in Settings after setup."] }
     let v = std.json.decode_bytes<std.json.Value>(bytes) ?? { return missing }
     if !v.is_object() { return missing }
@@ -70,7 +70,7 @@ fn read_naming(kind: arrtery.Kind, bytes: Vec<u8>, titles: Vec<std.json.Value>) 
 }
 
 /// Canonicalize documented variants only. Strip no unknown token or literal to force a match.
-fn format_in(v: std.json.Value, field: str, mut p: NamingPreview) -> str {
+priv fn format_in(v: std.json.Value, field: str, mut p: NamingPreview) -> str {
     let .Some(x) = v.get_view(field) else { return "" }
     let raw = x.as_str() ?? ""
     if raw.len() > 1024 || !one_line(raw) || raw.contains("/") || raw.contains("\\") { return "" }
@@ -89,7 +89,7 @@ fn format_in(v: std.json.Value, field: str, mut p: NamingPreview) -> str {
         .replace("{quality full}", "{quality}").replace("{quality title}", "{quality}").replace("{[quality full]}", "[{quality}]").replace("{[quality title]}", "[{quality}]")
 }
 
-fn folder_style(format: str, film: bool) -> Option<str> {
+priv fn folder_style(format: str, film: bool) -> Option<str> {
     let name = if film { "{movie title}" } else { "{series title}" }
     let year = if film { "({release year})" } else { "({series year})" }
     if format == name { return .Some("title") }
@@ -103,7 +103,7 @@ fn folder_style(format: str, film: bool) -> Option<str> {
 
 /// Match the complete shape, including the season and episode pair. A duplicate, missing or unfamiliar token
 /// invalidates just this component, leaving a usable folder choice intact.
-fn file_style(format: str, film: bool, mut f: core.FilmNames, mut s: core.SeriesNames) -> bool {
+priv fn file_style(format: str, film: bool, mut f: core.FilmNames, mut s: core.SeriesNames) -> bool {
     for (separator, gap) in [("dash", " - "), ("space", " "), ("dot", ".")] {
         let quality = false
         let rest = format.clone()

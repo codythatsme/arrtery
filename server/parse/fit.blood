@@ -9,7 +9,7 @@ namespace parse
     No { why: str }
 }
 /// `says` is what the name says in its own numbers. `units` is empty when we do not know which it means.
-@derive(Eq, Show) pub struct Guess { title: u64, units: Vec<u64>, says: EpisodeInfo }
+@derive(Eq, Show) pub struct Guess { pub title: u64, pub units: Vec<u64>, pub says: EpisodeInfo }
 
 pub const NO_EPISODES: str = "Episode list not loaded yet"
 /// Nothing else is unclear about it: whoever knows how its people count knows which episode it is.
@@ -22,16 +22,16 @@ pub fn is_about_name(why: str) -> bool { why == NAME_APART || why.ends_with(AFTE
 /// What one title could make of a name.
 @derive(Eq, Show) priv enum Ruling { Out { why: str }, In { case: Case } }
 @derive(Eq, Show) priv struct Case {
-    title: u64                    // index
-    readings: Vec<Reading> = []   // the units it could mean, the likeliest first
-    says: EpisodeInfo = .Nothing
-    pack: bool = false
-    doubt: str = ""               // empty = sure
-    why: str = ""
-    words: u64 = 0                // of the name that the title explains
-    main: bool = false
-    backed: bool = false          // by a year or a country
-    told: bool = false            // by the episode's name or a day
+    priv title: u64                    // index
+    priv readings: Vec<Reading> = []   // the units it could mean, the likeliest first
+    priv says: EpisodeInfo = .Nothing
+    priv pack: bool = false
+    priv doubt: str = ""               // empty = sure
+    priv why: str = ""
+    priv words: u64 = 0                // of the name that the title explains
+    priv main: bool = false
+    priv backed: bool = false          // by a year or a country
+    priv told: bool = false            // by the episode's name or a day
 }
 
 /// Which title and units `name` means.
@@ -185,13 +185,13 @@ priv fn known_before(k: Known, words: [Word], i: u64, hit: Hit) -> u64 {
 
 /// What stands there. Anything that is not one of these belongs to the title of something else.
 @derive(Eq, Show) priv struct Between {
-    year: Option<u32> = .None
-    country: str = ""
-    season: Option<u32> = .None
-    day: Option<Day> = .None
-    part: str = ""                // "Part 2 - 05" may count from the start of the part
-    number: str = ""              // "Lamp 2 - 05"
-    other: str = ""               // the words nobody can explain
+    priv year: Option<u32> = .None
+    priv country: str = ""
+    priv season: Option<u32> = .None
+    priv day: Option<Day> = .None
+    priv part: str = ""                // "Part 2 - 05" may count from the start of the part
+    priv number: str = ""              // "Lamp 2 - 05"
+    priv other: str = ""               // the words nobody can explain
 }
 
 priv fn between(k: Known, words: [Word], from: u64, to: u64, title: u64) -> Between {
@@ -329,7 +329,7 @@ priv fn behind_year(words: [Word], from: u64, to: u64) -> str {
     }
 }
 
-priv fn unexplained(words: [Word], from: u64, to: u64, fine: |u64| -> bool) -> str {
+priv fn unexplained(words: [Word], from: u64, to: u64, fine: u64 -> bool) -> str {
     let out = ""
     for i in from..to {
         if !fine(i) {
@@ -358,11 +358,11 @@ priv fn show(k: Known, name: Read, hit: Hit) -> Ruling {
     if m.says is .Numbers { season: .None, marked: false, .. } && b.season is .None && !t.numberings.any({ n => !n.seasons }) {
         return .Out { why: "No season in the name" }
     }
-    let season = match m.says {
-        .Episodes { season, .. } => Option.Some(season),
-        .Seasons { first, .. } => Option.Some(first),
+    let season: Option<u32> = match m.says {
+        .Episodes { season, .. } => .Some(season),
+        .Seasons { first, .. } => .Some(first),
         .Numbers { season, .. } => either(season, either(b.season, hit.key.season)),
-        _ => Option<u32>.None,
+        _ => .None,
     }
     let case = Case { title: hit.key.title, says: m.says.clone(), words: hit.to - hit.from, main: hit.key.main && !hit.key.loose }
 
@@ -395,7 +395,7 @@ priv fn show(k: Known, name: Read, hit: Hit) -> Ruling {
         case.doubt = "No country in the name"
     }
 
-    if m.says is .Episodes { .. } | .Seasons { .. } && b.season is .Some(_) && b.season != season {
+    if m.says is .Episodes | .Seasons && b.season is .Some(_) && b.season != season {
         say(mut case, "Two different seasons in the name")
     }
     settle(k, name, hit.key, m, b, season, mut case)
@@ -455,9 +455,9 @@ priv fn airs(t: Title, unit: u64) -> Option<Day> {
 
 /// What the name's numbers mean when they are read one way.
 @derive(Eq, Show) priv struct Reading {
-    units: Vec<u64>
-    missing: Vec<u32>             // said, but not in the list
-    strange: bool = false         // some list has it, and it is none of the units: see STRANGE
+    priv units: Vec<u64>
+    priv missing: Vec<u32>             // said, but not in the list
+    priv strange: bool = false         // some list has it, and it is none of the units: see STRANGE
 }
 
 /// Tries every way the show is counted, and lets days and names decide between them.
@@ -570,7 +570,7 @@ priv fn behind_season(words: [Word], from: u64) -> str {
         let text = word(words, i)
         number(text) is .Some(_) || year(text) is .Some(_) || label(words, i) || edition(text) || country_at(words, i) is .Some(_) || season_word(text) || episode_word(text)
             || text is "complete" | "completa" | "full" | "all" | "pack" | "batch" | "tv" | "the" | "and" | "e" || file_end(text) || words[i].bracket != 0 || gap(words, i).contains("+")
-            || text == "plus" || extra(text) && word(words, i - std.num.min(i, 1)) is "plus" | "and"
+            || text == "plus" || extra(text) && word(words, i.saturating_sub(1)) is "plus" | "and"
             // "S02-GRP", with nothing technical in between
             || to == file.to && i + 1 == to && gap(words, i) == "-"
     }
@@ -721,8 +721,10 @@ priv fn drop_poorer(mut readings: Vec<Reading>) {
 /// Where one list has twelve episodes in a season and another has these and twelve more, the twelve are surely in it.
 /// What else there is shows when it is here.
 priv fn common_ground(mut readings: Vec<Reading>) {
-    let least = readings.find { r => !r.units.is_empty() && readings.all { o => r.units.all { u => o.units.contains(u) } } }
-    if least is .Some(r) { readings = [r.clone()] }
+    let least: Option<Reading> = for r in readings {
+        if !r.units.is_empty() && readings.all({ o => r.units.all({ u => o.units.contains(u) }) }) { break .Some(r.clone()) }
+    } else { .None }
+    if move least is .Some(r) { readings = [move r] }
 }
 
 /// Uses what else the name says: the episode's own name, a day beside the number, and when it was posted.
@@ -760,7 +762,7 @@ priv fn weigh(k: Known, name: Read, title: u64, m: Marker, b: Between, mut readi
         }
     }
     let beside = if b.day is .Some(_) { b.day } else { day_behind(name.words[..], m.to) }
-    if beside is .Some(day) && m.says is .Episodes { .. } | .Numbers { .. } {
+    if beside is .Some(day) && m.says is .Episodes | .Numbers {
         let fits: Vec<Reading> = [r.clone() for r in readings if r.units.any { u => airs(t, u) == .Some(day) }]
         if !fits.is_empty() {
             if readings.len() > fits.len() {

@@ -3,7 +3,7 @@
 namespace store
 
 /// As a piece of a question about `connection`: by the ids of our folders as they are now, those that have another name there.
-fn names_found() -> sql.Query { sql"(SELECT json_group_object(n.root, n.theirs) FROM path_mapping n JOIN root r ON r.id = n.root AND r.path = n.ours WHERE n.server = connection.id AND n.theirs <> n.ours)" }
+priv fn names_found() -> sql.Query { sql"(SELECT json_group_object(n.root, n.theirs) FROM path_mapping n JOIN root r ON r.id = n.root AND r.path = n.ours WHERE n.server = connection.id AND n.theirs <> n.ours)" }
 
 /// `sign`: which folders and typed names it would be sought for. With others than before everything begins anew.
 pub fn seek_names(server: u64, sign: str) needs { native.Db } fails { native.DbError } {
@@ -16,16 +16,16 @@ pub fn seek_names(server: u64, sign: str) needs { native.Db } fails { native.DbE
 
 /// So long until all of it is looked through once more when it told nothing: it may have only begun to look at its folders. After a day
 /// nobody expects much.
-const TRIED_AGAIN: [u64; 5] = [3_600, 3 * 3_600, 12 * 3_600, 86_400, 7 * 86_400]
-@derive(Copy, sql.Row) struct LastSought { sought_at: u64, sought_times: u64, doubted: bool }
+priv const TRIED_AGAIN: [u64; 5] = [3_600, 3 * 3_600, 12 * 3_600, 86_400, 7 * 86_400]
+@derive(Copy, sql.Row) priv struct LastSought { priv sought_at: u64, priv sought_times: u64, priv doubted: bool }
 /// Whether it was asked for everything a while ago and that told nothing, so that it is left in peace.
-fn is_left_in_peace(mut tx: native.Tx, server: u64, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+priv fn is_left_in_peace(mut tx: native.Tx, server: u64, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     let .Some(s) = tx.first<LastSought>(sql"SELECT sought_at, sought_times, doubted FROM server_state WHERE connection = $server")? else { return false }
     let wait = if s.sought_times == 0 { 0 } else if s.doubted { TRIED_AGAIN[0] } else { TRIED_AGAIN[std.num.min(s.sought_times - 1, TRIED_AGAIN.len - 1)] }
     now < s.sought_at + wait && now >= s.sought_at
 }
 /// Fewer videos than this say nothing: see `core.PathMappingCounts.of`.
-const ENOUGH_VIDEOS: u64 = 5
+priv const ENOUGH_VIDEOS: u64 = 5
 /// Whether it is worth looking through its files for what it calls our folders: there is one that was gone through, with videos in it, of
 /// which nobody has found that out, or it does not go by that name any more.
 pub fn wants_names(server: u64, now: u64) -> bool needs { native.Db } fails { native.DbError } {
@@ -43,13 +43,13 @@ pub fn still_looking() -> bool needs { native.Db } fails { native.DbError } { na
 pub fn all_videos() -> Vec<arrtery.Place> needs { native.Db } fails { native.DbError } {
     native.rows<WhereRow>(sql"SELECT root, path FROM file WHERE absent_since IS NULL UNION ALL SELECT root, path FROM unmatched_folder_file")?.map({ p => arrtery.Place { root: p.root.clone(), path: p.path.clone() } })
 }
-@derive(sql.Row) struct WhereRow { root: str, path: str }
+@derive(sql.Row) priv struct WhereRow { priv root: str, priv path: str }
 
 /// All its files were looked through. `found`: what it calls each root of which that is plain, also when that is what we call it. `typed`:
 /// the roots of which somebody has said it, so that what was found changes nothing. `lost`: what to tell the owner. True: some of our
 /// folders go by another name from now on. Then it is told anew of whatever it had not noticed.
 pub fn keep_names(server: u64, found: Vec<arrtery.Root>, typed: Vec<str>, lost: str, now: u64) -> bool needs { native.Db } fails { native.DbError } { native.write { mut tx => keep_names_in(mut tx, server, found, typed, lost, now)? }? }
-fn keep_names_in(mut tx: native.Tx, server: u64, found: Vec<arrtery.Root>, typed: Vec<str>, lost: str, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+priv fn keep_names_in(mut tx: native.Tx, server: u64, found: Vec<arrtery.Root>, typed: Vec<str>, lost: str, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     let news = false
     for id in tx.column<str>(sql"SELECT id FROM root")? {
         let own = tx.value<str>(sql"SELECT path FROM root WHERE id = $id")?

@@ -3,20 +3,20 @@ namespace app
 
 /// Gone through this often when nobody asks for it. More often would keep a disk from ever going to sleep, and what
 /// arrtery puts there itself it knows already.
-const GONE_THROUGH_EVERY: u64 = 6 * 3_600
+priv const GONE_THROUGH_EVERY: u64 = 6 * 3_600
 /// What could not be read is tried again after so long, and then with everything else. Mostly somebody was just copying, or a
 /// share was slow once. When any of it can be read, all of the root is gone through.
-const BLIND_AGAIN: [u64; 3] = [60, 600, 3_600]
+priv const BLIND_AGAIN: [u64; 3] = [60, 600, 3_600]
 
-pub bundle Stocking = { native.Db, native.Disk, Roots, LibrarySignals, LibraryProgressStore, FolderChecks, OfferCache, TaskSignals, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
+priv bundle Stocking = { native.Db, native.Disk, Roots, LibrarySignals, LibraryProgressStore, FolderChecks, OfferCache, TaskSignals, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock }
 
 /// One of these for each root, so that a disk that hangs keeps nobody from the other.
-pub fn keep_stock(id: str) needs { Stocking } {
+priv fn keep_stock(id: str) needs { Stocking } {
     let hand: LibraryTask = if id == "tv" { .Shows } else { .Films }
     let last: Option<(str, u64)> = .None              // which path, and when by the clock that only runs
     let wait: u64 = 200
     // How often in a row what could not be read was tried again, and when that was.
-    let (tries, tried) = (0u64, 0u64)
+    let (tries, tried): (u64, u64) = (0, 0)
     // Others may put things there all evening, and each may be a reason to look at everything. The disk rests three times as long
     // as that took.
     let rested: u64 = 0
@@ -59,7 +59,7 @@ pub fn keep_stock(id: str) needs { Stocking } {
                     ""
                 } catch { native.DbError { said, .. } => said }
             } catch { problem => {
-                let _ = try scan_event(id, .ScanFailed, trace, .Some((std.sys.Clock.now() - start) / 1_000_000))
+                scan_event(id, .ScanFailed, trace, .Some((std.sys.Clock.now() - start) / 1_000_000)) catch { native.DbError { said, .. } => log_error("Could not record scan failure: $said") }
                 fail problem
             } }
             if whole {
@@ -78,7 +78,7 @@ pub fn keep_stock(id: str) needs { Stocking } {
 }
 
 /// Whether anything can be read that could not be when the root was gone through.
-fn can_be_read(r: store.Root, blind: Vec<str>) -> bool needs { std.sys.Fs } {
+priv fn can_be_read(r: store.Root, blind: Vec<str>) -> bool needs { std.sys.Fs } {
     for b in blind {
         let path = joined(r.path, b)
         let s = follow(path) ?? continue
@@ -88,20 +88,20 @@ fn can_be_read(r: store.Root, blind: Vec<str>) -> bool needs { std.sys.Fs } {
 }
 
 /// Whether the owner put shows where films belong. It is said before anybody is asked about each of them.
-fn look_twice(r: store.Root, seen: Vec<core.Entry>) needs { native.Db, ChangeFeed } fails { native.DbError } {
+priv fn look_twice(r: store.Root, seen: Vec<core.Entry>) needs { native.Db, ChangeFeed } fails { native.DbError } {
     let odd = core.looks_swapped(if r.id == "films" { .Film } else { .Show }, seen)
     if store.root_looks_odd(r.id, r.path, odd)? { ChangeFeed.changed(["recognition", "folders"]) }
 }
 
 /// False: it was stopped before the end, or the disk is not the one we know after all. `meanwhile` is called again and again, and
 /// says what is wrong, if anything is.
-fn go_through(r: store.Root, meanwhile: || -> str from {}) -> bool needs { native.Db, native.Disk, LibrarySignals, LibraryProgressStore, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
+pub fn go_through(r: store.Root, meanwhile: () -> str from {}) -> bool needs { native.Db, native.Disk, LibrarySignals, LibraryProgressStore, ChangeFeed, Now, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Clock } fails { native.DbError } {
     let id = r.id.clone()
     // What is on the books now is what this look can judge. Whatever is added while it goes on is not.
     let believed = store.files_in_root(id)?
     let never = store.looks()?.any({ l => l.id == id && l.swept == 0 })
     let early = never && believed.is_empty()
-    let met = 0u64
+    let met: u64 = 0
     LibraryProgressStore.walk_begins()
     defer LibraryProgressStore.walk_ends(met)
     if never { ChangeFeed.changed(["recognition"]) }
@@ -147,7 +147,7 @@ fn go_through(r: store.Root, meanwhile: || -> str from {}) -> bool needs { nativ
     if !w.blind.is_empty() && s.blind { log_error(blind_said(w.blind)) }
     true
 }
-fn stock_some(r: store.Root, some: Vec<core.Entry>) needs { native.Db, LibrarySignals, ChangeFeed, Now } fails { native.DbError } {
+priv fn stock_some(r: store.Root, some: Vec<core.Entry>) needs { native.Db, LibrarySignals, ChangeFeed, Now } fails { native.DbError } {
     let id = r.id.clone()
     look_twice(r, some)?
     if store.stock_early(id, some, Now.seconds())? == 0 { return }
@@ -155,7 +155,7 @@ fn stock_some(r: store.Root, some: Vec<core.Entry>) needs { native.Db, LibrarySi
     LibrarySignals.wake(.Reader)
 }
 
-fn scan_event(id: str, action: core.Action, trace: str, duration: Option<u64>) needs { Now, native.Db } fails { native.DbError } {
+priv fn scan_event(id: str, action: core.Action, trace: str, duration: Option<u64>) needs { Now, native.Db } fails { native.DbError } {
     let k = action.kind()
     let _ = store.record_operation(store.Event { at: Now.seconds(), action: k.name.clone(), outcome: k.outcome.clone(), said: "${k.label} · ${what_is_in(id)}", job: "scan:$id", trace: trace.clone(), duration_ms: duration })?
 }

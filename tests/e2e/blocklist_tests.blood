@@ -3,14 +3,17 @@ namespace tests
 test "release blocklist refuses a manual pick and survives restart without blocking a film" { provide { TestEnv.Set } {
     fetching()
     let id = ask_for_with("copperwing", "{monitor: none}")
-    let film = eventually("the film", 20) { => unit(id, "").text("id") }
-    let best = all_offers_of(film).get_cloned(0) ?? { wrong("Expected releases"); return }
+    let film = expect_eventually("the film", 20) { => unit(id, "").text("id") }
+    let best = all_offers_of(film).get_cloned(0) ?? {
+        wrong("Expected releases")
+        return
+    }
     let pick = "{unit: $film, offer: ${quoted(best.text("id"))}}"
     let block = "{unit: $film, offer: ${quoted(best.text("id"))}, reason: 'Wrong audio'}"
-    let _ = refused(409, "POST", "/api/blocklist", "{unit: $film, offer: lost, reason: Unwanted}")
+    let _ = expect_refusal(409, "POST", "/api/blocklist", "{unit: $film, offer: lost, reason: Unwanted}")
     let _ = post("/api/blocklist", block)
     let _ = post("/api/blocklist", block)
-    let _ = refused(409, "POST", "/api/downloads", pick)
+    let _ = expect_refusal(409, "POST", "/api/downloads", pick)
     let list = get("/api/blocklist?words=AUDIO")
     if list.len("blocks") != 1 || list.text("blocks/0/release") != best.text("name") || list.encode().contains("offer:") { wrong("The block was duplicated, lost or leaked an identifier") }
     if get("/api/blocklist?words=absent").is("blocks") { wrong("Search returned an unrelated release") }
@@ -22,7 +25,7 @@ test "release blocklist refuses a manual pick and survives restart without block
     if !offers_judged(film, "blocked").is_empty() || get("/api/blocklist").is("blocks") { wrong("Unblock left a hidden rule") }
     let _ = post("/api/downloads", pick)
     let _ = ready(id, "")
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "release blocklist imports reviewed pages from both apps under dry run without replaying failures" { provide { TestEnv.Set } {
@@ -39,8 +42,8 @@ test "release blocklist imports reviewed pages from both apps under dry run with
     let _ = choose_folders()
     let a = import_choice(shows, tv(), "[]").replace("blocks: []", "blocks: [1]")
     let b = import_choice(films_preview, films(), "[]").replace("blocks: []", "blocks: [2]")
-    let _ = refused(400, "POST", IMPORT_PATH, "{action: apply, choices: [${a.replace("blocks: [1]", "blocks: [3]")}]}")
-    let _ = refused(400, "POST", IMPORT_PATH, "{action: apply, choices: [${a.replace("blocks: [1]", "blocks: [1,1]")}]}")
+    let _ = expect_refusal(400, "POST", IMPORT_PATH, "{action: apply, choices: [${a.replace("blocks: [1]", "blocks: [3]")}]}")
+    let _ = expect_refusal(400, "POST", IMPORT_PATH, "{action: apply, choices: [${a.replace("blocks: [1]", "blocks: [1,1]")}]}")
     let _ = post(IMPORT_PATH, "{action: apply, choices: [$a, $b]}")
     let name = shows.text("blocks/0/release")
     let _ = new_post("moth-department", name, "{group: WIND, units: ['moth-department/s02e03'], resolution: 720, bytes: 700000000}")
@@ -49,25 +52,25 @@ test "release blocklist imports reviewed pages from both apps under dry run with
     let list = get("/api/blocklist")
     if list.len("blocks") != 2 || list.encode().contains("hidden.example") || !get("/api/dry-run").is("only") { wrong("Expected two safe blocks under dry run") }
     if get("/api/blocklist?words=Sonarr").text("blocks/0/way") != "Usenet" || get("/api/blocklist?words=Radarr").text("blocks/0/way") != "torrent" { wrong("Blocklist selection crossed previews") }
-    let _ = eventually("the imported show's seasons", 30) { => title("The Moth Department").is("seasons") }
+    let _ = expect_eventually("the imported show's seasons", 30) { => title("The Moth Department").is("seasons") }
     let episode = unit(title("The Moth Department").num("id"), "2x03").text("id")
     let _ = all_offers_of(episode)
     if offers_judged(episode, "blocked") != [name] { wrong("The imported name did not match the selected release") }
     if downloads().is("now") || downloads().is("next") { wrong("A release block created a request") }
     for request in asked("setup-source", "") { if request.text("method") != "GET" { wrong("A blocklist read changed the source") } }
-    no_strangers()
+    assert_no_strangers()
 } }
 
 test "release blocklist records the cancelled upload while automation moves to the next one" { provide { TestEnv.Set } {
     fetching_with(Household { seconds: 300 })
     let _ = ask_for("copperwing")
-    let first = eventually("a download", 20) { => first_download() }
+    let first = expect_eventually("a download", 20) { => first_download() }
     let _ = delete("/api/downloads/${first.text("id")}?then=next")
-    let next = eventually("a different download", 20) { => download_after(first.text("id")) }
+    let next = expect_eventually("a different download", 20) { => download_after(first.text("id")) }
     if next.text("name") == first.text("name") { wrong("Retried a cancelled upload") }
     let blocked = get("/api/blocklist?words=Stopped")
     if blocked.len("blocks") != 1 || blocked.text("blocks/0/release") != first.text("name") || blocked.text("blocks/0/way") != "Usenet" { wrong("Missing cancellation reason or release") }
     let _ = delete("/api/blocklist/${blocked.text("blocks/0/id")}")
     if first_download().text("id") != next.text("id") { wrong("Undo changed a running download") }
-    no_strangers()
+    assert_no_strangers()
 } }

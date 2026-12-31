@@ -1,7 +1,7 @@
 /// HTTP request projections. No network, files, prompts or provider logic here.
 namespace console
 
-fn target_id(c: Call, template: str) -> str {
+priv fn target_id(c: Call, template: str) -> str {
     if !template.contains(":id") { return "" }
     if template.starts_with("units/") { return c.word("unit") }
     if template.starts_with("tracks/") { return c.word("track") }
@@ -9,9 +9,9 @@ fn target_id(c: Call, template: str) -> str {
     c.word("id")
 }
 
-fn empty_or(c: Call, key: str) -> std.json.Value { if c.has(key) { c.get(key) } else { array([]) } }
+priv fn empty_or(c: Call, key: str) -> std.json.Value { if c.has(key) { c.get(key) } else { array([]) } }
 
-fn identity(c: Call) -> std.json.Value fails { Failure } {
+priv fn identity(c: Call) -> std.json.Value fails { Failure } {
     let ids: Vec<std.json.Value> = []
     let seen: Vec<str> = []
     for value in rows(c.get("ids")) {
@@ -23,7 +23,7 @@ fn identity(c: Call) -> std.json.Value fails { Failure } {
     array(ids)
 }
 
-fn answer_for(c: Call) -> std.json.Value fails { Failure } {
+priv fn answer_for(c: Call) -> std.json.Value fails { Failure } {
     match c.word("choice") {
         "retry" | "removed" => object([("removed",boolean(c.word("choice") == "removed"))])
         "continue" | "stop" => object([("go_on",boolean(c.word("choice") == "continue"))])
@@ -34,7 +34,7 @@ fn answer_for(c: Call) -> std.json.Value fails { Failure } {
     }
 }
 
-fn title_change(c: Call) -> std.json.Value fails { Failure } {
+priv fn title_change(c: Call) -> std.json.Value fails { Failure } {
     match c.leaf.path {
         "titles add" | "recognition identify" => {
             let a = named_values(c,["kind","monitor","season","early"])
@@ -62,7 +62,7 @@ fn title_change(c: Call) -> std.json.Value fails { Failure } {
 
 /// Construct only public arguments. A password marker is replaced immediately
 /// before the single write, after any decision has been made.
-fn public_body(c: Call, before: std.json.Value) -> std.json.Value fails { Failure } {
+priv fn public_body(c: Call, before: std.json.Value) -> std.json.Value fails { Failure } {
     let path = c.leaf.path
     if c.leaf.route.starts_with("DELETE ") { return .Null }
     if path.starts_with("settings ") && c.leaf.route.starts_with("PUT ") { return change_settings(c,before)? }
