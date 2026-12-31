@@ -53,7 +53,7 @@ docker compose start arrtery
 
 On another machine it is the same, into an empty folder. `arrtery restore FILE --home DIR` makes the folder if needed. If your films are in another place there, choose the folders anew in Settings. arrtery finds out by itself that they are the same films.
 
-- A backup of an earlier version is upgraded. The file itself stays as it is.
+- Restoring works on a copy. The backup file stays unchanged.
 - A file that is damaged, is no backup, or comes from a newer version than this one, is refused, and nothing is changed.
 - Restoring turns off automatic removal of replaced videos and cancels pending moves and deletion dates. Review **Settings → Removed videos** before enabling either action. Media files and bin contents stay on their disks.
 - What was there before is not deleted. It stays beside the new one as `arrtery-replaced-….db`, and can be put back the same way.

@@ -18,9 +18,8 @@ set -eu
 repo=codythatsme/arrtery
 usage() {
   cat <<'TEXT'
-install.sh [--version 0.2.0] [--from FOLDER-OR-URL] [--no-modify-path] [--start | --remove]
+install.sh [--from FOLDER-OR-URL] [--no-modify-path] [--start | --remove]
 
---version  this one, and not the newest
 --from     take the archive and its .sha256 from there, such as the out/ of ./dev build
 --no-modify-path  leave shell startup files alone
 --start    run arrtery start after installation, even when the current shell cannot find arrtery yet
@@ -119,10 +118,9 @@ remove() {
 }
 
 main() {
-  from='' version='' doing='' modify_path=yes start=no
+  from='' doing='' modify_path=yes start=no
   while [ $# -gt 0 ]; do
     case $1 in
-      --version) version=${2:-}; [ -n "$version" ] || fail "--version wants a number."; shift 2 ;;
       --from) from=${2:-}; [ -n "$from" ] || fail "--from wants a folder or an address."; shift 2 ;;
       --no-modify-path) modify_path=no; shift ;;
       --start) start=yes; shift ;;
@@ -142,9 +140,7 @@ main() {
   if [ -n "$doing" ]; then "$doing"; exit 0; fi
 
   kind=$(target) || exit 1
-  if [ -z "$from" ]; then
-    if [ -n "$version" ]; then from=https://github.com/$repo/releases/download/v${version#v}; else from=https://github.com/$repo/releases/latest/download; fi
-  fi
+  if [ -z "$from" ]; then from=https://github.com/$repo/releases/latest/download; fi
   archive=arrtery-$kind.tar.gz
 
   mkdir -p "$base" "$(dirname "$link")"

@@ -264,7 +264,7 @@ const rules = {
   contract,
   links,
   pins,
-  schemas: () => schemas.wrong(root),
+  schemas: () => schemas.wrong(root, true),
 }
 const args = process.argv.slice(2)
 if (args.includes('--list')) console.log(Object.keys(rules).join(' '))
