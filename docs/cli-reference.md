@@ -730,16 +730,19 @@ Common options
 ## settings languages outlook
 
 ```text
-arrtery settings languages outlook --subtitle SUBTITLE… [options]
+arrtery settings languages outlook [options]
 
 Estimate subtitle work and quota
 Access    Owner session or full key
 
   --subtitle SUBTITLE…      Subtitle language code in order, such as en or pt-br
-                            · Required
   --foreign BOOL            true or false · Include foreign dialogue
+Uses saved languages unless you supply --subtitle. linked_files counts matched
+  videos. unseen counts those still awaiting inspection. Check recognition show
+  before interpreting a zero estimate.
 
 Example   arrtery settings languages outlook --subtitle en --subtitle nl
+Related   recognition show, settings languages show
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -771,10 +774,14 @@ Access    Owner session or full key
   --if-revision REVISION    Require the revision returned by the previous read
 Do not combine --subtitle and --no-subtitles
 Do not combine --sound and --clear-sound
+For Bazarr, compare profiles and set the languages and subtitle preferences
+  here. Configure subtitle providers separately in connections. There is no
+  direct Bazarr import.
 
 Example   arrtery settings languages set --subtitle en --subtitle nl \
             --only-new true
 Check     arrtery settings languages show
+Related   settings languages show, settings languages outlook, connections types
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -2092,8 +2099,12 @@ Access    Owner session or full key
 Wait      Recognition is idle or blocked.
 
   --wait                    Wait for completion until the deadline
+Compare known with of, pending_titles, unclear and problem. by_root splits
+  linked, waiting, unresolved and ignored videos by library. --wait also returns
+  when work is blocked.
 
 Example   arrtery recognition show
+Related   questions list, health
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -2581,8 +2592,13 @@ Browse requests and likely storage needs
 Access    Owner session or full key
 
   --state STATE             asked, approved, declined, all · Defaults to asked
+The state filter applies to requests. watchlist counts unmatched items across
+  states. waiting is awaiting a first lookup, unclear is awaiting another,
+  absent was missing from the latest list. next_lookup_at is the earliest
+  eligible lookup in Unix seconds.
 
 Example   arrtery requests list
+Related   news, people requesters
 
 Common options
   --json                    Emit one JSON result and never prompt
@@ -2673,8 +2689,11 @@ arrtery people requesters [options]
 List requesters, origins and approval preferences
 Access    Owner session or full key
 
+For Pulsarr, connect plex.watchlist and compare each requester’s approval policy
+  here. Existing Pulsarr decisions and policies are separate from arrtery.
 
 Example   arrtery people requesters
+Related   connections fields, people approval, requests list
 
 Common options
   --json                    Emit one JSON result and never prompt

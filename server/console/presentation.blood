@@ -104,7 +104,14 @@ priv fn collection(path: str, data: std.json.Value) -> Option<str> {
         }
         lines.push(card(path,row))
     }
-    if all.len() == 0 { lines.push("No results.") }
+    if all.len() == 0 { lines.push(if path == "requests list" { "No matching requests." } else { "No results." }) }
+    if path == "requests list" {
+        let w = at(data,"watchlist")
+        let (waiting,unclear,absent) = (count(w,"waiting"),count(w,"unclear"),count(w,"absent"))
+        if waiting + unclear + absent > 0 {
+            lines.push("Unmatched watchlist items  $waiting awaiting lookup, $unclear unclear, $absent absent from the latest list.")
+        }
+    }
     for k in ["total","here","unknown","unnamed","more","looking","problem","next"] {
         let value = at(data,k)
         if !value.is_null() { lines.push("${plain_key(k)}  ${inline_value(value)}") }

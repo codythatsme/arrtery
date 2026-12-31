@@ -91,7 +91,7 @@ export class MockServer {
   declare connected
   declare folders: Record<string, any>
   declare made: Record<string, any>
-  declare requests
+  declare requestPage
   declare naming
   declare quality
   declare languages
@@ -131,7 +131,7 @@ export class MockServer {
     this.connected = present(fresh) ? [] : example('connections.json').connections
     this.folders = example(present(fresh) ? 'folders.empty.json' : 'folders.json')
     this.made = {}
-    this.requests = example('requests.json').requests
+    this.requestPage = example('requests.json')
     this.naming = example('naming.json')
     this.quality = example('quality.json')
     this.languages = present(fresh)
@@ -1091,11 +1091,11 @@ export class Handler {
       return this.json({ ...page, unit: integer(bits[1]), language: query.language ?? page.language })
     }
     if (compare(bits, ['languages', 'outlook']) === 0) {
-      const known = (query.subtitles ?? '').split(',')
+      const known = query.subtitles == null ? w.languages.subtitles : query.subtitles.split(',')
       return this.json(
         present(new Set(known).difference(new Set(['en', ''])))
           ? example('outlook.json')
-          : { files: 0, texts: 0, unseen: 0, per_day: 20, said: '' },
+          : { linked_files: w.recognition().known, files: 0, texts: 0, unseen: 0, per_day: 20, said: '' },
       )
     }
     if (bits[0] === 'tracks') {
@@ -1157,11 +1157,14 @@ export class Handler {
     }
     if (compare(bits, ['requests']) === 0) {
       return this.json({
-        requests: w.requests.filter((x) => !present(query.state ?? null) || x.state === query.state),
+        ...w.requestPage,
+        requests: w.requestPage.requests.filter(
+          (x) => !present(query.state ?? null) || x.state === query.state,
+        ),
       })
     }
     if (bits[0] === 'requests') {
-      for (const x of w.requests) {
+      for (const x of w.requestPage.requests) {
         if (String(x.id) === bits[1]) {
           x.state = ask.do === 'approve' ? 'approved' : 'declined'
         }
