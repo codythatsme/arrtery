@@ -19,7 +19,7 @@ pub struct Feed {
     pub sums: bool = true                 // false once something was passed over
     pub tag: Vec<u8> = []                 // by which checksums are kept secret
     pub chain: Option<Chain> = .None
-    pub old: Option<Old> = .None
+    priv traditional: Option<digest.ZipReader> = .None
     pub counter: Option<Counter> = .None
     pub seal: Option<digest.ZipMac> = .None        // over what is packed, before it is opened
     pub buf: std.bytes.Bytes = std.bytes.Bytes.new()
@@ -37,7 +37,6 @@ pub fn Feed.start(mut f: Feed, move pieces: Vec<Piece>) -> () {
     f.sum = 0
     f.sums = true
     f.wipe_keys()
-    f.old = .None
     f.counter = .None
     f.seal = .None
     f.buf.clear()
@@ -91,23 +90,26 @@ pub fn Feed.more(mut f: Feed) -> () needs { digest.C, Folder } fails { Trouble }
     let ready = f.buf.len()
     if std.mem.take(mut f.seal) is .Some(s) {
         let on = s
-        if !on.update(f.buf.view_range(before_all, ready)) { fail cipher_error() }
+        let ok = on.update(f.buf.view_range(before_all, ready))
         f.seal = .Some(on)
+        if !ok { fail cipher_error() }
     }
     if std.mem.take(mut f.chain) is .Some(c) {
         ready = f.end + (ready - f.end) / 16 * 16
         let on = c
-        open_chain(mut on, mut f.buf.slice_mut(f.end, ready))?
+        let result = try open_chain(mut on, mut f.buf.slice_mut(f.end, ready))
         f.chain = .Some(on)
-    } else if f.old is .Some(o) {
-        let on = o
-        on.open(mut f.buf.slice_mut(f.end, ready))
-        f.old = .Some(on)
+        result?
+    } else if std.mem.take(mut f.traditional) is .Some(reader) {
+        let ok = reader.open(mut f.buf.slice_mut(f.end, ready))
+        f.traditional = .Some(reader)
+        if !ok { fail cipher_error() }
     } else if std.mem.take(mut f.counter) is .Some(c) {
         if !f.ended { ready = f.end + (ready - f.end) / 16 * 16 }
         let on = c
-        turn_counter(mut on, mut f.buf.slice_mut(f.end, ready))?
+        let result = try turn_counter(mut on, mut f.buf.slice_mut(f.end, ready))
         f.counter = .Some(on)
+        result?
     }
     f.end = ready
     if f.ended {
@@ -197,6 +199,7 @@ pub fn Joined.read(j: Joined, files: Vec<File>, at: u64, n: u64) -> Vec<u8> need
 
 pub fn Feed.wipe_keys(mut f: Feed) {
     f.tag.zeroize()
+    if std.mem.take(mut f.traditional) is .Some(reader) { reader.wipe() }
     if std.mem.take(mut f.chain) is .Some(c) { wipe_chain(mut c) }
     if std.mem.take(mut f.counter) is .Some(c) { c.key.zeroize() }
     if std.mem.take(mut f.seal) is .Some(s) { s.wipe() }

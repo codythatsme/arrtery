@@ -144,7 +144,9 @@ priv fn given_settings(part: arrtery.Part, v: std.json.Value) -> Map<str, std.js
     if v.get_view("settings") is .Some(s) {
         let .Object { keys, values } = s else { fail bad("settings", "\"settings\" must be an object") }
         let limit = part.settings.len() + part.settings.count({ f => f.each }) * (arrtery.MOST_OF_ONE - 1)
-        if keys.len() > limit { fail bad("settings", "Too many settings.") }
+        // Allow one extra name through validation to identify the offending
+        // field on a full form. Only declared, distinct keys reach the map.
+        if keys.len() > limit + 1 { fail bad("settings", "Too many settings.") }
         for i in 0..keys.len() {
             let key = keys.get(i).clone()
             if !part.settings.any({ f => key == f.key || f.each && which_of(f.key, key) is .Some(_) }) {

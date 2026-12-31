@@ -11,6 +11,7 @@ pub shareable extern service C {
     priv fn cbc(key: [u8], mut iv: [u8], mut data: [u8], encrypt: i32) -> i32 = "arr_digest_cbc"
     priv fn zip_xor(key: [u8], offset: u64, mut data: [u8]) -> i32 = "arr_digest_zip_xor"
     priv fn zip_keys(password: [u8], salt: [u8], mut out: [u8]) -> i32 = "arr_digest_zip_keys"
+    priv fn traditional_zip(mut state: [u8], start: i32, password: [u8], crc: [u32], mut data: [u8]) -> i32 = "arr_digest_traditional_zip"
     priv fn zip_mac(mut state: [u8], key: [u8], data: [u8], mut out: [u8]) -> i32 = "arr_digest_zip_mac"
     priv fn mac(key: [u8], data: [u8], mut out: [u8]) -> i32 = "arr_digest_mac"
 }
@@ -145,3 +146,27 @@ pub fn Sha1.new() -> Sha1 { Sha1 {} }
 pub fn Sha256.new() -> Sha256 { Sha256 {} }
 pub fn Md5.new() -> Md5 { Md5 {} }
 pub fn Blake.new() -> Blake { Blake {} }
+
+priv fn steps_of_crc() -> [u32; 256] {
+    let out: [u32; 256] = [0; 256]
+    for i in 0..256 {
+        let x = i.to_u32()
+        for _ in 0..8 { x = if x & 1 != 0 { x >> 1 ^ 0xEDB8_8320 } else { x >> 1 } }
+        out[i] = x
+    }
+    out
+}
+priv const STEPS_OF_CRC: [u32; 256] = steps_of_crc()
+
+/// The traditional ZIP reader keeps its key stream between input chunks.
+pub struct ZipReader { priv state: Vec<u8> }
+pub fn ZipReader.new(password: str) -> Option<ZipReader> needs { C } {
+    let state = Vec.zeroed_u8(24)
+    let empty: Vec<u8> = []
+    if C.traditional_zip(mut state, 1, password, STEPS_OF_CRC, mut empty) != 1 { return .None }
+    .Some(ZipReader { state })
+}
+pub fn ZipReader.open(mut reader: ZipReader, mut chunk: [u8]) -> bool needs { C } {
+    C.traditional_zip(mut reader.state, 0, [], STEPS_OF_CRC, mut chunk) == 1
+}
+pub fn ZipReader.wipe(move reader: ZipReader) { reader.state.zeroize() }

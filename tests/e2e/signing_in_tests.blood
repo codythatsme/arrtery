@@ -393,25 +393,21 @@ test "neither a cookie that somebody made up nor another name each time helps" {
 test "many who sign in do not hold up the rest" { provide { TestEnv.Set } {
     owned()
     let _ = Server.stop()
-    // What a real build makes. A development build is not optimised and needs about a second for it.
-    let dear = "$$argon2id$$v=19$$m=65536,t=4,p=1$$MDEyMzQ1Njc4OWFiY2RlZg$$"
+    // Keep three verifications in flight, even with an optimized provider.
+    let dear = "$$argon2id$$v=19$$m=65536,t=24,p=1$$MDEyMzQ1Njc4OWFiY2RlZg$$"
     db_run(sql"UPDATE owner SET password = ${dear} || substr(password, -43)")
     Server.start()
-    let (began, slowest) = (tick(), 0u64)
     let trying: Vec<Asking> = []
     for n in 0..3 { trying.push(another_browser("$n").begin("POST", "/api/session", "{name: 'name $n', password: guess}")) }
-    rest(200)
     for _ in 0..10 {
         let from = tick()
         let _ = get("/api/owner")
-        slowest = std.num.max(slowest, tick() - from)
-        rest(50)
+        assert tick() - from < 500
     }
-    let after = tick()
+    // On a nonblocking socket an empty read means no reply yet. A closed
+    // connection or a completed sign-in would invalidate the overlap check.
+    for t in trying { assert TestEnv.take(t.line, 1) is .Some(bytes) && bytes.is_empty() }
     for t in trying { assert t.answer().status == 401 }
-    if tick() - after < 20 { wrong("they were too quick to be in anybody's way") }
-    assert tick() - began > 1000
-    assert slowest < 500
 } }
 
 // ---- keys

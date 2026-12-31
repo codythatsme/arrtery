@@ -162,34 +162,3 @@ pub fn Secret.wipe(mut s: Secret) {
     s.tag.zeroize()
     s.check.zeroize()
 }
-
-priv fn steps_of_crc() -> [u32; 256] {
-    let out: [u32; 256] = [0; 256]
-    for i in 0..256 {
-        let x = i.to_u32()
-        for _ in 0..8 { x = if x & 1 != 0 { x >> 1 ^ 0xEDB8_8320 } else { x >> 1 } }
-        out[i] = x
-    }
-    out
-}
-priv const STEPS_OF_CRC: [u32; 256] = steps_of_crc()
-
-/// zip's first lock, from 1990 (APPNOTE 6.1). It keeps nobody out, and people use it still.
-@derive(Copy) pub struct Old { pub a: u32 = 0x12345678, pub b: u32 = 0x23456789, pub c: u32 = 0x34567890 }
-@overflow(wrap) priv fn Old.stir(mut o: Old, x: u8) -> () {
-    o.a = STEPS_OF_CRC[((o.a ^ x.to_u32()) & 255).to_u64()] ^ o.a >> 8
-    o.b = (o.b + (o.a & 255)) * 134_775_813 + 1
-    o.c = STEPS_OF_CRC[((o.c ^ o.b >> 24) & 255).to_u64()] ^ o.c >> 8
-}
-pub fn Old.new(password: str) -> Old {
-    let o = Old {}
-    for x in std.bytes.of_str(password) { o.stir(x) }
-    o
-}
-@overflow(wrap) pub fn Old.open(mut o: Old, mut b: [u8]) -> () {
-    for x in mut b {
-        let t = o.c | 2
-        x = x ^ ((t & 0xFFFF) * (t & 0xFFFF ^ 1) >> 8 & 255).to_u8()
-        o.stir(x)
-    }
-}

@@ -19,3 +19,17 @@ test "a split ZIP authentication tag agrees with an independent HMAC and rejects
         assert !(move wrong).verify(tag)
     }
 }
+
+test "traditional ZIP reads an Info-ZIP member across arbitrary chunk boundaries" {
+    provide { C } {
+        // Stored member data, including its twelve byte encryption header.
+        let bytes: Vec<u8> = [20, 42, 252, 50, 242, 148, 76, 93, 1, 212, 182, 7, 187, 17, 104, 227, 234, 1, 43, 157, 172, 217, 128, 40, 96, 253, 65, 239, 161]
+        for cut in 0..=bytes.len() {
+            let data = bytes.clone()
+            let reader = ZipReader.new("fixture") ?? fail std.NotFound {}
+            defer reader.wipe()
+            assert reader.open(mut data[..cut]) && reader.open(mut data[cut..])
+            assert std.text.from_utf8_lossy(data[12..]) == "across two chunks"
+        }
+    }
+}

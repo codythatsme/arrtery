@@ -114,3 +114,27 @@ int32_t arr_digest_mac(const uint8_t *key, size_t len, const uint8_t *data, size
     unsigned written = 0;
     return m == 32 && HMAC(EVP_sha256(), key, len, data, n, out, &written) && written == m;
 }
+
+// MiniZip accepts a NUL-terminated password. Feed the bytes separately so an
+// embedded zero is part of the password. Keep the state aligned on the stack.
+typedef uint32_t z_crc_t;
+#include "vendor/crypt.h"
+
+int32_t arr_digest_traditional_zip(uint8_t *state, size_t size, int32_t start,
+                                   const uint8_t *password, size_t length,
+                                   const uint32_t *crc, size_t entries,
+                                   uint8_t *data, size_t n) {
+    unsigned long keys[3];
+    _Static_assert(sizeof(keys) == 24, "ZIP state needs 64-bit longs");
+    if (size != sizeof(keys) || entries != 256) return 0;
+    if (start) {
+        init_keys("", keys, crc);
+        for (size_t i = 0; i < length; ++i) update_keys(keys, crc, password[i]);
+    } else {
+        memcpy(keys, state, size);
+    }
+    for (size_t i = 0; i < n; ++i) zdecode(keys, crc, data[i]);
+    memcpy(state, keys, size);
+    OPENSSL_cleanse(keys, size);
+    return 1;
+}
