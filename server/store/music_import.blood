@@ -1,0 +1,54 @@
+/// A one-time transfer of artist and album choices. The source's file counts keep us
+/// from ordering duplicates. Only a local scan can say we actually have those files.
+namespace store
+
+pub struct ImportArtist {
+    pub source_id: u64
+    pub artist: arrtery.Artist
+    pub albums: Vec<ImportAlbum> = []
+    pub follow: bool = false
+    pub upcoming: bool = false
+    pub missing: bool = false
+}
+pub struct ImportAlbum {
+    pub source_id: u64
+    pub album: arrtery.Album
+    pub monitored: bool
+    pub reported: u64
+    pub expected: u64
+}
+
+pub fn import_music_only(folder: str, music: Vec<ImportArtist>, now: u64) -> Option<Vec<ImportConflict>> needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        if !tx.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM music_settings WHERE enabled AND path = $folder)
+            AND EXISTS(SELECT 1 FROM setting WHERE name = 'setup' AND value = 'done')
+            AND EXISTS(SELECT 1 FROM setting WHERE name = 'only look')")? { return .None }
+        .Some(import_music(mut tx, music, now)?)
+    }?
+}
+
+priv fn import_music(mut tx: native.Tx, music: Vec<ImportArtist>, now: u64) -> Vec<ImportConflict> needs { native.Db } fails { native.DbError } {
+    let skipped: Vec<ImportConflict> = []
+    let today = music_day(now)
+    for a in music {
+        if tx.column<u64>(sql"SELECT id FROM music_artist WHERE mbid = ${a.artist.mbid}")?.get_cloned(0) is .Some(id) {
+            skipped.push(ImportConflict { app: "lidarr", kind: "artist", reason: "local_changes", source_id: .Some(a.source_id), local_id: .Some(id) })
+            continue
+        }
+        let artist = artist_in(mut tx, a.artist)?
+        tx.run(sql"UPDATE music_artist SET follow_from = CASE WHEN ${a.follow} THEN $today ELSE '' END, refresh = ${now + 86_400} WHERE id = $artist")?
+        for entry in a.albums {
+            let b = entry.album
+            if tx.column<u64>(sql"SELECT id FROM music_album WHERE mbid = ${b.mbid}")?.get_cloned(0) is .Some(id) {
+                skipped.push(ImportConflict { app: "lidarr", kind: "album", reason: "local_changes", source_id: if entry.source_id > 0 { .Some(entry.source_id) } else { .None }, local_id: .Some(id) })
+                continue
+            }
+            let id = album_in(mut tx, artist, b)?
+            let want = entry.monitored && entry.reported == 0 && b.released.len() == 10 && (if b.released > today { a.upcoming } else { a.missing })
+            tx.run(sql"UPDATE music_album SET wanted = $want, expected = ${entry.expected},
+                reported = CASE WHEN EXISTS(SELECT 1 FROM music_file WHERE album = $id) THEN 0 ELSE ${entry.reported} END
+                WHERE id = $id AND wanted IS NULL")?
+        }
+    }
+    skipped
+}

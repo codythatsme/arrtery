@@ -145,6 +145,22 @@ test "the database of every release becomes that of this one" {
     }
 }
 
+test "adding music preserves a pending film download and its payload" {
+    provide { std.tasks.PoolTasks, native.C, std.sys.Host } {
+        provide { native.Db.Open(":memory:", .{ foreign_keys: false, wait_ms: 1_000 }) } {
+            fill(std.sys.Fs.read_text("server/store/released/1.sql")?)?
+            fill("UPDATE download SET stage = 'asked', how = '', ended = 0 WHERE id = 1;
+                INSERT INTO payload(download, body, rest) VALUES (1, X'010203', '{}');")?
+            let post = native.value<str>(sql"SELECT post FROM download WHERE id = 1")?
+            let title = native.value<u64>(sql"SELECT title FROM download WHERE id = 1")?
+            upgrade(schema())?
+            assert !music_enabled()?
+            assert native.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM download d JOIN payload p ON p.download = d.id
+                WHERE d.id = 1 AND d.title = $title AND d.album IS NULL AND d.song IS NULL AND d.stage = 'asked' AND d.post = $post AND hex(p.body) = '010203')")?
+        }
+    }
+}
+
 test "initialization never changes a claimed, newer or modified database" {
     provide { native.C } { provide { native.Db.Memory } {
         assert state(schema())? is .Empty
@@ -158,7 +174,7 @@ test "initialization never changes a claimed, newer or modified database" {
         assert state(schema())? is .Newer
         lay_out()?
         assert native.value<i64>(sql"PRAGMA user_version")? == 99
-        native.write { mut tx => tx.script("PRAGMA user_version = 1; CREATE TABLE unknown(id INTEGER)")? }?
+        native.write { mut tx => tx.script("PRAGMA user_version = ${schema().number()}; CREATE TABLE unknown(id INTEGER)")? }?
         assert state(schema())? is .Foreign
     } }
 }

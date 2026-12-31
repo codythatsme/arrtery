@@ -15,6 +15,9 @@ pub layer DbDownloads: core.DownloadStore needs { core.ReleaseMarks, native.Db }
     fn tried(title: core.TitleId) -> Vec<core.Tried> fails { arrtery.Problem } {
         native.read { mut tx => tried_in(mut tx, title)? } catch { t => fail t.problem() }
     }
+    fn music_attempts(music: core.MusicId) -> Vec<core.Tried> fails { arrtery.Problem } {
+        native.read { mut tx => music_tried(mut tx, music)? } catch { t => fail t.problem() }
+    }
     fn note(tried: core.Tried) -> () fails { arrtery.Problem } { note_tried(tried) catch { t => fail t.problem() } }
     fn alias_block(title: core.TitleId, block: u64, mark: str) -> () fails { arrtery.Problem } { remember_alias(title, block, mark) catch { t => fail t.problem() } }
     fn skip_past(id: core.DownloadId) -> () fails { arrtery.Problem } {
@@ -25,20 +28,33 @@ pub layer DbDownloads: core.DownloadStore needs { core.ReleaseMarks, native.Db }
     fn take_up(id: core.DownloadId, downloader: core.ConnectionId, now: u64) -> bool fails { arrtery.Problem } { take_download_up(id, downloader, now) catch { t => fail t.problem() } }
 }
 
-priv fn download_columns() -> sql.Query { sql"id, rev, title, downloader, source, stage, how, post, season, crew, resolution, urgency, bytes, made, ended, blocked_by, rest" }
+priv fn music_target(album: Option<u64>, song: Option<u64>) -> Option<core.MusicId> {
+    if album is .Some(id) { return .Some(.Album { id }) }
+    if song is .Some(id) { return .Some(.Song { id }) }
+    .None
+}
+priv fn download_columns() -> sql.Query { sql"id, rev, title, album, song, downloader, source, stage, how, post, season, crew, resolution, urgency, bytes, made, ended, blocked_by, rest" }
 
 priv fn open_download(o: core.Download, payload: arrtery.Payload, beside: Vec<core.DownloadId>, news: Vec<core.News>) -> Option<core.DownloadId> needs { core.ReleaseMarks, native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        // Includes a choice made by hand, even one already being fetched when the owner blocked it.
-        let marks = core.release_marks(o.prints)
-        marks.push(core.named_release(payload.kind, o.post))
-        if blocked_in(mut tx, o.title.n, marks)?.is_some() { return .None }
-        if !core.may_open(running_in(mut tx, .None)?, tried_in(mut tx, o.title)?, o, beside) { return .None }
-        // Whoever looked for it began before the owner said that nobody should.
-        if !o.chosen && was_let_go(mut tx, o)? { return .None }
+        let title: Option<u64> = .Some(o.title.n)
+        let tried: Vec<core.Tried> = []
+        if o.music is .Some(id) {
+            title = .None
+            if !music_still_wanted(mut tx, id, o.made)? { return .None }
+            tried = music_tried(mut tx, id)?
+        } else {
+            // Includes a choice made by hand, even one already being fetched when the owner blocked it.
+            let marks = core.release_marks(o.prints)
+            marks.push(core.named_release(payload.kind, o.post))
+            if blocked_in(mut tx, o.title.n, marks)?.is_some() { return .None }
+            if !o.chosen && was_let_go(mut tx, o)? { return .None }
+            tried = tried_in(mut tx, o.title)?
+        }
+        if !core.may_open(running_in(mut tx, .None)?, tried, o, beside) { return .None }
         let id = tx.value<u64>(sql"INSERT INTO counter(name, last) VALUES ('download', 1) ON CONFLICT(name) DO UPDATE SET last = last + 1 RETURNING last")?
         let (stage, how) = stage_words(o.stage)
-        tx.run(sql"INSERT INTO download(${download_columns()}) VALUES ($id, 1, ${o.title.n}, ${o.downloader.n}, ${o.source.n}, $stage, $how, ${o.post}, ${o.season}, ${o.group}, ${resolution_word(o.resolution)}, ${urgency_word(o.urgency)}, ${signed(o.bytes)}, ${signed(o.made)}, ${signed(o.ended)}, NULL, ${std.json.encode(download_doc(o))})")?
+        tx.run(sql"INSERT INTO download(${download_columns()}) VALUES ($id, 1, $title, ${o.album_id()}, ${o.song_id()}, ${o.downloader.n}, ${o.source.n}, $stage, $how, ${o.post}, ${o.season}, ${o.group}, ${resolution_word(o.resolution)}, ${urgency_word(o.urgency)}, ${signed(o.bytes)}, ${signed(o.made)}, ${signed(o.ended)}, NULL, ${std.json.encode(download_doc(o))})")?
         let rest = PayloadDoc { kind: payload.kind.clone(), prints: payload.prints.clone(), bytes: payload.bytes, passwords: payload.passwords.clone(), extras: pair_docs(payload.extras) }
         tx.run(sql"INSERT INTO payload(download, body, rest) VALUES ($id, ${payload.body}, ${std.json.encode(rest)})")?
         add_news(mut tx, news)?
@@ -52,10 +68,10 @@ priv fn save_download(o: core.Download, news: Vec<core.News>) -> bool needs { co
         let .Some(was) = tx.first<PreviousDownload>(sql"SELECT stage, json_array_length(rest, '$$.refused') AS refused, coalesce(json_extract(rest, '$$.last_problem.cause'), '') AS trouble FROM download WHERE id = ${o.id.n} AND rev = ${o.rev}")? else { return false }
         let settled = o.tried()
         let first = settled is .Some(t) && t.end.permanent() && (was.stage is "asked" | "held")
-        let done = tx.run(sql"UPDATE download SET rev = rev + 1, title = ${o.title.n}, downloader = ${o.downloader.n}, source = ${o.source.n}, stage = $stage, how = $how, post = ${o.post}, season = ${o.season}, crew = ${o.group}, resolution = ${resolution_word(o.resolution)}, urgency = ${urgency_word(o.urgency)}, bytes = ${signed(o.bytes)}, made = ${signed(o.made)}, ended = ${signed(o.ended)}, rest = ${std.json.encode(download_doc(o))} WHERE id = ${o.id.n} AND rev = ${o.rev} AND stage <> 'closed'")?
+        let done = tx.run(sql"UPDATE download SET rev = rev + 1, downloader = ${o.downloader.n}, source = ${o.source.n}, stage = $stage, how = $how, post = ${o.post}, season = ${o.season}, crew = ${o.group}, resolution = ${resolution_word(o.resolution)}, urgency = ${urgency_word(o.urgency)}, bytes = ${signed(o.bytes)}, made = ${signed(o.made)}, ended = ${signed(o.ended)}, rest = ${std.json.encode(download_doc(o))} WHERE id = ${o.id.n} AND rev = ${o.rev} AND stage <> 'closed'")?
         if done.changed == 0 { return false }
         download_events(mut tx, o, was)?
-        if first && settled is .Some(t) && o.prints.any({ p => !p.starts_with("job:") }) {
+        if o.music.is_none() && first && settled is .Some(t) && o.prints.any({ p => !p.starts_with("job:") }) {
             let kind = tx.column<str>(sql"SELECT json_extract(rest, '$$.kind') FROM payload WHERE download = ${o.id.n}")?.get_cloned(0) ?? ""
             let block = block_for_end(mut tx, t, o.post, kind)?
             tx.run(sql"UPDATE download SET blocked_by = $block WHERE id = ${o.id.n}")?
@@ -77,10 +93,10 @@ priv fn running_in(mut tx: native.Tx, downloader: Option<core.ConnectionId>) -> 
     }
     out
 }
-@derive(sql.Row) priv struct EndedRow { priv id: u64, priv title: u64, priv how: str, priv ended: i64 }
+@derive(sql.Row) priv struct EndedRow { priv id: u64, priv title: u64, priv album: Option<u64>, priv song: Option<u64>, priv how: str, priv ended: i64 }
 priv fn ends_at(downloader: core.ConnectionId, most: u64) -> Vec<core.Ended> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.Ended> = []
-    for r in native.rows<EndedRow>(sql"SELECT id, title, how, ended FROM download WHERE downloader = ${downloader.n} AND stage IN ('leaving', 'closed') ORDER BY ended DESC, id DESC LIMIT $most")? { out.push(core.Ended { id: core.DownloadId { n: r.id }, title: core.TitleId { n: r.title }, end: end_of(r.how)?, at: unsigned(r.ended) }) }
+    for r in native.rows<EndedRow>(sql"SELECT id, coalesce(title, 0) AS title, album, song, how, ended FROM download WHERE downloader = ${downloader.n} AND stage IN ('leaving', 'closed') ORDER BY ended DESC, id DESC LIMIT $most")? { out.push(core.Ended { id: core.DownloadId { n: r.id }, title: core.TitleId { n: r.title }, music: music_target(r.album, r.song), end: end_of(r.how)?, at: unsigned(r.ended) }) }
     out
 }
 priv fn excuse_downloads(ids: Vec<core.DownloadId>, now: u64, news: Vec<core.News>) needs { native.Db } fails { native.DbError } {
@@ -92,9 +108,9 @@ priv fn excuse_downloads(ids: Vec<core.DownloadId>, now: u64, news: Vec<core.New
 }
 priv fn take_download_up(id: core.DownloadId, downloader: core.ConnectionId, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        let .Some(r) = tx.first<DownloadRow>(sql"SELECT ${download_columns()} FROM download o WHERE id = ${id.n} AND EXISTS (SELECT 1 FROM title t WHERE t.id = o.title AND t.removed IS NULL)")? else { return false }
+        let .Some(r) = tx.first<DownloadRow>(sql"SELECT ${download_columns()} FROM download o WHERE id = ${id.n} AND (EXISTS (SELECT 1 FROM title t WHERE t.id = o.title AND t.removed IS NULL) OR (o.title IS NULL AND EXISTS(SELECT 1 FROM music_settings WHERE enabled)))")? else { return false }
         let o = r.download()?
-        if !core.may_go_on(running_in(mut tx, .None)?, o, downloader) || was_let_go(mut tx, o)? { return false }
+        if !core.may_go_on(running_in(mut tx, .None)?, o, downloader) || (o.music.is_none() && was_let_go(mut tx, o)?) { return false }
         let x = o.going_on(downloader, now)
         tx.run(sql"UPDATE download SET rev = rev + 1, downloader = ${downloader.n}, stage = 'held', how = '', ended = 0, rest = ${std.json.encode(download_doc(x))} WHERE id = ${id.n}")?
         true
@@ -179,22 +195,33 @@ priv fn add_news(mut tx: native.Tx, news: Vec<core.News>) needs { native.Db } fa
 priv fn download_events(mut tx: native.Tx, o: core.Download, was: PreviousDownload) needs { native.Db } fails { native.DbError } {
     let job = "download:${o.id.n}"
     let at = std.num.max(o.made, o.looked)
-    if was.stage == "asked" && o.stage == .Held && !o.is_adopted() { title_event(mut tx, .DownloadQueued, o.title.n, job, at)? }
+    if was.stage == "asked" && o.stage == .Held && !o.is_adopted() { download_event(mut tx, o, .DownloadQueued, job, at)? }
     let done = o.job is .Some(j) && j.state is .Done
     let blocked = o.stage == .Held && o.last_problem is .Some(p) && (p.cause is .Storage | .Supply || (done && p.cause == .Setup)) && was.trouble != cause_word(p.cause)
-    if o.refused.len() > was.refused || blocked { title_event(mut tx, .ImportFailed, o.title.n, job, at)? }
+    if o.refused.len() > was.refused || blocked { download_event(mut tx, o, .ImportFailed, job, at)? }
     if was.stage is "leaving" | "closed" { return }
     let how = match o.stage { .Leaving { how } => how, .Closed { how } => how, _ => return }
-    if done && how is .Bad && o.refused.is_empty() { title_event(mut tx, .ImportFailed, o.title.n, job, o.ended)? }
+    if done && how is .Bad && o.refused.is_empty() { download_event(mut tx, o, .ImportFailed, job, o.ended)? }
     let action: core.Action = match how {
         .Filed => .DownloadCompleted
         .Bad | .Stalled | .Unplaced => .DownloadFailed
-        .Removed | .Beaten | .Cancelled | .Excused => .DownloadCancelled
+        .Removed | .Beaten | .Cancelled | .Stopped | .Excused => .DownloadCancelled
     }
-    title_event(mut tx, action, o.title.n, job, o.ended)?
+    // Withdrawing a request and settling its job must survive the same revision check.
+    if o.music is .Some(music) {
+        let stop = how == .Stopped
+        match music {
+            .Album { id } => { tx.run(sql"UPDATE music_album SET due = 0, said = '', wanted = CASE WHEN $stop THEN 0 ELSE wanted END WHERE id = $id")? }
+            .Song { id } => { tx.run(sql"UPDATE music_song SET due = 0, said = '', wanted = CASE WHEN $stop THEN 0 ELSE wanted END WHERE id = $id")? }
+        }
+    }
+    download_event(mut tx, o, action, job, o.ended)?
+}
+priv fn download_event(mut tx: native.Tx, o: core.Download, action: core.Action, job: str, at: u64) needs { native.Db } fails { native.DbError } {
+    if o.music.is_some() { music_event(mut tx, o, action, job, at)? } else { title_event(mut tx, action, o.title.n, job, at)? }
 }
 
 /// Only an order made here for this downloader can link an external call to a title.
 pub fn download_title(id: core.DownloadId, downloader: u64) -> Option<u64> needs { native.Db } fails { native.DbError } {
-    native.column<u64>(sql"SELECT title FROM download WHERE id = ${id.n} AND downloader = $downloader")?.get_cloned(0)
+    native.column<u64>(sql"SELECT title FROM download WHERE title IS NOT NULL AND id = ${id.n} AND downloader = $downloader")?.get_cloned(0)
 }

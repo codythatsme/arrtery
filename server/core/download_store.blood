@@ -18,6 +18,8 @@ pub shareable service DownloadStore {
     /// How every try for a title ended, oldest first: what was noted, and every download for it that is settled, those
     /// included whose downloader has still to let them go.
     fn tried(title: TitleId) -> Vec<Tried> fails { arrtery.Problem }
+    /// The same history scoped to one album or recording, independent of video identifiers.
+    fn music_attempts(music: MusicId) -> Vec<Tried> fails { arrtery.Problem }
     /// A post turned out useless before there was a download for it.
     fn note(tried: Tried) -> () fails { arrtery.Problem }
     /// Another source has the same payload. Remember its offer without recording a second failure.
@@ -35,7 +37,7 @@ pub shareable service DownloadStore {
 
 /// Whether a download that ended with its downloader may go on where that is again: nobody else is after the same meanwhile.
 pub fn may_go_on(running: Vec<Download>, download: Download, downloader: ConnectionId) -> bool {
-    (download.stage == .Closed { how: .Unplaced }) && !running.any({ r => (r.is_live() && r.units.any({ u => download.units.contains(u) })) || (r.downloader == downloader && share_print(r.prints, download.prints)) })
+    (download.stage == .Closed { how: .Unplaced }) && !running.any({ r => (r.is_live() && (r.units.any({ u => download.units.contains(u) }) || (download.music.is_some() && r.music == download.music))) || (r.downloader == downloader && share_print(r.prints, download.prints)) })
 }
 pub fn Download.going_on(o: Download, downloader: ConnectionId, now: u64) -> Download {
     Download { downloader, stage: .Held, begun: false, untold: false, absent: 0, together: false, looked: now, moved: now, still: 0, job: .None, last_problem: .None, ended: 0, ..o.clone() }
@@ -47,6 +49,7 @@ pub fn Download.going_on(o: Download, downloader: ConnectionId, now: u64) -> Dow
 /// failed before, and then what is learnt from now on counts.
 pub fn may_open(running: Vec<Download>, tried: Vec<Tried>, download: Download, beside: Vec<DownloadId>) -> bool {
     for r in running {
+        if download.music.is_some() && r.music == download.music { return false }
         if r.downloader == download.downloader && share_print(r.prints, download.prints) { return false }
         if r.is_live() && !beside.contains(r.id) && r.units.any({ u => download.units.contains(u) }) { return false }
     }
@@ -77,6 +80,7 @@ pub layer DownloadStore.Memory(p: std.sync.Shared<std.sync.Mutex<MemoryDownloads
     }
     fn save(download: Download, news: Vec<News>) -> bool { std.sync.Shared.with_mutex(p) { mut p => p.save(download, news) } }
     fn tried(title: TitleId) -> Vec<Tried> { std.sync.Shared.with_mutex(p) { mut p => p.tried(title) } }
+    fn music_attempts(music: MusicId) -> Vec<Tried> { std.sync.Shared.with_mutex(p) { mut p => p.music_attempts(music) } }
     fn note(tried: Tried) -> () { std.sync.Shared.with_mutex(p) { mut p => p.notes.push(tried.clone()) } }
     fn skip_past(id: DownloadId) -> () { std.sync.Shared.with_mutex(p) { mut p => p.last = std.num.max(p.last, id.n) } }
     fn ends(downloader: ConnectionId, most: u64) -> Vec<Ended> { std.sync.Shared.with_mutex(p) { mut p => p.ends(downloader, most) } }
@@ -86,7 +90,8 @@ pub layer DownloadStore.Memory(p: std.sync.Shared<std.sync.Mutex<MemoryDownloads
 
 pub fn MemoryDownloads.open(mut p: MemoryDownloads, download: Download, payload: arrtery.Payload, beside: Vec<DownloadId>, news: Vec<News>) -> Option<DownloadId> {
     let running = p.downloads.filter({ o => o.is_open() })
-    if !may_open(running, p.tried(download.title), download, beside) { return .None }
+    let history = if download.music is .Some(id) { p.music_attempts(id) } else { p.tried(download.title) }
+    if !may_open(running, history, download, beside) { return .None }
     p.last += 1
     let id = DownloadId { n: p.last }
     p.downloads.push(Download { id, rev: 1, ..download.clone() })
@@ -103,9 +108,15 @@ pub fn MemoryDownloads.save(mut p: MemoryDownloads, download: Download, news: Ve
     true
 }
 pub fn MemoryDownloads.tried(p: MemoryDownloads, title: TitleId) -> Vec<Tried> {
-    let all = p.notes.filter({ t => t.title == title })
+    p.settled(title, .None)
+}
+pub fn MemoryDownloads.music_attempts(p: MemoryDownloads, music: MusicId) -> Vec<Tried> {
+    p.settled(TitleId { n: 0 }, .Some(music))
+}
+priv fn MemoryDownloads.settled(p: MemoryDownloads, title: TitleId, music: Option<MusicId>) -> Vec<Tried> {
+    let all = p.notes.filter({ t => music.is_none() && t.title == title })
     for o in p.downloads {
-        if o.title != title { continue }
+        if o.title != title || o.music != music { continue }
         if o.tried() is .Some(t) { all.push(t.clone()) }
     }
     all.sort_by({ (a: Tried, b: Tried) -> Ordering => a.at.cmp(b.at) })
@@ -113,7 +124,7 @@ pub fn MemoryDownloads.tried(p: MemoryDownloads, title: TitleId) -> Vec<Tried> {
 }
 pub fn MemoryDownloads.ends(p: MemoryDownloads, downloader: ConnectionId, most: u64) -> Vec<Ended> {
     let all: Vec<Ended> = []
-    for o in p.downloads { if o.downloader == downloader && o.tried() is .Some(t) { all.push(Ended { id: o.id, title: o.title, end: t.end, at: t.at }) } }
+    for o in p.downloads { if o.downloader == downloader && o.tried() is .Some(t) { all.push(Ended { id: o.id, title: o.title, music: o.music, end: t.end, at: t.at }) } }
     all.sort_by({ (a: Ended, b: Ended) -> Ordering => {
         let by_time = b.at.cmp(a.at)
         if by_time != .Equal { by_time } else { b.id.n.cmp(a.id.n) }

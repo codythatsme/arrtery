@@ -1,0 +1,132 @@
+namespace store
+
+priv const HIGH: arrtery.Song = arrtery.Song { mbid: "7c560b48-464c-4043-bba4-f614ed804b4f", title: "High Street", released: "2020-01-02" }
+priv const BUS: arrtery.Song = arrtery.Song { mbid: "f724815c-c075-4619-ad16-a0269f18a004", title: "Bus Stop", released: "2020-01-02" }
+
+test "a recording across albums is one request, independent of full albums and following" {
+    provide { native.C, native.Db.Memory } {
+        lay_out()?
+        let now: u64 = 1_767_225_600
+        assert add_songs([arrtery.Recording { artist: BAND, song: HIGH, album: .Some(RECORD) }], now)? == .None
+        assert set_music(true, "/music", "disk")?
+        let artist = add_songs([arrtery.Recording { artist: BAND, song: HIGH, album: .Some(RECORD) }], now)? ?? 0
+        let other = arrtery.Album { mbid: "93237726-e380-4679-b96a-ad4a1d7d0b75", title: "The First Jump" }
+        assert add_songs([arrtery.Recording { artist: BAND, song: HIGH, album: .Some(other) }], now)? == .Some(artist)
+        assert artist_due(now)?.is_none()
+        let page = music_page("", "all", 0, 0, now)?
+        assert page.total == 1 && page.songs.len() == 1 && page.albums.len() == 1
+        assert !page.artists[0].following && !page.albums[0].wanted && page.songs[0].wanted
+        assert page.songs[0].album_title == RECORD.title
+        let id = page.songs[0].id
+        assert music_page("street", "wanted", 0, 0, now)?.songs.len() == 1
+        assert music_page("street", "songs", 0, 0, now)?.albums.is_empty()
+        assert music_due(now)?.is_none()
+        music_scanned("/music", "disk", [], [], now)?
+        assert requested_songs(now)? == 1 && requested_albums(now)? == 0
+        assert music_due(now)? is .Some(q) && q.song && q.target() == .Song { id }
+        let live = core.Entry { path: "Summer Parade/Other/01 - High Street (Live).flac", bytes: 100 }
+        let cover = core.Entry { path: "Another Artist/Other/01 - High Street.flac", bytes: 101 }
+        music_scanned("/music", "disk", [], [live.clone(), cover.clone()], now)?
+        assert requested_songs(now)? == 1
+        let hit = core.Entry { path: "Summer Parade/Another Album/CD 2/02 - High Street.flac", bytes: 102 }
+        music_scanned("/music", "disk", music_files()?, [live, cover, hit], now)?
+        assert requested_songs(now)? == 0 && music_due(now)?.is_none()
+        assert music_page("street", "here", 0, 0, now)?.songs[0].id == id
+        music_scanned("/music", "disk", music_files()?, [], now)?
+        assert requested_songs(now)? == 1
+        assert request_song(id, false)? && music_due(now)?.is_none()
+        assert follow_artist(artist, true, now)? && !music_page("", "songs", artist, 0, now)?.songs[0].wanted
+        assert request_song(id, true)? && requested_songs(now)? == 1
+        assert !music_page("", "all", artist, 0, now)?.albums[0].wanted
+    }
+}
+
+test "recording ids trump filenames, untagged ambiguous names never satisfy two recordings" {
+    provide { native.C, native.Db.Memory } {
+        lay_out()?
+        assert set_music(true, "/music", "disk")?
+        let now: u64 = 1_767_225_600
+        let _ = add_songs([arrtery.Recording { artist: BAND, song: HIGH, album: .Some(RECORD) }], now)?
+        let alt = arrtery.Song { mbid: BUS.mbid.clone(), ..HIGH }
+        let _ = add_songs([arrtery.Recording { artist: BAND, song: alt.clone(), album: .Some(RECORD) }], now)?
+        let first = core.Entry { path: "Summer Parade/Red Umbrellas (2020)/01 - High Street.flac", bytes: 100 }
+        music_scanned("/music", "disk", [], [first.clone()], now)?
+        assert requested_songs(now)? == 2
+        let t = Map.new<str,str>()
+        t.insert(first.path.clone(), alt.mbid.clone())
+        let hit = core.Entry { path: "Various Artists/Box Set/11.mp3", bytes: 112 }
+        t.insert(hit.path.clone(), HIGH.mbid.clone())
+        let changed = core.Entry { bytes: 121, ..first }
+        music_scanned("/music", "disk", music_files()?, [changed.clone()], now, t)?
+        assert requested_songs(now)? == 1 && music_page("", "wanted", 0, 0, now)?.songs[0].mbid == HIGH.mbid
+        music_scanned("/music", "disk", music_files()?, [changed, hit], now, t)?
+        assert requested_songs(now)? == 0
+        let loose = core.Entry { path: "01.MP3", bytes: 112 }
+        t.insert(loose.path.clone(), HIGH.mbid.clone())
+        music_scanned("/music", "disk", music_files()?, [loose], now, t)?
+        assert requested_songs(now)? == 1 && music_page("", "here", 0, 0, now)?.songs[0].mbid == HIGH.mbid
+    }
+}
+
+test "a catalogue page recognises local files before any songs or artists are added" {
+    provide { native.C, native.Db.Memory } {
+        lay_out()?
+        assert set_music(true, "/music", "disk")?
+        let now: u64 = 1_767_225_600
+        let hit = core.Entry { path: "Summer Parade/Another Album/01 - High Street.flac", bytes: 103 }
+        music_scanned("/music", "disk", [], [hit], now)?
+        let r = arrtery.Recording { artist: BAND, song: HIGH, album: .Some(RECORD) }
+        let other = arrtery.Recording { artist: BAND, song: BUS, album: .Some(RECORD) }
+        let first = song_states([r.clone(), other.clone()])?
+        assert first.len() == 2 && first.any({ s => s.mbid == HIGH.mbid && s.here && !s.wanted })
+        assert first.any({ s => s.mbid == BUS.mbid && !s.here && !s.wanted })
+        assert music_page("", "songs", 0, 0, now)?.total == 0
+        let _ = add_songs([other.clone()], now)?
+        let next = song_states([r, other])?
+        assert next.any({ s => s.mbid == HIGH.mbid && s.here && !s.wanted })
+        assert next.any({ s => s.mbid == BUS.mbid && !s.here && s.wanted })
+    }
+}
+
+test "one song job holds the album and other songs until filing ends and stopping it only withdraws that song" {
+    provide { Hashed, digest.C, native.C } { provide { native.Db.Memory, DbDownloads } {
+        lay_out()?
+        let now: u64 = 1_767_225_600
+        set("setup", "done")?
+        assert set_music(true, "/music", "disk")?
+        let artist = add_songs([arrtery.Recording { artist: BAND, song: HIGH, album: .Some(RECORD) }], now)? ?? 0
+        let _ = add_songs([arrtery.Recording { artist: BAND, song: BUS, album: .Some(RECORD) }], now)?
+        music_scanned("/music", "disk", [], [], now)?
+        let page = music_page("", "all", artist, 0, now)?
+        let album = page.albums[0].id
+        let id = page.songs[1].id
+        let d = core.Download { title: core.TitleId { n: 0 }, music: .Some(.Song { id }), downloader: core.ConnectionId { n: 4 }, source: core.ConnectionId { n: 2 },
+            post: "Summer Parade Red Umbrellas FLAC", prints: ["record-print"], units: [], made: now }
+        let payload = arrtery.Payload { kind: "application/x-nzb", body: [], prints: ["record-print"] }
+        set("only look", "yes")?
+        assert core.DownloadStore.open(d, payload, [], [])? == .None
+        unset("only look")?
+        assert request_song(id, false)? && core.DownloadStore.open(d, payload, [], [])? == .None
+        assert request_song(id, true)?
+        let job = core.DownloadStore.open(d, payload, [], [])? ?? core.DownloadId { n: 0 }
+        assert job.n > 0 && music_downloads()?[0].song_id() == .Some(id)
+        assert !request_song(id, false)? && !forget_artist(artist)? && !set_music(false, "", "")?
+        assert request_album(album, true)?
+        assert music_due(now)?.is_none()
+        let targets = songs_for_filing(id, job, now)?
+        assert targets.len() == 2 && targets[0].mbid == HIGH.mbid
+        let extra = arrtery.Song { mbid: "e0907968-2e06-44d8-8c97-e7d7608ace0b", title: "High Street", detail: "Live" }
+        let _ = add_songs([arrtery.Recording { artist: BAND, song: extra.clone() }], now)?
+        assert songs_for_filing(id, job, now)?.len() == 2
+        let identified = songs_for_filing(id, job, now, [extra.mbid.clone()])?
+        assert identified.len() == 3 && identified[2].mbid == extra.mbid
+        assert request_song(identified[2].id, false)?
+        assert songs_for_filing(id, job, now, [extra.mbid.clone()])?.len() == 2
+        save_song_file(targets[1], "Summer Parade/Red Umbrellas (2020)/02 - Bus Stop.flac", 102)?
+        assert requested_songs(now)? == 1 && requested_albums(now)? == 1
+        assert core.cancel(job, now, true)?
+        assert !music_page("", "songs", artist, 0, now)?.songs[1].wanted
+        assert music_page("", "songs", artist, 0, now)?.songs[0].wanted
+        assert music_page("", "wanted", artist, 0, now)?.albums[0].individual == 1
+    } }
+}

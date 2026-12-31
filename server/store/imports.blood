@@ -93,14 +93,20 @@ pub fn follows_import(t: core.TitleId) -> bool needs { native.Db } fails { nativ
 }
 
 /// Recheck local edits while holding the writer. A later import never replaces a local request or custom choice.
-pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64, activity: Vec<ImportedEvent> = [], names: ImportedNames = ImportedNames {}, retention: Vec<ImportRetention> = []) -> Option<Vec<ImportConflict>> needs { native.Db } fails { native.DbError } {
+pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, roots: Vec<arrtery.Pair>, now: u64, activity: Vec<ImportedEvent> = [], names: ImportedNames = ImportedNames {}, retention: Vec<ImportRetention> = [], music: Vec<ImportArtist> = []) -> Option<Vec<ImportConflict>> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         if tx.value<u64>(sql"SELECT count(*) FROM setting WHERE name = 'setup' AND value = 'done'")? > 0 { return .None }
         for r in roots {
+            if r.key == "music" {
+                if !tx.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM music_settings WHERE enabled AND path = ${r.value})")? { return .None }
+                continue
+            }
             if tx.value<u64>(sql"SELECT count(*) FROM root WHERE id = ${r.key} AND path = ${r.value}")? == 0 { return .None }
         }
+        if !music.is_empty() && !roots.any({ r => r.key == "music" }) { return .None }
         set_within(mut tx, "only look", "yes")?
         let skipped = import_names(mut tx, names)?
+        skipped.append_move(import_music(mut tx, music, now)?)
         for item in retention {
             let included = false
             for root in roots { if root.key == item.root { included = true } }

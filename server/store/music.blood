@@ -1,0 +1,204 @@
+/// The music collection has its own identity space. A folder can tell us that an album is here
+/// without identifying a release group or asking for anything by the same artist.
+namespace store
+
+@derive(sql.Row, Eq, Show) pub struct MusicSettings {
+    pub enabled: bool = false
+    pub path: str = ""
+    pub mark: str = ""
+    pub scanned: u64 = 0
+    pub problem: str = ""
+}
+pub fn music_settings() -> MusicSettings needs { native.Db } fails { native.DbError } {
+    native.first<MusicSettings>(sql"SELECT enabled, path, mark, scanned, problem FROM music_settings")? ?? MusicSettings {}
+}
+pub fn music_enabled() -> bool needs { native.Db } fails { native.DbError } {
+    native.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM music_settings WHERE enabled)")?
+}
+priv fn music_on(mut tx: native.Tx) -> bool needs { native.Db } fails { native.DbError } {
+    tx.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM music_settings WHERE enabled)")?
+}
+/// Do not strand a job with a downloader, or let an in-flight copy land on a different disk.
+pub fn set_music(enabled: bool, path: str, mark: str) -> bool needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        if tx.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM download WHERE title IS NULL AND stage <> 'closed')")? { return false }
+        if tx.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM music_settings WHERE path <> $path)")? {
+            tx.run(sql"DELETE FROM music_file")?
+            tx.run(sql"DELETE FROM music_album WHERE mbid IS NULL AND wanted IS NULL")?
+            tx.run(sql"DELETE FROM music_artist WHERE mbid IS NULL AND id NOT IN (SELECT artist FROM music_album)")?
+        }
+        tx.run(sql"INSERT INTO music_settings(id, enabled, path, mark) VALUES (1, $enabled, $path, $mark)
+            ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, path = excluded.path, mark = excluded.mark, scanned = 0, problem = ''")?
+        tx.run(sql"UPDATE music_album SET due = 0, said = ''")?
+        tx.run(sql"UPDATE music_song SET due = 0, said = ''")?
+        true
+    }?
+}
+
+/// The day the owner began following an artist. A partial release date is never proof of a new album.
+pub fn music_day(now: u64) -> str { std.time.format_date(std.time.civil_from_days(std.num.min((now / 86_400).to_i64(), std.time.CIVIL_MAX_DAY))) }
+
+/// An explicit choice always wins, even after an artist is paused and followed again.
+priv fn album_wanted() -> sql.Query {
+    sql"coalesce(b.wanted, a.follow_from <> '' AND b.mbid IS NOT NULL AND b.kind IN ('Album','EP') AND length(b.released) = 10 AND b.released >= a.follow_from)"
+}
+
+@derive(sql.Row, std.Json, Eq, Show) pub struct ArtistRow {
+    pub id: u64
+    pub mbid: Option<str>
+    pub name: str
+    pub detail: str
+    pub following: bool
+    pub refreshing: bool
+    pub problem: str
+}
+@derive(sql.Row, std.Json, Eq, Show) pub struct AlbumRow {
+    pub id: u64
+    pub artist: u64
+    pub mbid: Option<str>
+    pub title: str
+    pub kind: str
+    pub released: str
+    pub wanted: bool
+    pub tracks: u64
+    pub individual: u64
+    pub reported: u64
+    pub expected: u64
+    pub said: str
+    pub due: u64
+}
+pub struct MusicPage { pub total: u64, pub artists: Vec<ArtistRow>, pub albums: Vec<AlbumRow>, pub songs: Vec<SongRow> }
+pub const MUSIC_PAGE_SIZE: u64 = 25
+
+/// Page by artist, keeping a discography together. A search for an album still shows who made it.
+pub fn music_page(words: str, show: str, artist: u64, page: u64, now: u64) -> MusicPage needs { native.Db } fails { native.DbError } {
+    let term = music_words(words)
+    let filter = match show {
+        "songs" => sql"0"
+        "wanted" => missing_album(now)
+        "upcoming" => sql"b.released > ${music_day(now)}"
+        "here" => sql"EXISTS(SELECT 1 FROM music_file WHERE album = b.id AND song IS NULL)"
+        _ => sql"1"
+    }
+    let song_filter = match show {
+        "wanted" => missing_song(now)
+        "upcoming" => sql"s.released > ${music_day(now)}"
+        "here" => song_here()
+        _ => sql"1"
+    }
+    let songs = sql"$song_filter AND (instr(a.words, $term) > 0 OR instr(s.words, $term) > 0 OR instr(s.version, $term) > 0)"
+    let albums = sql"$filter AND (instr(a.words, $term) > 0 OR instr(b.words, $term) > 0)"
+    let artists = sql"($artist = 0 OR a.id = $artist) AND (($show = 'all' AND instr(a.words, $term) > 0)
+        OR EXISTS(SELECT 1 FROM music_album b WHERE b.artist = a.id AND $albums)
+        OR EXISTS(SELECT 1 FROM music_song s WHERE s.artist = a.id AND $songs))"
+    native.read { mut tx =>
+        let total = tx.value<u64>(sql"SELECT count(*) FROM music_artist a WHERE $artists")?
+        let rows = tx.rows<ArtistRow>(sql"SELECT id, mbid, name, detail, follow_from <> '' AS following,
+            mbid IS NOT NULL AND refresh = 0 AS refreshing, problem FROM music_artist a WHERE $artists
+            ORDER BY a.words, a.id LIMIT $MUSIC_PAGE_SIZE OFFSET ${page * MUSIC_PAGE_SIZE}")?
+        let records: Vec<AlbumRow> = []
+        let tracks: Vec<SongRow> = []
+        if !rows.is_empty() {
+            let ids = rows.map({ r => r.id })
+            tracks = tx.rows<SongRow>(sql"SELECT s.id, s.artist, s.album, coalesce(b.title, '') AS album_title, s.mbid, s.title,
+                s.detail, s.length_ms, s.released, s.wanted, ${song_here()} AS here, s.said, s.due
+                FROM music_artist a JOIN music_song s ON s.artist = a.id LEFT JOIN music_album b ON b.id = s.album
+                WHERE a.id IN ${sql.list(ids)} AND $songs ORDER BY s.words, s.id")?
+            records = tx.rows<AlbumRow>(sql"SELECT b.id, b.artist, b.mbid, b.title, b.kind, b.released, ${album_wanted()} AS wanted,
+                (SELECT count(*) FROM music_file f WHERE f.album = b.id) AS tracks,
+                (SELECT count(*) FROM music_file f WHERE f.album = b.id AND f.song IS NOT NULL) AS individual,
+                b.reported, b.expected, b.said, b.due
+                FROM music_artist a JOIN music_album b ON a.id = b.artist WHERE a.id IN ${sql.list(ids)} AND $albums
+                ORDER BY b.released DESC, b.words, b.id")?
+        }
+        MusicPage { total, artists: rows, albums: records, songs: tracks }
+    }?
+}
+
+priv fn music_words(name: str) -> str {
+    let words = core.plain_words(name)
+    if words == "" { std.text.lower(name.trim()) } else { words }
+}
+/// A catalogue id is authoritative. Only claim a folder by spelling when there is just one possible match.
+priv fn artist_in(mut tx: native.Tx, a: arrtery.Artist) -> u64 needs { native.Db } fails { native.DbError } {
+    if a.mbid != "" && tx.column<u64>(sql"SELECT id FROM music_artist WHERE mbid = ${a.mbid}")?.get_cloned(0) is .Some(id) { return id }
+    let words = music_words(a.name)
+    let names = tx.column<u64>(sql"SELECT id FROM music_artist WHERE words = $words ORDER BY mbid IS NOT NULL LIMIT 2")?
+    if names.len() == 1 && a.mbid == "" { return names[0] }
+    if !names.is_empty() && tx.value<bool>(sql"SELECT mbid IS NULL FROM music_artist WHERE id = ${names[0]}")? {
+        if a.mbid == "" { return names[0] }
+        if names.len() == 1 {
+            tx.run(sql"UPDATE music_artist SET mbid = ${a.mbid}, name = ${a.name}, detail = ${a.detail} WHERE id = ${names[0]}")?
+            return names[0]
+        }
+    }
+    tx.value<u64>(sql"INSERT INTO music_artist(mbid, name, detail, words) VALUES (nullif(${a.mbid}, ''), ${a.name}, ${a.detail}, $words) RETURNING id")?
+}
+
+priv fn album_in(mut tx: native.Tx, artist: u64, b: arrtery.Album) -> u64 needs { native.Db } fails { native.DbError } {
+    let words = music_words(b.title)
+    if b.mbid != "" && tx.column<u64>(sql"SELECT id FROM music_album WHERE mbid = ${b.mbid}")?.get_cloned(0) is .Some(id) {
+        tx.run(sql"UPDATE music_album SET released = coalesce(nullif(${b.released}, ''), released), title = ${b.title}, words = $words, kind = ${b.kind} WHERE id = $id AND artist = $artist")?
+        return id
+    }
+    let names = tx.column<u64>(sql"SELECT id FROM music_album WHERE artist = $artist AND words = $words
+        AND (${b.released} = '' OR released = '' OR substr(released, 1, 4) = substr(${b.released}, 1, 4)) ORDER BY mbid IS NOT NULL LIMIT 2")?
+    if names.len() == 1 && b.mbid == "" { return names[0] }
+    if !names.is_empty() && tx.value<bool>(sql"SELECT mbid IS NULL FROM music_album WHERE id = ${names[0]}")? {
+        if b.mbid == "" { return names[0] }
+        if names.len() == 1 {
+            tx.run(sql"UPDATE music_album SET mbid = ${b.mbid}, title = ${b.title}, kind = ${b.kind}, released = ${b.released} WHERE id = ${names[0]}")?
+            return names[0]
+        }
+    }
+    tx.value<u64>(sql"INSERT INTO music_album(artist, mbid, title, words, kind, released)
+        VALUES ($artist, nullif(${b.mbid}, ''), ${b.title}, $words, ${b.kind}, ${b.released}) RETURNING id")?
+}
+
+/// Asking for an individual album leaves the artist's follow choice alone.
+pub fn add_music(a: arrtery.Artist, album: Option<arrtery.Album>, follow: bool, now: u64) -> Option<u64> needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        if !music_on(mut tx)? { return .None }
+        let artist = artist_in(mut tx, a)?
+        if album is .Some(b) {
+            let id = album_in(mut tx, artist, b)?
+            tx.run(sql"UPDATE music_album SET wanted = 1, tries = 0, due = 0, said = '' WHERE id = $id AND reported = 0")?
+            return .Some(tx.value<u64>(sql"SELECT artist FROM music_album WHERE id = $id")?)
+        }
+        tx.run(sql"UPDATE music_artist SET refresh = 0, page = 0, problem = '', follow_from = CASE WHEN $follow AND follow_from = '' THEN ${music_day(now)} ELSE follow_from END WHERE id = $artist")?
+        .Some(artist)
+    }?
+}
+
+pub fn follow_artist(id: u64, follow: bool, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+    let day = if follow { music_day(now) } else { "" }
+    native.run(sql"UPDATE music_artist SET follow_from = CASE WHEN $follow AND follow_from <> '' THEN follow_from ELSE $day END,
+        refresh = 0, page = 0, problem = '' WHERE id = $id AND mbid IS NOT NULL AND EXISTS (SELECT 1 FROM music_settings WHERE enabled)")?.changed > 0
+}
+pub fn request_album(id: u64, wanted: bool) -> bool needs { native.Db } fails { native.DbError } {
+    native.run(sql"UPDATE music_album SET wanted = $wanted, said = '', tries = 0, due = 0, reported = CASE WHEN $wanted THEN 0 ELSE reported END
+        WHERE id = $id AND EXISTS (SELECT 1 FROM music_settings WHERE enabled)
+        AND NOT EXISTS (SELECT 1 FROM download WHERE album = $id AND stage <> 'closed')")?.changed > 0
+}
+/// Forgetting a collection never deletes audio. A later scan can still recognise its folders.
+pub fn forget_artist(id: u64) -> bool needs { native.Db } fails { native.DbError } {
+    native.run(sql"DELETE FROM music_artist WHERE id = $id AND EXISTS (SELECT 1 FROM music_settings WHERE enabled)
+        AND NOT EXISTS (SELECT 1 FROM download d JOIN music_album b ON b.id = d.album WHERE b.artist = $id AND d.stage <> 'closed')
+        AND NOT EXISTS (SELECT 1 FROM download d JOIN music_song s ON s.id = d.song LEFT JOIN music_album b ON b.id = s.album
+            WHERE (s.artist = $id OR b.artist = $id) AND d.stage <> 'closed')")?.changed > 0
+}
+
+@derive(sql.Row, Eq, Show) pub struct DueArtist { pub id: u64, pub mbid: str, pub page: u64 }
+pub fn artist_due(now: u64) -> Option<DueArtist> needs { native.Db } fails { native.DbError } {
+    native.first<DueArtist>(sql"SELECT id, mbid, page FROM music_artist WHERE mbid IS NOT NULL AND refresh <= $now
+        AND (follow_from <> '' OR refresh = 0 OR page <> 0 OR problem <> '') ORDER BY refresh, id LIMIT 1")?
+}
+pub fn discography(a: DueArtist, albums: Vec<arrtery.Album>, next: u64, problem: str, now: u64) needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        if !music_on(mut tx)? { return }
+        let refresh = if problem != "" { now + 3_600 } else if next != 0 { 0 } else { now + 86_400 }
+        if tx.run(sql"UPDATE music_artist SET refresh = $refresh, page = $next, problem = $problem
+            WHERE id = ${a.id} AND mbid = ${a.mbid} AND page = ${a.page}")?.changed == 0 { return }
+        for b in albums { let _ = album_in(mut tx, a.id, b)? }
+    }?
+}
