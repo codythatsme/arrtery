@@ -1,16 +1,47 @@
 # Installing arrtery
 
-arrtery is one program that you open in a browser. It runs on the machine your films and shows are on, or on one that sees them as a folder. Pick one of three ways. All of them end at the same page, where it asks you what it needs to know.
+> **Unreleased.** The installer and Docker image need the first published release. To install from source, run `./dev setup`, `./dev build` and `./install.sh --from out`.
 
-| | Take this when |
-|---|---|
-| [Docker](#docker) | your media server already runs in Docker, or your machine is a NAS |
-| [Linux, without Docker](#linux-without-docker) | you have a Linux machine and like things plain |
-| [A Mac](#a-mac) | your films hang on a Mac with Apple silicon |
+## Linux and macOS
 
-You need: some memory (about 200 MB with a large library, and up to 500 MB while it mends or unpacks something that it fetched itself), a folder with room for films, a site to search, and an account at a news server. With torrents, or when you have SABnzbd already, it is a program that downloads in place of that account. arrtery asks for all of it when it starts. For the names of films it also wants a key from TMDB, which is free and takes [an account there](https://www.themoviedb.org/settings/api). It brings nothing to watch.
+Run the [installer](../install.sh) on a machine that can access your media folders. It downloads the archive for your machine, verifies its checksum and installs the CLI, server and web app together.
 
-> Until the first release, build from source. Run `./dev setup` and `./dev build` to create the archive in `out/`, then install it with `./install.sh --from out`.
+- Linux on x86-64 or ARM64 with glibc 2.34+, libcurl and a systemd user session
+- macOS 15+ on Apple silicon, signed in to a desktop session
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh
+arrtery start
+```
+
+Open <http://localhost:4747> to [create your account](#the-first-time). You can close the terminal. The server listens only on this computer. To reach it from other devices, [set up HTTPS](https.md).
+
+The installer puts the executable in `~/.local/bin` and data lives in `~/.arrtery`. If needed, it adds `~/.local/bin` to PATH for new Bash, Zsh and Fish terminals. To use the current terminal immediately, run `~/.local/bin/arrtery start`. To leave shell files unchanged, pass `--no-modify-path` to the installer.
+
+You can also install and start in one command, even if the directory is missing from PATH.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh -s -- --start
+```
+
+### Startup and shutdown
+
+`arrtery start` registers a systemd user service on Linux or a LaunchAgent on macOS. Run it without sudo. Running the same command again leaves a running server alone. On macOS, grant access to the folders and drives you want arrtery to manage when prompted.
+
+- Check the service with `arrtery service status`.
+- Stop it and disable login startup with `arrtery service remove`. Your data and media stay in place.
+- To change startup options, remove the service and run `arrtery start` again with the new options. For example, `arrtery start --port 4848 --only-look` keeps [dry run](#beside-other-programs) on.
+- Without a login session, run `arrtery serve --address 127.0.0.1` in the foreground.
+
+### Headless Linux
+
+For a Linux server that should run at boot before anyone signs in, use a system service. If you already ran `arrtery start`, remove the login service first with `arrtery service remove`.
+
+```sh
+sudo ~/.local/bin/arrtery service install --address 127.0.0.1
+```
+
+Review the unit and confirm. It runs as the user who invoked sudo. Use `--user NAME` to choose another account with access to the media. To finish setup from another machine, use an SSH tunnel or [HTTPS proxy](https.md).
 
 ## Docker
 
@@ -48,45 +79,9 @@ docker compose up -d
 
 **A newer version:** `docker compose pull`, then `docker compose up -d`. [More about it](#a-newer-version).
 
-## Linux, without Docker
-
-It is built for any Linux with glibc 2.34 or newer: Debian 12, Ubuntu 22.04, Fedora, Arch and what is built on them. (Until the first release that is what it is made for, and not what somebody has seen.) Any 64-bit processor, a Raspberry Pi 3 included.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh
-~/.local/bin/arrtery serve
-```
-
-It puts the program into `~/.local/share/arrtery` and a link to it into `~/.local/bin`, and says so. [Read it first](../install.sh) if you like. Everything arrtery knows goes into `~/.arrtery`.
-
-When you like it, have it start by itself:
-
-```sh
-sudo ~/.local/bin/arrtery service install
-```
-
-That shows the unit for systemd that it would write, asks, and starts it. It runs as you and not as root, because it has to read and write your films. `--user NAME` takes somebody else. With [a proxy](https.md) in front, add `--address 127.0.0.1`, and only that machine can reach it.
-
-**A newer version:** *Update* in Settings, About. Or the first command again, then `sudo systemctl restart arrtery`. [More about it](#a-newer-version).
-
-## A Mac
-
-macOS 15 or newer, on Apple silicon.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh
-~/.local/bin/arrtery service install
-```
-
-- It runs while you are signed in. A Mac that nobody sits at should sign in by itself: System Settings, Users & Groups.
-- macOS asks once whether arrtery may look at a disk, a network folder or your Downloads. Say yes. Without it the folder looks empty, and arrtery takes the disk to be away.
-- When you download the archive with a browser instead, macOS keeps it from starting, because nobody has paid Apple to vouch for it. The command above does not have that trouble.
-
-**A newer version:** *Update* in Settings, About. Or the first command again, then `launchctl kickstart -k gui/$(id -u)/arrtery`. [More about it](#a-newer-version).
-
 ## The first time
 
-Open <http://localhost:4747>, or the address of the machine with `:4747` behind it, **within an hour** after it starts, and choose a name and a password. After that hour nobody can make it theirs, and it has to be started again.
+Open <http://localhost:4747> and choose a name and password within an hour of starting the server. If that window expires, restart the login service with `systemctl --user restart arrtery` on Linux or `launchctl kickstart -k gui/$(id -u)/arrtery` on macOS.
 
 At **Library folders**, choose a folder for films, TV shows or both. If you already use Sonarr, Radarr or Prowlarr, you can [import from them](import.md). Continue to your media server, search sites, downloaders, video quality and subtitles. You can skip connections and add them later in Settings.
 
@@ -116,7 +111,7 @@ To lock Dry run on, run `arrtery serve --only-look`. In Docker, set `ARRTERY_ONL
 
 ### Comparing a dry run
 
-On a Mac, `~/.local/bin/arrtery service install --address 127.0.0.1 --only-look` keeps the trial local and locks Dry run on at every start. Keep your other apps running. During setup, choose which titles to track and connect a search site and a downloader. [Imports](import.md) are snapshots. New requests made in another app after setup won’t automatically reach arrtery.
+For a local trial, run `arrtery start --only-look`. Keep your other apps running. Choose which titles to track and connect a search site and a downloader. [Imports](import.md) are snapshots. New requests made in another app after setup won’t automatically reach arrtery.
 
 Arrtery appends one JSON object per line to `dry-run.jsonl` in its data folder. To follow the default file, run `tail -f ~/.arrtery/dry-run.jsonl`. It contains private viewing and release choices. Restarts keep previous entries. A locked run stops at startup if it cannot append to the log. Later write errors appear in the server log.
 
@@ -153,17 +148,12 @@ Until step 3 both have connections open to the same account. If it allows only a
 
 ## Commands
 
-In Docker, put `docker exec arrtery` in front of each. Without Docker, `arrtery` is in `~/.local/bin`, or in `/usr/local/bin` when root installed it. A Mac does not look in the first of them, and Debian and Ubuntu do only after you sign in anew. So write `~/.local/bin/arrtery`, or have it found from now on, and open a new window:
-
-```sh
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc        # Linux, mostly: ~/.bashrc
-```
-
-`sudo` never looks there. Behind it, always write `~/.local/bin/arrtery`.
+In Docker, prefix commands with `docker exec arrtery`. If your terminal cannot find `arrtery`, use `~/.local/bin/arrtery`. A system-wide installation uses `/usr/local/bin/arrtery`.
 
 | | |
 |---|---|
 | `arrtery` | show help, even if no server is running |
+| `arrtery start` | start on localhost now and at login |
 | `arrtery serve` | start the server in the foreground |
 | `arrtery status --json` | check the target, sign-in, setup and dry run |
 | `arrtery login NAME` | sign in with a private terminal prompt |
@@ -172,7 +162,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc        # Linux, mostly: 
 | `arrtery backup` | copies everything it knows into one file: [backups](backup.md) |
 | `arrtery restore FILE --home DIR` | [restore a backup](backup.md#putting-one-back) |
 | `arrtery owner reset --out FILE` | [save a new password](backup.md#forgotten-passwords) in a private file |
-| `arrtery service install` | starts it with the machine. `status` and `remove` do what they say. On Linux: `sudo ~/.local/bin/arrtery service install` |
+| `arrtery service install` | configure a custom service, including startup at boot on Linux |
 | `arrtery version` | which one it is |
 
 Use the [CLI guide](cli.md) for authentication, remote servers, shell completion, and reviews. To drive a server from another machine, install the same executable there and use `arrtery status --server https://media.example`. No local service is required. In a container, `docker exec arrtery arrtery status --json` uses the same wrapper as the server. Its client files are in `/config/cli` and stay out of database backups.
@@ -192,7 +182,7 @@ The following flags belong to `arrtery serve`. Run `arrtery serve --help` for al
 ## When something is wrong
 
 1. `arrtery check`.
-2. Its log: `docker logs arrtery`, `journalctl -u arrtery`, or `~/Library/Logs/arrtery.log`. Whatever went wrong has `error:` in its line.
+2. Its log: `docker logs arrtery`, `journalctl --user -u arrtery` (system service: `journalctl -u arrtery`), or `~/Library/Logs/arrtery.log`. Whatever went wrong has `error:` in its line.
 3. When the app does not load, <http://localhost:4747/plain> signs in without it and says how everything is.
 4. When its database is damaged, it says so and does not start, and names the command that puts the newest [backup](backup.md#putting-one-back) back. Your films are not in there, and nothing happens to them.
 5. Settings, About has a line that says which arrtery you have. Put it into [an issue](https://github.com/codythatsme/arrtery/issues), along with what happened. There is nothing about you in it.
@@ -202,7 +192,7 @@ On some systems the very first line is `… no version information available (re
 ## Taking it away
 
 ```sh
-~/.local/bin/arrtery service remove     # Linux: sudo ~/.local/bin/arrtery service remove
+arrtery service remove     # for a system service use sudo ~/.local/bin/arrtery service remove
 curl -fsSL https://raw.githubusercontent.com/codythatsme/arrtery/main/install.sh | sh -s -- --remove
 rm -r ~/.arrtery                        # everything it knew, and your keys. Your films stay
 ```

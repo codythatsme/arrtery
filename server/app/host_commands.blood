@@ -7,17 +7,17 @@ fn supplied(c: console.Call, key: str, env: std.sys.EnvMap, variable: str) -> Op
 }
 
 fn host_flags(c: console.Call, env: std.sys.EnvMap) -> Flags fails { StartupError } {
-    let port = if c.has("port") { c.num("port").to_u16() } else if c.leaf.path is "serve" | "check" || c.leaf.path.starts_with("service ") {
+    let port = if c.has("port") { c.num("port").to_u16() } else if c.leaf.path is "start" | "serve" | "check" || c.leaf.path.starts_with("service ") {
         std.num.parse_u16(env.get("ARRTERY_PORT") ?? "4747") ?? 0
     } else { 4747u16 }
     if port == 0 { fail StartupError { said: "Choose a port between 1 and 65535." } }
     let lock = std.text.lower(env.get("ARRTERY_ONLY_LOOK") ?? "false")
-    if !(lock is "true" | "1" | "false" | "0" | "") && (c.leaf.path == "serve" || c.leaf.path == "service install") {
+    if !(lock is "true" | "1" | "false" | "0" | "") && c.leaf.path is "start" | "serve" | "service install" {
         fail StartupError { said: "Set ARRTERY_ONLY_LOOK to true or false." }
     }
     Flags {
         home: supplied(c, "home", env, "ARRTERY_HOME"), port
-        address: supplied(c, "address", env, "ARRTERY_ADDRESS")
+        address: if c.leaf.path == "start" { .Some("127.0.0.1") } else { supplied(c, "address", env, "ARRTERY_ADDRESS") }
         media: supplied(c, "media", env, "ARRTERY_MEDIA")
         web: supplied(c, "web", env, "ARRTERY_WEB")
         only_look: c.on("only-look") || lock is "true" | "1"
@@ -119,6 +119,10 @@ fn local_command(c: console.Call, env: std.sys.EnvMap, development: bool, mut ct
                 let name = reset_owner(home, value, c.on("end-keys"), if development { LIGHT_COST } else { COST })?
                 LocalResult { data:console.object([("home",console.string(home)),("owner",console.string(name)),
                     ("revoke_keys",console.boolean(c.on("end-keys"))),("password_file",c.get("out"))]) }
+            }
+            "start" => {
+                let result = start_at_login(service, settle(flags, development, myself(), env)?, env)?
+                LocalResult { data:console.json(result) }
             }
             "service install" | "service remove" => {
                 let install = path == "service install"
