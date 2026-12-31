@@ -89,9 +89,12 @@ test "arrtery dies at the very request that was chosen" { provide { TestEnv.Set 
     for (when, heard) in [("before", 0i64), ("after", 200), ("sent", 200)] {
         Server.die_when("tvmaze", "singlesearch", when, 1)
         let had = asked("tvmaze", "").len()
-        // The first is let through.
-        ask_outside(SHOW, "{}")
-        let first = eventually("the first to be answered", 20) { => answered_since(had) }
+        // Distinguish this answer from the last one even in the same second.
+        let url = "${SHOW}&phase=$when"
+        ask_outside(url, "{}")
+        let first = answer_from(url)
+        assert first.num("status") == 200
+        assert asked("tvmaze", "").len() == had + 1
         assert Server.alive()
         // It may be gone before it has answered this one.
         let _ = me().begin("POST", "/dev/ask", "{url: ${quoted(SHOW)}}")
@@ -105,10 +108,6 @@ test "arrtery dies at the very request that was chosen" { provide { TestEnv.Set 
         if when != "sent" { assert get("/dev/asked") == first }
     }
 } }
-/// What was written down, once so many more were asked than that and it is known.
-fn answered_since(had: u64) -> Json needs { Effects } {
-    if asked("tvmaze", "").len() == had + 1 && get("/dev/asked").num("at") >= mock_now() - 5 { get("/dev/asked") } else { .Null }
-}
 
 test "a string ends arrtery at a place in its code, and then it goes on" { provide { TestEnv.Set } {
     fetching()
@@ -119,6 +118,13 @@ test "a string ends arrtery at a place in its code, and then it goes on" { provi
     assert !Server.passed().contains("after download.held")
     Server.start()
     let _ = eventually("the download to be held", 30) { => Server.passed().contains("after download.held") }
+} }
+
+test "a test keeps its port while its server is stopped" { provide { TestEnv.Set } {
+    // The same process number makes both tests try the same port first.
+    let first = Server.port()
+    let other = provide { TestEnv.Bare } { Server.port() }
+    assert first != other
 } }
 
 test "a program on the server's port is noticed, and so is a server that does not start" { provide { TestEnv.Set } {

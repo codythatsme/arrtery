@@ -4,12 +4,12 @@
 namespace tests
 
 /// The beginning of a film: 179,204 bytes.
-const FILM_HEAD: str = "import json, zlib\nfrom mock import archives\nFILM = b'\\x1aE\\xdf\\xa3' + bytes(range(256)) * 700\n"
+const FILM_HEAD: str = "import * as archives from './archives.ts'\nconst bytes=n=>Buffer.from(Array.from({length:n},(_,i)=>i))\nconst FILM=Buffer.concat([Buffer.from('1a45dfa3','hex'),bytes(256*700)])\n"
 fn of_archives(lines: str) -> Json needs { Effects } { json(mock_inside("$FILM_HEAD$lines")) }
 
 test "the checksum of so many noughts is right without going through them" { provide { TestEnv.Set } {
     let long = [0u64, 1, 7, 4096, 1_000_003]
-    let said = of_archives("print(json.dumps([archives.crc_of_noughts(n, zlib.crc32(b'abc')) for n in (0, 1, 7, 4096, 1000003)]))")
+    let said = of_archives("console.log(JSON.stringify([0,1,7,4096,1000003].map(n=>archives.crc_of_noughts(n,crc32('abc')))))")
     for i in 0..long.len() {
         let should = std.hash.crc32_from(std.hash.crc32(std.bytes.of_str("abc")), std.bytes.of_str("\0".repeat(long[i])))
         if said.num("$i") != should.to_i64() { wrong("abc and ${long[i]} noughts have the checksum ${said.num("$i")}, not $should") }
@@ -19,22 +19,25 @@ test "the checksum of so many noughts is right without going through them" { pro
 test "the lock on its archives is the AES of the standard" { provide { TestEnv.Set } {
     // The examples in appendix C of FIPS 197: this key, as long as it says, and one block.
     let said = of_archives(r#"
-plain = bytes.fromhex("00112233445566778899aabbccddeeff")   # check: invented
-data, iv = bytes(range(256)) * 100, bytes(range(16))
-print(json.dumps({"128": archives._aes(bytes(range(16)), plain).hex(), "256": archives._aes(bytes(range(32)), plain).hex(),
-                  "same": archives.lock(bytes(range(32)), data, iv) == archives._aes(bytes(range(32)), data, iv)}))
+const plain=Buffer.from('00112233445566778899aabbccddeeff','hex') // check: invented
+const data=bytes(25600),key=bytes(32),iv=bytes(16)
+const expected=execFileSync('openssl',['enc','-aes-256-cbc','-nopad','-K',key.toString('hex'),'-iv',iv.toString('hex')],{input:data})
+console.log(JSON.stringify({128:archives.lock(bytes(16),plain).toString('hex'),256:archives.lock(key,plain).toString('hex'),
+    same:archives.lock(key,data,iv).equals(expected)}))
 "#)
     assert said.text("128") == "69c4e0d86a7b0430d8cdb78070b4c55a"   // check: invented
     assert said.text("256") == "8ea2b7ca516745bfeafc49904b496089"   // check: invented
-    // With openssl, where there is one, and by itself: not every machine has it, and the archives have to be the same.
+
     assert said.is("same")
 } }
 
 test "a film of eight gigabytes takes no room" { provide { TestEnv.Set } {
     let said = of_archives(r#"
-volumes = archives.rar5([("film.mkv", archives.Film(FILM, 8_000_000_000))], volume=50_000_000)
-print(json.dumps({"names": [n for n, _ in volumes][::160], "longest": max(len(r) for _, r in volumes), "all": sum(len(r) for _, r in volumes),
-                  "begins": volumes[0][1].read(0, 7).hex(), "film": volumes[0][1].read(0, 400).find(FILM[:64]), "further on": volumes[7][1].read(1_000_000, 16).hex()}))
+const volumes=archives.rar5([['film.mkv',new archives.Film(FILM,8_000_000_000)]],'post',50_000_000)
+const first=volumes[0][1]
+console.log(JSON.stringify({names:volumes.filter((_,i)=>i%160===0).map(([n])=>n),longest:Math.max(...volumes.map(([,r])=>r.length)),
+    all:volumes.reduce((sum,[,r])=>sum+r.length,0),begins:first.read(0,7).toString('hex'),film:first.read(0,400).indexOf(FILM.subarray(0,64)),
+    'further on':volumes[7][1].read(1_000_000,16).toString('hex')}))
 "#)
     assert said.at("names").whole() == json("[post.part001.rar, post.part161.rar]").whole()
     assert said.num("longest") <= 50_000_000
@@ -47,9 +50,8 @@ print(json.dumps({"names": [n for n, _ in volumes][::160], "longest": max(len(r)
 
 test "volumes have the names that RAR gives them" { provide { TestEnv.Set } {
     let said = of_archives(r#"
-files = [("film.mkv", FILM)]
-print(json.dumps({"old": [n for n, _ in archives.rar4(files, volume=70_000, old=True)], "new": [n for n, _ in archives.rar4(files, volume=70_000)],
-                  "many": archives._names("x", 103, True)[-3:]}))
+const names=old=>archives.rar4([['film.mkv',FILM]],'post',70000,'',{old}).map(([n])=>n)
+console.log(JSON.stringify({old:names(true),new:names(false),many:archives.names('x',103,true).slice(-3)}))
 "#)
     assert said.at("old").whole() == json("[post.rar, post.r00, post.r01]").whole()
     assert said.at("new").whole() == json("[post.part01.rar, post.part02.rar, post.part03.rar]").whole()
@@ -61,14 +63,16 @@ test "a reader of zips that is not ours opens the mock server's" { provide { Tes
     for _ in 0..700 { for b in 0u32..256 { film.push(b.to_u8()) } }
     let want = "a/film.mkv ${film.len()} ${std.hash.crc32(film.view_of())} | räksmörgås.txt 693 ${std.hash.crc32(std.bytes.of_str("Hello. ".repeat(99)))} | empty 0 0"
     let said = of_archives(r#"
-import io, zipfile
-files = [("a/film.mkv", FILM), ("räksmörgås.txt", b"Hello. " * 99), ("empty", b"")]
-out = {}
-for kind, how in {"packed": {}, "only stored": {"how": "store"}, "locked the old way": {"password": "lantern", "strength": 0}}.items():
-    with zipfile.ZipFile(io.BytesIO(bytes(archives.zipped(files, **how)[0][1]))) as z:
-        read = [(n, z.read(n, pwd=b"lantern")) for n in z.namelist()]
-    out[kind] = " | ".join("{} {} {}".format(n, len(data), zlib.crc32(data)) for n, data in read)
-print(json.dumps(out))
+const files=[['a/film.mkv',FILM],['räksmörgås.txt',Buffer.from('Hello. '.repeat(99))],['empty',Buffer.alloc(0)]]
+const file=folder+'/post.zip',out={}
+for(const [kind,password,options] of [['packed','',{}],['only stored','',{how:'store'}],['locked the old way','lantern',{strength:0}]]){
+    fs.writeFileSync(file,archives.zipped(files,'post',password,options)[0][1].read())
+    out[kind]=execFileSync('unzip',['-Z1',file],{encoding:'utf8'}).trim().split('\n').map(name=>{
+        const data=execFileSync('unzip',['-P','lantern','-p',file,name])
+        return [name,data.length,crc32(data)].join(' ')
+    }).join(' | ')
+}
+console.log(JSON.stringify(out))
 "#)
     for kind in ["packed", "only stored", "locked the old way"] {
         if said.text(kind) != want { wrong("a zip that is $kind has in it ${said.text(kind)}, not $want") }

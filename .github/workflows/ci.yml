@@ -42,6 +42,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-tags: ${{ matrix.os == 'macos-15' || matrix.suite == 'checks' || matrix.suite == 'build' }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
       - name: Toolchains and tools, by pinned version
         id: tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -50,7 +54,7 @@ jobs:
             ~/.blood
             ~/.cache/arrtery/tools
             ~/.cache/blood
-          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.py', 'workspace.blood') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.ts', 'workspace.blood') }}
       - name: Browser dependencies, by package-lock.json
         if: runner.os == 'macOS' || matrix.suite == 'build' || matrix.suite == 'checks'
         id: npm
@@ -88,7 +92,7 @@ jobs:
       - name: Prepare the app for end-to-end tests
         if: github.event_name == 'push' && matrix.suite == 'build'
         run: |
-          SOURCE_DATE_EPOCH=0 python3 tools/next_release.py
+          SOURCE_DATE_EPOCH=0 node tools/next_release.ts
           tar -cf out/build.tar out/arrtery out/arrtery-next out/next/built-from out/web
       - name: Prepare the release for end-to-end tests
         if: github.event_name == 'push' && matrix.suite == 'program'

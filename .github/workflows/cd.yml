@@ -23,6 +23,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: out/timings
@@ -31,7 +36,7 @@ jobs:
       - id: plan
         run: |
           mkdir -p out
-          suites=$(python3 tools/e2e.py --plan)
+          suites=$(node tools/e2e.ts --plan)
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
           echo "shards=$(cat out/shards.json)" >> "$GITHUB_OUTPUT"
 
@@ -51,13 +56,14 @@ jobs:
       BLOOD_NO_VERDICT_CACHE: '1'
     steps:
       - *checkout
+      - *node
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.blood
             ~/.cache/arrtery/tools
             ~/.cache/blood
-          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.py', 'workspace.blood') }}
+          key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.ts', 'workspace.blood') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
@@ -72,7 +78,7 @@ jobs:
       - name: System libraries
         if: runner.os == 'Linux'
         run: |
-          packages=$(python3 tools/fetch.py apt)
+          packages=$(node tools/fetch.ts apt)
           if [[ "$SUITE" == release ]]; then packages="$packages qemu-user"; fi
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends $packages
@@ -92,7 +98,7 @@ jobs:
           echo "$SHARDS" > out/shards.json
           if [[ "$SUITE" == release ]]; then
             tar -xf program.tar
-            python3 tools/pack.py
+            node tools/pack.ts
           fi
         id: unpack
       - run: ./dev verify "$SUITE"

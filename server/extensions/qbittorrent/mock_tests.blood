@@ -32,8 +32,8 @@ const EVENING: [str; 3] = ["--at", "2026-12-24T18:00:00Z", "--stopped"]
 
 test "what is finished is shared for as long as is fair, and then it goes, and only when nobody waits for it" {
     provide { std.sys.Host, native.C } {
-        let (python, base) = mock.open(EVENING.to_vec())?
-        defer python.abort()
+        let (worker, base) = mock.open(EVENING.to_vec())?
+        defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
             // As much is given back in ten days as was taken.
             mock.tell(base, "qbittorrent", "{\"seconds\": 6, \"days\": 10}")?
@@ -87,8 +87,8 @@ test "a site's rules go before the owner's setting to share little, and otherwis
         ("client", "5.0.4", "2", "-2/-2")
     ]
     provide { std.sys.Host, native.C } {
-        let (python, base) = mock.open(EVENING.to_vec())?
-        defer python.abort()
+        let (worker, base) = mock.open(EVENING.to_vec())?
+        defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
             for (seeding, version, site, limits) in cases {
                 mock.tell(base, "qbittorrent", "{\"seconds\": 6, \"version\": \"$version\", \"forget\": 1}")?
@@ -113,8 +113,8 @@ fn limit_in(t: std.json.DocNode, key: str) -> str { std.text.trim_end(arrtery.te
 
 test "of a season only what is needed is fetched, and two downloads for one torrent share it" {
     provide { std.sys.Host, native.C } {
-        let (python, base) = mock.open(EVENING.to_vec())?
-        defer python.abort()
+        let (worker, base) = mock.open(EVENING.to_vec())?
+        defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
             mock.tell(base, "qbittorrent", "{\"seconds\": 80}")?
             for site in ["1", "2"] { provide { Qbittorrent(config_for(base)) } {
@@ -146,8 +146,8 @@ test "of a season only what is needed is fetched, and two downloads for one torr
 }
 test "a person's own torrent stays as it is, also when a download asks for the same" {
     provide { std.sys.Host, native.C } {
-        let (python, base) = mock.open(EVENING.to_vec())?
-        defer python.abort()
+        let (worker, base) = mock.open(EVENING.to_vec())?
+        defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
             mock.tell(base, "qbittorrent", "{\"seconds\": 6}")?
             let o = download(base, "k3-1", "1", "film")?
@@ -180,8 +180,8 @@ test "a person's own torrent stays as it is, also when a download asks for the s
 }
 test "what a magnet link leads to is looked at before all of it is fetched" {
     provide { std.sys.Host, native.C } {
-        let (python, base) = mock.open(EVENING.to_vec())?
-        defer python.abort()
+        let (worker, base) = mock.open(EVENING.to_vec())?
+        defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
             mock.tell(base, "qbittorrent", "{\"seconds\": 600}")?
             // Packed files, and a clip that says it is the film.
@@ -202,8 +202,8 @@ test "what a magnet link leads to is looked at before all of it is fetched" {
 }
 test "whatever is in the way is said, and nothing in it is blamed on a torrent" {
     provide { std.sys.Host, native.C } {
-        let (python, base) = mock.open(EVENING.to_vec())?
-        defer python.abort()
+        let (worker, base) = mock.open(EVENING.to_vec())?
+        defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
             mock.tell(base, "qbittorrent", "{\"seconds\": 6, \"queueing_enabled\": true, \"max_active_downloads\": 1, \"temp_path_enabled\": true, \"start_paused_enabled\": true, \"torrent_stop_condition\": \"MetadataReceived\"}")?
             provide { Qbittorrent(config_for(base)) } {
@@ -248,8 +248,8 @@ fn cause(s: arrtery.State) -> str { match s { .Waiting { on } => "${on.cause}", 
 
 test "signing in: once, again when that is forgotten, and never five times with a wrong password" {
     provide { std.sys.Host, native.C } {
-        let (python, base) = mock.open(EVENING.to_vec())?
-        defer python.abort()
+        let (worker, base) = mock.open(EVENING.to_vec())?
+        defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
             for version in ["5.2.0", "4.6.7"] {
                 mock.tell(base, "qbittorrent", "{\"version\": \"$version\", \"open\": false}")?
@@ -277,8 +277,8 @@ test "signing in: once, again when that is forgotten, and never five times with 
 fn count(text: str, piece: str) -> u64 { text.split(piece).len() - 1 }
 test "while it is starting it does not list everything, and nobody takes that for gone" {
     provide { std.sys.Host, native.C } {
-        let (python, base) = mock.open(EVENING.to_vec())?
-        defer python.abort()
+        let (worker, base) = mock.open(EVENING.to_vec())?
+        defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
             mock.tell(base, "qbittorrent", "{\"seconds\": 6}")?
             provide { Qbittorrent(config_for(base)) } {

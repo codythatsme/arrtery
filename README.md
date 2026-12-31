@@ -67,7 +67,7 @@ A signed-in owner or a full-access key can inspect and edit settings. [Start her
 
 ## Try it without connecting anything
 
-You need Python 3.11 or newer and Node 22.18 or newer. `./dev setup` says what else is missing.
+You need Node 22.18 or newer, curl, OpenSSL, unzip and xz. `./dev setup` says what else is missing.
 
 ```sh
 ./dev setup     # installs the build tools and UI dependencies
@@ -85,4 +85,4 @@ You need Python 3.11 or newer and Node 22.18 or newer. `./dev setup` says what e
 | [Security](SECURITY.md) | [HTTP API](docs/api.md), for a screen on the wall or a home that dims the lights |
 | | [Writing an extension](docs/extensions.md) |
 
-Subtitles provided by [OpenSubtitles.com](https://opensubtitles.com). This product uses the TMDB API but is not endorsed or certified by TMDB. The server is written in [Blood](https://github.com/anomalyco/blood) and the app in TypeScript with [TanStack Start](https://tanstack.com/start) and React. arrtery is free, under the [MIT licence](LICENSE); [everything inside it](tools/licences.py) has its own, which comes along.
+Subtitles provided by [OpenSubtitles.com](https://opensubtitles.com). This product uses the TMDB API but is not endorsed or certified by TMDB. The server is written in [Blood](https://github.com/anomalyco/blood) and the app in TypeScript with [TanStack Start](https://tanstack.com/start) and React. arrtery is free, under the [MIT licence](LICENSE); [everything inside it](tools/licences.ts) has its own, which comes along.

@@ -75,9 +75,9 @@ Blood wants clang 16 or newer. On Debian 12 the package is `clang-16`; Ubuntu 22
 ## Tests
 
 ```sh
-blood test native                     # needs python3 and openssl for the website in site/
-server/native/kill/kill.py            # kills a writing process 40 times
-python3 server/native/vendor/check.py # is the SQLite here the published one
+blood test native                     # needs node and openssl for the website in site/
+node server/native/kill/kill.ts       # kills a writing process 40 times
+node server/native/vendor/check.ts   # is the SQLite here the published one
 ```
 
 On Linux `/dev/shm` serves as the second disk for the copying tests. On a Mac that test does nothing unless `ARRTERY_OTHER_DISK` names a folder on another disk; `disk_tests.blood` says how to make one.
