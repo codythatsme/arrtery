@@ -30,7 +30,7 @@ Blood lets only `main` and tests do this. A package that does it in a helper fun
 
 ## The database
 
-A query is `sql"…"` with its values in it, and a row is a struct with `@derive(sql.Row)`. Both come from Blood's [`pkg/sql`](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/sql), which is plain Blood. Its `sql.Db` service is not used: its errors carry no words, and cannot tell a full disk from a typing mistake.
+A query is `sql"…"` with its values in it, and a row is a struct with `@derive(sql.Row)`. Both come from Blood's [`pkg/sql`](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/sql), which is plain Blood. Its `sql.Db` service is not used: its errors carry no words, and cannot tell a full disk from a typing mistake.
 
 ```blood
 @derive(sql.Row) struct Film { id: i64, name: str, year: Option<u32> }

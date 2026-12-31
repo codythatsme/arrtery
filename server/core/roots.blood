@@ -117,10 +117,25 @@ fn is_alone(missing: u64, of: u64) -> bool { missing <= ALONE && missing < of }
 /// The files of one root that only the owner can say are gone, going by what the last scan wrote down.
 /// Yes: the records end, and the units are let go, for somebody who deletes ten files does not want them back.
 pub fn gone_for_good(root: str, believed: Vec<File>) -> Vec<FileId> {
-    let ours = believed.filter({ f => f.place.root == root })
-    let missing = ours.filter({ f => f.suspect() && !(f.units.len() > 0 && f.units.all({ u => ours.any({ x => !x.suspect() && x.units.contains(u) }) })) })
-    if is_alone(missing.len(), ours.len()) || !missing.any({ f => f.absent is .Some(a) && a.looks >= SURE_AFTER_LOOKS }) { return [] }
-    missing.map({ f => f.id })
+    let present: Set<UnitId> = Set.new()
+    let total: u64 = 0
+    for f in believed {
+        if f.place.root != root { continue }
+        total += 1
+        if !f.suspect() {
+            for u in f.units { let _ = present.insert(u) }
+        }
+    }
+    let missing: Vec<FileId> = []
+    let sure = false
+    for f in believed {
+        if f.place.root != root { continue }
+        let .Some(a) = f.absent else { continue }
+        if !f.units.is_empty() && f.units.all({ u => present.contains(u) }) { continue }
+        missing.push(f.id)
+        if a.looks >= SURE_AFTER_LOOKS { sure = true }
+    }
+    if is_alone(missing.len(), total) || !sure { [] } else { missing }
 }
 
 /// `had`: how many videos were in it, whatever they are.
