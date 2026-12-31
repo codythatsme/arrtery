@@ -27,6 +27,12 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.system == 'macos' && '["macos-15"]' || inputs.system == 'linux' && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15"]') }}
         suite: [checks, build, program, core, extensions, other]
+        # Group the same suites on two Macs. Additional Mac runners spend minutes in the queue.
+        exclude:
+          - {os: macos-15, suite: checks}
+          - {os: macos-15, suite: core}
+          - {os: macos-15, suite: extensions}
+          - {os: macos-15, suite: other}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -35,7 +41,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-tags: ${{ matrix.suite == 'checks' || matrix.suite == 'build' }}
+          fetch-tags: ${{ matrix.os == 'macos-15' || matrix.suite == 'checks' || matrix.suite == 'build' }}
       - name: Toolchains and tools, by pinned version
         id: tools
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -46,29 +52,43 @@ jobs:
             ~/.cache/blood
           key: tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/pins.py', 'workspace.blood') }}
       - name: Browser dependencies, by package-lock.json
-        if: matrix.suite == 'build' || matrix.suite == 'checks'
+        if: runner.os == 'macOS' || matrix.suite == 'build' || matrix.suite == 'checks'
         id: npm
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/package-lock.json') }}
           restore-keys: npm-${{ runner.os }}-${{ runner.arch }}-
+      - name: OpenSSL 3 for Ed25519 signatures
+        if: runner.os == 'macOS'
+        run: |
+          bin="$(brew --prefix openssl@3)/bin"
+          "$bin/openssl" version
+          echo "$bin" >> "$GITHUB_PATH"
       - name: Compiler and libcurl
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends clang libcurl4-openssl-dev
+          if ! command -v clang || ! test -f "/usr/include/$(gcc -dumpmachine)/curl/curl.h"; then
+            sudo apt-get update -q
+            sudo apt-get install -qy --no-install-recommends clang libcurl4-openssl-dev
+          fi
       - name: Install dependencies
         run: |
           ./dev setup blood packages
-          if [[ "$SUITE" == build || "$SUITE" == checks ]]; then ./dev setup ui; fi
-      - run: ./dev verify "$SUITE"
+          if [[ "$RUNNER_OS" == macOS || "$SUITE" == build || "$SUITE" == checks ]]; then ./dev setup ui; fi
+      - name: Verify
+        run: |
+          case "$RUNNER_OS-$SUITE" in
+            macOS-build) ./dev verify extensions build ;;
+            macOS-program) ./dev verify core other program checks ;;
+            *) ./dev verify "$SUITE" ;;
+          esac
 
       # Only CD on main needs the update fixture and build artifacts. Keep executable modes in the tar.
       - name: Prepare the app for end-to-end tests
         if: github.event_name == 'push' && matrix.suite == 'build'
         run: |
-          python3 tools/next_release.py
+          SOURCE_DATE_EPOCH=0 python3 tools/next_release.py
           tar -cf out/build.tar out/arrtery out/arrtery-next out/next/built-from out/web
       - name: Prepare the release for end-to-end tests
         if: github.event_name == 'push' && matrix.suite == 'program'
