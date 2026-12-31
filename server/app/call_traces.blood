@@ -97,6 +97,11 @@ pub fn WorkerClock.finish(mut w: WorkerClock, o: Operation, id: str, connection:
     }
     let duration = elapsed_ms(w.batch.began, end)
     let reason = if o.cause != "" { " · ${o.cause}" } else { "" }
+    if w.batch.calls.any({ c => c.status == .Some(429) }) { reason.push(" · HTTP 429") }
+    if o.until > now && o.until <= 9_223_372_036 {
+        let when = std.time.format_rfc3339(std.time.Timestamp { ns: o.until.to_i64() * 1_000_000_000 })
+        reason.push(" · retry after $when")
+    }
     let retry = if count == 1 { "" } else { " · attempt $count" }
     let event = store.Event {
         at: now, action: o.action.clone(), title: o.title, job: job.clone(), trace: id.clone(), duration_ms: .Some(duration)

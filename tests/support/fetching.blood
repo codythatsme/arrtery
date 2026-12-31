@@ -7,6 +7,7 @@ priv struct Household {
     priv seconds: u64 = 1
     /// What the mock server calls them: "newznab torznab", "sabnzbd qbittorrent".
     priv sites: str = "newznab"
+    priv site_settings: str = "{}"
     priv grabbers: str = "sabnzbd"
     /// Strings that stay pulled: see `Server.pull`.
     priv always: str = ""
@@ -22,7 +23,8 @@ priv fn start_fetching(h: Household) needs { Effects } {
     if h.always != "" { Server.inject(h.always.lines()) }
     Usenet.takes(h.seconds)
     let _ = choose_folders()
-    for s in "${h.sites} ${h.grabbers}".split(" ") { if s != "" { TestEnv.note("id $s", "${connect(s, "{}")}") } }
+    for s in h.sites.split(" ") { if s != "" { TestEnv.note("id $s", "${connect(s, h.site_settings)}") } }
+    for s in h.grabbers.split(" ") { if s != "" { TestEnv.note("id $s", "${connect(s, "{}")}") } }
 }
 /// The number of a connection that was there from the beginning.
 priv fn id_of(service: str) -> i64 needs { Effects } { std.num.parse_i64(TestEnv.noted("id $service")) ?? {

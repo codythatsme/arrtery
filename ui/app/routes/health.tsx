@@ -22,10 +22,29 @@ function Health() {
               <Section title="Connections">
                 {d.connections.map((c) => (
                   <Link key={c.id} to="/settings/connection/$id" params={{ id: String(c.id) }}>
-                    <Row spread>
-                      {c.name}
-                      {c.problem ? <Notice>{c.problem.said}</Notice> : <Muted>Connected</Muted>}
-                    </Row>
+                    <Stack gap="xs">
+                      <Row spread>
+                        {c.name}
+                        {c.problem ? (
+                          <Notice>{c.problem.said}</Notice>
+                        ) : (
+                          <Muted>
+                            {c.traffic?.search_mode === 'paused'
+                              ? 'Paused'
+                              : c.traffic?.search_mode === 'feed'
+                                ? 'New releases only'
+                                : 'Connected'}
+                          </Muted>
+                        )}
+                      </Row>
+                      {c.traffic && (
+                        <Muted>
+                          {c.traffic.hourly_used} of {c.traffic.hourly_limit} requests in the last hour ·{' '}
+                          {c.traffic.daily_used} of {c.traffic.daily_limit} in 24 hours
+                          {c.traffic.retry_at && ' · Retry after ' + date(c.traffic.retry_at)}
+                        </Muted>
+                      )}
+                    </Stack>
                   </Link>
                 ))}
                 {!d.connections.length && <Muted>No connections</Muted>}

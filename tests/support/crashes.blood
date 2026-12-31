@@ -144,10 +144,30 @@ priv fn let_an_hour_pass() needs { Effects } {
 }
 priv fn downloads_end_soon() needs { Effects } { let _ = expect_eventually_every(300, "the downloads to end", 5) { => downloads().len("now") == 0 } }
 
+/// Each movie is on just one of the two sites. A search while that site was
+/// paused can miss it. After recovery let one scheduled retry come due,
+/// without moving the clock during a transfer or forcing a fresh search.
+priv fn CrashRun.advance_retry(l: CrashRun) -> bool needs { Effects } {
+    if !l.torrents || l.deaths.is_empty() { return false }
+    let queue = downloads()
+    if queue.len("now") != 0 { return false }
+    let now = mock_now()
+    let due = now
+    for item in queue.all("next") {
+        if item.text("said") != "No releases found" || item.is_null("next_try") { continue }
+        let at = item.num("next_try")
+        if at > due && at <= now + 3_600 { due = at }
+    }
+    if due == now || get("/api/health").all("connections").any({ c => c.text("role") == "source" && !c.is_null("problem") }) { return false }
+    advance_clock("${due - now}s")
+    true
+}
+
 /// Until everything that was asked for is here. That somebody is left alone may be known only a moment after a start.
 pub fn CrashRun.arrives(l: CrashRun, secs: u64) needs { Effects } {
     let_an_hour_pass()
     let end = tick() + secs * slowly() * 1000
+    let advanced = false
     while !patiently({ => l.has_all() }) {
         if tick() > end {
             wrong("not here after $secs seconds${l.died_at()}:\n${std.text.join(l.missing(), "\n")}\n${downloads().encode()}\n${std.text.join(news(), "\n")}")
@@ -155,6 +175,7 @@ pub fn CrashRun.arrives(l: CrashRun, secs: u64) needs { Effects } {
         }
         rest(500)
         patiently({ => let_an_hour_pass() })
+        if !advanced { advanced = l.advance_retry() }
     }
 }
 
@@ -268,6 +289,7 @@ pub fn CrashRun.die(mut l: CrashRun, order: str, secs: u64) needs { Effects } {
     strings.push("die $order")
     Server.inject(strings)
     let (end, look) = (tick() + secs * slowly() * 1000, tick() + 5000)
+    let advanced = false
     while Server.alive() {
         if tick() > end {
             wrong("\"$order\" was not reached within $secs seconds${l.died_at()}.\n${downloads().encode()}\n${std.text.join(l.missing(), "\n")}")
@@ -279,6 +301,7 @@ pub fn CrashRun.die(mut l: CrashRun, order: str, secs: u64) needs { Effects } {
         if tick() > look {
             look = tick() + 5000
             let_an_hour_pass()
+            if !advanced { advanced = l.advance_retry() }
         }
         TestEnv.note("patient", "")
         rest(250)

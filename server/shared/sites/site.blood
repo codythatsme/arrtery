@@ -2,7 +2,17 @@
 namespace sites
 
 /// Where the site is, and what must never be said aloud. `of`: what it is, as "a Newznab site".
-pub struct Site { pub api: str, pub key: str, pub host: str, pub of: str }
+pub struct Site { pub api: str, pub key: str, pub host: str, pub of: str, pub limits: arrtery.SiteLimits = arrtery.SiteLimits {}, pub connection: u64 = 0 }
+
+/// The CLI and the web form describe the same limits for both protocols.
+pub fn fields(address: arrtery.Setting, key: arrtery.Setting) -> Vec<arrtery.Setting> {
+    [
+        address.clone(), key.clone(),
+        arrtery.Setting { key: "search_mode", label: "Searches", input: arrtery.choice([("all", "Feed and searches"), ("feed", "New releases only"), ("paused", "Paused")]), help: "New releases only reads the feed without title searches. Paused keeps the key and sends nothing." },
+        arrtery.Setting { key: "hourly_limit", label: "Requests per hour", input: .Number, help: "At most ${arrtery.QUERIES_PER_HOUR} by default. Counts requests to this host, including feed pages and tests." },
+        arrtery.Setting { key: "daily_limit", label: "Requests per day", input: .Number, help: "At most ${arrtery.QUERIES_PER_DAY} in a rolling 24 hours by default. Leave room for other apps using this account." },
+    ]
+}
 
 /// People paste what their site shows them: with "/api" and without, with a "?" and a key behind it. `usual`: what an
 /// address begins with when it does not say.
@@ -12,8 +22,19 @@ pub fn Site.of(config: arrtery.PartConfig, what: str, usual: str) -> Site {
     if address.is_empty() { return Site { api: "", key, host: "", of: what.clone() } }
     if !address.contains("://") { address = "$usual://$address" }
     while address.ends_with("/") { address = address[0..address.len() - 1].clone() }
-    let host = address.split("://")[1].split("/")[0].split("@")
-    Site { api: if address.ends_with("/api") { address } else { "$address/api" }, key, host: host[host.len() - 1].clone(), of: what.clone() }
+    let host = authority(address)
+    Site { api: if address.ends_with("/api") { address } else { "$address/api" }, key, host, of: what.clone(), limits: arrtery.site_limits(config.settings), connection: std.num.parse_u64(config.who) ?? 0 }
+}
+
+/// The address can also have a path, a query, and credentials for a proxy.
+pub fn authority(address: str) -> str {
+    let bits = address.trim().split("?")[0].split("#")[0].split("://")
+    let host = bits[bits.len() - 1].split("/")[0].split("@")
+    host[host.len() - 1].clone()
+}
+
+pub fn Site.request(s: Site) -> arrtery.SiteRequest {
+    arrtery.SiteRequest { host: s.host.clone(), limits: s.limits, connection: s.connection }
 }
 
 /// What an extension makes of one thing in a list. `.None`: it is of no use.
@@ -25,6 +46,9 @@ pub struct Item {
 
 /// What is new, or whatever fits. `read` says what one thing in a list is.
 pub fn find(s: Site, memory: std.sync.Mutex<Memory>, query: arrtery.Query, after: str, read: Raw -> Option<Item>) -> arrtery.Page needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+    if s.limits.mode == .Paused || (s.limits.mode == .Feed && query.want != .Newest) {
+        fail arrtery.Problem { cause: .Paused, said: "Title searches are paused for this site." }
+    }
     let c = caps_of(s, memory)?
     if query.want == .Newest { newest(s, memory, c, after, read)? } else { search(s, memory, c, query, after, read)? }
 }

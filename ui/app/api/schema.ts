@@ -349,12 +349,23 @@ export const Address = z.object({
 })
 export type Address = z.infer<typeof Address>
 
+export const SiteTraffic = z.object({
+  search_mode: z.enum(['all', 'feed', 'paused']),
+  hourly_used: z.number(),
+  hourly_limit: z.number(),
+  daily_used: z.number(),
+  daily_limit: z.number(),
+  retry_at: z.number().nullable(),
+  provider_limited: z.boolean(),
+})
+
 export const HealthOf = z.object({
   id: z.number(),
   part: z.string(),
   name: z.string(),
   role: Role,
   problem: Problem.nullable(),
+  traffic: SiteTraffic.nullable(),
 })
 export type HealthOf = z.infer<typeof HealthOf>
 

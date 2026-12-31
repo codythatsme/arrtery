@@ -19,13 +19,14 @@ priv shareable service CrashGuard {
 
 @derive(Copy, Eq, Show) priv struct CrashRecord { priv id: u64, priv asked: Option<u64> = .None, priv failed: u32 = 0 }
 
-/// Programs at home are asked every minute, because it costs nobody anything. A site counts every question, so it is
-/// asked once after a start and then only while something is wrong.
+/// Programs at home are asked every minute. A search site counts every question, so its feed checks
+/// a healthy connection and only a problem calls for another probe.
 priv fn is_due(m: CrashRecord, role: arrtery.Role, problem: Option<arrtery.Problem>, now: u64, today: u64) -> bool {
+    // A restart or a saved edit must not shorten a site's requested wait.
+    if problem is .Some(p) && p.until > today { return false }
     let .Some(at) = m.asked else { return true }
     let at_home = role is .Downloader || role is .MediaServer
     let .Some(s) = problem else { return at_home && now >= at + 60 }
-    if s.until > today { return false }
     // Asking with a wrong password again and again gets an account locked.
     if s.cause == .Login && !at_home { return now >= at + 21_600 }
     now >= at + std.num.min(30 << std.num.min(m.failed, 5).to_u64(), 900)
@@ -117,8 +118,9 @@ priv fn mind_all(home: str) needs { digest.C, CrashGuard, ChangeFeed, Now, nativ
     for c in all {
         let id = c.connection.id.n
         let .Some(part) = part_of(c.connection.part) else { continue }
-        // Those have a loop that knows better. And to try a messenger is to send a message.
-        if has_a_loop(part.role) || !CrashGuard.due(id, part.role, c.connection.problem, Now.running(), Now.seconds()) { continue }
+        // The source worker uses its regular feed to check recovery and keeps its cached capabilities.
+        // Other services have their own loops too. Trying a messenger would send a message.
+        if part.role is .Source || has_a_loop(part.role) || !CrashGuard.due(id, part.role, c.connection.problem, Now.running(), Now.seconds()) { continue }
         if too_dangerous(id)? is .Some(s) {
             CrashGuard.asked(id, false, Now.running())
             if store.heard(id, c.settings, .Some(s.clone()), [], Now.seconds())? is .Some(_) {

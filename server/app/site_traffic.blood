@@ -1,0 +1,198 @@
+/// Every indexer request passes here, including extra pages, capability discovery and tests.
+/// Keep only the hostname and times. An address or a request can contain credentials.
+namespace app
+
+priv const SITE_INTERVAL_NS: u64 = 3_000_000_000
+priv const SITE_HOUR: u64 = 3_600
+priv const SITE_DAY: u64 = 86_400
+
+/// Loopback fixtures run downloads and crash recovery on an accelerated clock.
+/// Any build that can reach a real provider always uses the full interval.
+priv fn site_interval(s: Settings) -> u64 {
+    if s.development && s.reach == .OnlyThisMachine && s.mock != "" && s.clock_file != "" { 100_000_000 } else { SITE_INTERVAL_NS }
+}
+
+/// The clock that cannot go backwards sets the pace. Only the HTTP call owns a turn.
+/// A slow site does not hold the mutex or prevent a different host from starting.
+priv struct SiteDoor {
+    priv host: str
+    priv busy: bool = false
+    priv pace: ratelimit.Limiter
+}
+
+priv fn take_site(mut doors: Vec<SiteDoor>, host: str, now: u64, interval: u64 = SITE_INTERVAL_NS) -> u64 {
+    if !doors.any({ d => d.host == host }) {
+        let pace = ratelimit.Limiter.new(ratelimit.Config.every(interval, 1) ?? ratelimit.Config.per_second(1, 1))
+        doors.push(SiteDoor { host: host.clone(), pace })
+    }
+    for d in mut doors {
+        if d.host != host { continue }
+        if d.busy { return 50_000_000 }
+        let ready = d.pace.check(now)
+        if !ready.is_allowed() { return ready.retry_after_ns() ?? interval }
+        d.busy = true
+        return 0
+    }
+    interval
+}
+
+priv fn leave_site(mut doors: Vec<SiteDoor>, host: str, now: u64) {
+    for d in mut doors {
+        if d.host == host {
+            d.busy = false
+            // Leave a full gap even after a slow response or a stalled write.
+            d.pace.reset()
+            let _ = d.pace.allow(now)
+            return
+        }
+    }
+}
+
+priv fn site_start() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() }
+priv fn site_doors() -> std.sync.Mutex<Vec<SiteDoor>> { std.sync.Mutex.new([]) }
+priv fn close_site_doors(move doors: std.sync.Mutex<Vec<SiteDoor>>) { let _ = std.sync.Mutex.into_inner(move doors) }
+
+/// The rolling counts and a provider's wait survive a restart. This is independent of the
+/// estimate of the account's remaining daily allowance, which a provider may not report.
+@derive(std.Json, Eq, Show) priv struct SiteUsage {
+    priv calls: Vec<u64> = []
+    priv limited: u64 = 0
+    priv strikes: u64 = 0
+    priv until: u64 = 0
+}
+
+priv fn site_host(authority: str) -> str {
+    let host = std.text.ascii_lower_str(authority.trim())
+    if host.starts_with("[") { return host.split("]")[0].clone() }
+    host = host.split(":")[0].clone()
+    while host.ends_with(".") { host = host[..host.len() - 1].clone() }
+    host
+}
+
+priv fn site_usage(host: str, now: u64) -> SiteUsage needs { native.Db } fails { native.DbError } {
+    let .Some(saved) = store.setting("site traffic $host")? else { return SiteUsage {} }
+    let traffic = std.json.decode<SiteUsage>(saved) catch { _ => fail native.DbError { why: .Damaged, said: "Cannot read search site request history." } }
+    traffic.calls.retain({ at => now.saturating_sub(at) < SITE_DAY })
+    traffic
+}
+
+priv fn site_ready_at(s: SiteUsage, limits: arrtery.SiteLimits) -> u64 {
+    let n = s.calls.len()
+    let next = s.until
+    if n >= limits.hourly { next = std.num.max(next, s.calls[n - limits.hourly].saturating_add(SITE_HOUR)) }
+    if n >= limits.daily { next = std.num.max(next, s.calls[n - limits.daily].saturating_add(SITE_DAY)) }
+    next
+}
+
+/// Allow a full gap after a quick restart. A few seconds of pacing are a wait in
+/// the caller's turn, never a reason to mark a healthy connection as offline.
+priv fn first_turn(host: str, began: u64, now: u64, interval: u64 = SITE_INTERVAL_NS) -> u64 needs { native.Db, Now } fails { native.DbError } {
+    let ready = began.saturating_add(interval)
+    if now >= ready { return 0 }
+    let wall = Now.seconds()
+    let usage = site_usage(host, wall)?
+    if usage.calls.any({ t => wall.saturating_sub(t) <= interval / 1_000_000_000 }) { ready } else { 0 }
+}
+
+priv fn record_limit(mut s: SiteUsage, now: u64, requested: u64) {
+    if now.saturating_sub(s.limited) >= SITE_DAY { s.strikes = 0 }
+    s.strikes = std.num.min(s.strikes + 1, 7)
+    s.limited = now
+    let minimum = std.num.min(SITE_DAY, 1_800u64 << (s.strikes - 1))
+    s.until = std.num.max(s.until, now.saturating_add(std.num.max(minimum, requested)))
+}
+
+priv fn save_usage(host: str, s: SiteUsage) needs { native.Db } fails { arrtery.Problem } {
+    store.set("site traffic $host", std.json.encode(s)) catch { e => fail e.problem() }
+}
+
+priv fn saved_host(c: store.SavedConnection) -> str {
+    site_host(sites.authority(c.settings.lookup("address") ?? ""))
+}
+
+/// Even a new test or a second connection cannot go past the strictest active limit on this host.
+priv fn shared_limits(host: str, limits: arrtery.SiteLimits, all: Vec<store.SavedConnection>) -> arrtery.SiteLimits {
+    let common = limits
+    for c in all {
+        if !is_source(c) || saved_host(c) != host { continue }
+        let other = arrtery.site_limits(c.settings)
+        if other.mode == .Paused { continue }
+        common.hourly = std.num.min(common.hourly, other.hourly)
+        common.daily = std.num.min(common.daily, other.daily)
+    }
+    common
+}
+
+/// Display usage separately from editable connection settings. An incoming feed page
+/// must not invalidate a pending edit or a preview.
+priv fn site_traffic(c: store.SavedConnection, all: Vec<store.SavedConnection>, now: u64) -> SiteTraffic needs { native.Db } fails { native.DbError } {
+    let host = saved_host(c)
+    let limits = shared_limits(host, arrtery.site_limits(c.settings), all)
+    let usage = site_usage(host, now)?
+    let next = site_ready_at(usage, limits)
+    SiteTraffic {
+        search_mode: match limits.mode { .All => "all", .Paused => "paused", .Feed => "feed" }
+        hourly_used: usage.calls.count({ at => now.saturating_sub(at) < SITE_HOUR }), hourly_limit: limits.hourly
+        daily_used: usage.calls.len(), daily_limit: limits.daily
+        retry_at: if next > now { .Some(next) } else { .None }, provider_limited: usage.until > now
+    }
+}
+
+priv fn metered_request(host: str, site: arrtery.SiteRequest, ask: arrtery.WebRequest) -> arrtery.WebResponse needs { arrtery.Web, native.Db, Now } fails { arrtery.Problem } {
+    if ask.wait_ms == 0 { fail arrtery.Problem { cause: .Turn, said: "Timed out waiting for the search site." } }
+    let all = store.connections() catch { e => fail e.problem() }
+    // The owner can pause, remove or reconfigure a connection while it waits for a turn.
+    if site.connection != 0 && !all.any({ c => c.connection.id.n == site.connection && is_source(c) && saved_host(c) == host && arrtery.site_limits(c.settings) == site.limits }) {
+        fail arrtery.Problem { cause: .Paused, said: "Search site settings changed while waiting." }
+    }
+    let limits = shared_limits(host, site.limits, all)
+    let now = Now.seconds()
+    let used = site_usage(host, now) catch { e => fail e.problem() }
+    let next = site_ready_at(used, limits)
+    if next > now {
+        let why = if used.until > now { "The site asked arrtery to wait" } else { "Search site request limit reached" }
+        fail arrtery.Problem { cause: .Offline, said: "$why. Requests will resume automatically.", until: next }
+    }
+    // Commit before sending. A timeout or a crash can still have cost the account a request.
+    let backwards = !used.calls.is_empty() && used.calls[used.calls.len() - 1] > now
+    used.calls.push(now)
+    if backwards { used.calls.sort() }
+    save_usage(host, used)?
+    let a = arrtery.Web.send(ask)?
+    let done = Now.seconds()
+    let wait = sites.rate_wait(a, done)
+    if wait > 0 {
+        record_limit(mut used, done, wait)
+        save_usage(host, used)?
+        a.limited_until = used.until
+    }
+    a
+}
+
+priv layer MeteredSites(interval: u64): arrtery.Web needs { arrtery.Web, std.sys.Clock, native.Db, Now, TaskSignals } {
+    let began: u64 = site_start()
+    let doors: std.sync.Mutex<Vec<SiteDoor>> = site_doors()
+    defer close_site_doors(move doors)
+    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse fails { arrtery.Problem } {
+        let .Some(site) = ask.site else { return arrtery.Web.send(ask)? }
+        let host = site_host(site.host)
+        if host.is_empty() { fail arrtery.Problem { cause: .Setup, said: "Missing search site host." } }
+        if site.limits.mode == .Paused { fail arrtery.Problem { cause: .Paused, said: "This search site is paused." } }
+        let start = std.sys.Clock.now()
+        let until = start.saturating_add(ask.wait_ms.saturating_mul(1_000_000))
+        let ready = first_turn(host, began, start, interval) catch { e => fail e.problem() }
+        loop {
+            if !TaskSignals.open() || std.tasks.scope_cancelled() { fail arrtery.Problem { cause: .Stopping, said: native.STOPPING } }
+            let now = std.sys.Clock.now()
+            if until.saturating_sub(now) < 1_000_000 { fail arrtery.Problem { cause: .Turn, said: "Timed out waiting for the search site." } }
+            let wait = if now < ready { ready - now } else { doors.with { mut all => take_site(mut all, host, now, interval) } }
+            if wait == 0 { break }
+            std.sys.Clock.sleep(std.time.nanos(std.num.min(100_000_000, std.num.min(wait, until - now))))
+        }
+        let left = until.saturating_sub(std.sys.Clock.now()) / 1_000_000
+        let result = try metered_request(host, site, arrtery.WebRequest { wait_ms: left, ..ask.clone() })
+        let done = std.sys.Clock.now()
+        doors.with { mut all => leave_site(mut all, host, done) }
+        match move result { .Ok(a) => a, .Err(s) => fail s }
+    }
+}

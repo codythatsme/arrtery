@@ -506,11 +506,13 @@ command('connections test', 'POST connections/try', 'Check a form before saving 
     text('choice', 'Server ID from connections poll'),
   ],
   one: ['part id'],
-  effect: 'Contacts the provider. A notifier sends a test message. Saves nothing.',
+  effect:
+    'Contacts the provider unless pausing a search site or changing only its search controls. A notifier sends a test message. Saves nothing.',
   read: 'connections',
   related: ['connections fields', 'connections show', 'connections add', 'connections set'],
   example: '--id 3 category=evenings',
-  notes: 'Use connections fields PART --json for live choices. Keep a stored secret by omitting it.',
+  notes:
+    'Use connections fields PART --json for live choices. Keep a stored secret by omitting it. For a shared indexer, check available quota first. Use search_mode=paused to stop requests, feed for new releases only or all for title searches too. Set hourly_limit and daily_limit to leave room for other apps.',
 })
 command('connections add', 'POST connections', 'Save a tested new connection', {
   ...connect,
@@ -921,6 +923,10 @@ command('news', 'GET news', 'Read recent activity, newest first', {
 })
 command('health', 'GET health', 'Inspect connection, storage and backup problems', {
   options: [control(flag('check', 'Exit 1 on any problem'))],
+  notes:
+    'For each search site, traffic shows the mode, requests reserved by this server in the last hour and 24 hours, effective limits and any retry time. Other apps can use more of the account. Reading health never spends quota.',
+  terms: 'search indexer quota rate limits traffic cooldown',
+  related: ['connections list', 'connections test'],
 })
 command('events', 'GET events', 'Follow changes and live sessions until interrupted', {
   options: [
@@ -956,6 +962,9 @@ machine('completion', 'Print a shell completion script or list possible next wor
 })
 machine('check', 'Inspect the local installation', {
   options: [home, port, flag('alive', 'Only check that the server responds')],
+  notes:
+    'A passing check does not establish library coverage. Inspect recognition show and questions list before declaring setup complete.',
+  related: ['health', 'recognition show', 'questions list'],
 })
 machine('backup', 'Make a local backup', {
   args: [text('dest', 'File or directory, default the configured backup folder')],

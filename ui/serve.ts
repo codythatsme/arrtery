@@ -289,7 +289,21 @@ export class MockServer {
       .filter(([k, f]) => present(f))
       .map(([k, f]) => ({ id: k, path: f.path, there: true, free_bytes: f.free_bytes, problem: null }))
     return {
-      connections: this.connected.map((c) => Object.fromEntries(kept.map((k) => [k, c[k]]))),
+      connections: this.connected.map((c) => ({
+        ...Object.fromEntries(kept.map((k) => [k, c[k]])),
+        traffic:
+          c.role === 'source'
+            ? {
+                search_mode: c.settings.search_mode || 'all',
+                hourly_limit: Number(c.settings.hourly_limit || 60),
+                daily_limit: Number(c.settings.daily_limit || 500),
+                hourly_used: 0,
+                daily_used: 0,
+                retry_at: null,
+                provider_limited: false,
+              }
+            : null,
+      })),
       roots,
       backups: Object.fromEntries(['last', 'problem'].map((k) => [k, this.backups[k]])),
     }
