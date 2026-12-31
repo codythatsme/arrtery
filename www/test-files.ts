@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { unzipSync } from 'fflate'
 import type { Manifest, Sample } from './benchmarks/measure.ts'
 
@@ -25,7 +25,15 @@ for (const run of samples) {
 }
 
 const domain = process.env.ARRTERY_WWW_DOMAIN
+const html = readFileSync('dist/index.html', 'utf8')
 if (domain) {
+  const canonical = 'https://' + domain + '/'
+  assert.ok(html.includes('<link rel="canonical" href="' + canonical + '">'))
+  const image = html.match(/<meta property="og:image" content="([^"]+)">/)?.[1]
+  assert.ok(image?.startsWith(canonical) && existsSync('dist' + new URL(image).pathname))
   const sitemap = readFileSync('dist/sitemap.xml', 'utf8')
-  assert.deepEqual(sitemap.match(/<loc>[^<]*<\/loc>/g), ['<loc>https://' + domain + '/</loc>'])
+  assert.deepEqual(sitemap.match(/<loc>[^<]*<\/loc>/g), ['<loc>' + canonical + '</loc>'])
+} else {
+  assert.ok(!html.includes('rel="canonical"'))
+  assert.ok(!existsSync('dist/sitemap.xml'))
 }
