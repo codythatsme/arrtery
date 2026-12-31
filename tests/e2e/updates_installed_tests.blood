@@ -57,7 +57,7 @@ test "an update replaces the program in place and keeps the household" { provide
     assert update_status().show("version | newest | failed | progress") == "${next_version()} | null | null | null"
     if before != 0 {
         let _ = eventually("the open files to close", 20) { => names_in(fds).len() <= before + 4 }
-        let _ = run_well(program(["python3", "-c", "import signal; masks = dict(l.split()[:2] for l in open('/proc/$pid/status') if l.startswith('Sig')); assert not int(masks['SigIgn:'], 16) & 1 << (signal.SIGTERM - 1)"], []))
+        let _ = run_well(program(["node", "-e", "const mask=require('node:fs').readFileSync('/proc/$pid/status','utf8').match(/^SigIgn:\\s+([0-9a-f]+)/m)[1]; if(BigInt('0x'+mask)&(1n<<14n))process.exit(1)"], []))
     }
     let kept = before_update()
     assert kept.len() == 1 && db_number_in(kept[0], sql"PRAGMA user_version") == 1
@@ -314,8 +314,8 @@ fn use_next() needs { Effects } { Server.is("${root()}/out/arrtery-next") }
 fn use_current() needs { Effects } { Server.is(TestEnv.noted("current program")) }
 /// SQL content rather than file bytes. SQLite updates its own statistics on startup.
 fn db_content(path: str) -> str needs { Effects } {
-    let script = "import hashlib, sqlite3, sys\nc = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)\nprint(c.execute('PRAGMA user_version').fetchone()[0], hashlib.sha256('\\n'.join(s for s in c.iterdump() if 'sqlite_stat1' not in s and 'sqlite_schema' not in s).encode()).hexdigest())"
-    run_well(program(["python3", "-c", script, path.clone()], [])).trim()
+    let script = "import {DatabaseSync} from 'node:sqlite'; import {createHash} from 'node:crypto'; import {written} from '${root()}/tools/freeze_schema.ts'; const db=new DatabaseSync(process.argv[1],{readOnly:true}); console.log(db.prepare('PRAGMA user_version').get().user_version,createHash('sha256').update(written(db,'\\0')).digest('hex'))"
+    run_well(program(["node", "--input-type=module", "-e", script, path.clone()], [])).trim()
 }
 
 test "a new release upgrades the database and an older program leaves it alone" { provide { TestEnv.Set } {

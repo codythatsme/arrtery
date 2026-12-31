@@ -20,7 +20,7 @@ const server = option('--server'),
 fs.mkdirSync(out, { recursive: true })
 const executablePath =
   process.env.ARRTERY_CHROME ||
-  execFileSync('python3', [path.join(ui, '../tools/fetch.py'), 'chrome'], { encoding: 'utf8' }).trim()
+  execFileSync('node', [path.join(ui, '../tools/fetch.ts'), 'chrome'], { encoding: 'utf8' }).trim()
 const browser = await chromium.launch({
   executablePath,
   args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'],
@@ -32,9 +32,9 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
   const processMock = server
     ? null
     : spawn(
-        'python3',
+        'node',
         [
-          path.join(ui, 'serve.py'),
+          path.join(ui, 'serve.ts'),
           '--web',
           web,
           ...(fresh ? ['--fresh'] : []),
@@ -341,8 +341,8 @@ const setupCard = (page) => page.locator('.step-slide:not([inert])')
 const expand = (page, label) => setupCard(page).locator('summary').filter({ hasText: label }).first().click()
 
 async function previewImport({ page, button, fill, see, loc }, app, extra) {
-  await loc('radio', 'Import').check()
-  await button('Import from ' + app)
+  await loc('radio', 'Import', setupCard(page)).check()
+  await button('Import from ' + app, setupCard(page))
   await see('Import from ' + app)
   assert.ok(await loc('button', 'Read preview').isDisabled())
   await fill('Server address', 'http://media.example')

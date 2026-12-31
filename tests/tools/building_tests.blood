@@ -1,19 +1,19 @@
-/// What ./dev setup and ui/build.py do on the way: libraries by the names of the system, and
+/// What ./dev setup and ui/build.ts do on the way: libraries by the names of the system, and
 /// the licences of all that goes in.
 namespace tests
 
-/// A few lines of Python that may import what is in tools/ and ui/. They hear `typed`.
+/// Run a module with the same inputs as the build.
 fn in_tools(lines: str, typed: str, around: [(str, str)]) -> Ran needs { Effects } {
     write_text("${folder()}/typed", typed)
-    let more = around.to_vec()
-    more.push(("PYTHONPATH", "${root()}/tools:${root()}/ui"))
-    run(program(["sh", "-c", "exec python3 -c \"$$0\" <\"$$1\"", lines.clone(), "${folder()}/typed"], more))
+    let c = program(["sh", "-c", "exec node --input-type=module -e \"$$0\" <\"$$1\"", lines.clone(), "${folder()}/typed"], around)
+    c.cwd = "${root()}/tools"
+    run(c)
 }
 
 test "the names of libraries follow the age of the system" { provide { TestEnv.Set } {
     begin_alone()
     for (release, new) in [("ID=ubuntu\nVERSION_ID=\"24.04\"", true), ("ID=ubuntu\nVERSION_ID=\"22.04\"", false), ("ID=debian\nVERSION_ID=\"12\"", false), ("ID=debian\nVERSION_ID=\"13\"", true), ("ID=linuxmint\nID_LIKE=ubuntu\nVERSION_ID=\"22\"", false), ("ID=debian", true)] {
-        let names = in_tools("import fetch\nprint(' '.join(fetch.apt_names('/dev/stdin')))", "$release\n", []).out.trim().split(" ")
+        let names = in_tools("import * as fetch from './fetch.ts'; console.log(fetch.aptNames('/dev/stdin').join(' '))", "$release\n", []).out.trim().split(" ")
         if names.contains("libasound2t64") != new || names.contains("libasound2") == new { wrong("for $release it says $names") }
     }
 } }
@@ -21,14 +21,14 @@ test "the names of libraries follow the age of the system" { provide { TestEnv.S
 test "what is missing is one line to copy" { provide { TestEnv.Set } {
     begin_alone()
     write_program("${folder()}/bin/dpkg-query", "#!/bin/sh\nfor p in \"$$@\"; do case $$p in libnss3|libgbm1|-*|*' '*) ;; *) echo \"$$p install ok installed\" ;; esac; done\necho 'libgbm1 deinstall ok config-files'\nexit 1\n")
-    let r = in_tools("import fetch, pins\nfetch.MACHINE = 'linux-x86_64'\nfetch.apt_names = lambda: pins.APT\nfetch.system()", "", [("PATH", "${folder()}/bin:${std.sys.Env.var("PATH") ?? ""}")])
+    let r = in_tools("import * as fetch from './fetch.ts'; import * as pins from './pins.ts'; fetch.system('linux-x86_64',pins.APT)", "", [("PATH", "${folder()}/bin:${std.sys.Env.var("PATH") ?? ""}")])
     assert r.code == 1
     assert r.err.contains("sudo apt-get install libnss3 libgbm1\n") || r.err.contains("sudo apt-get install libgbm1 libnss3\n")
 } }
 
 test "browser notices include each licence once and reject unknown or missing terms" { provide { TestEnv.Set } {
     begin_alone()
-    let code = "import sys,json,licences\nprint(list(licences.gathered(licences.bundled(json.load(sys.stdin)))))"
+    let code = "import fs from 'node:fs'; import * as licences from './licences.ts'; console.log(licences.gathered(licences.bundled(JSON.parse(fs.readFileSync(0,'utf8')))))"
     let report = json("[{name: kettle, version: '1', identifier: MIT, text: text1}, {name: cup, version: '2', identifier: MIT, text: text1}]").encode()
     let r = in_tools(code, report, [])
     if r.code != 0 { wrong(r.said()) }
@@ -41,9 +41,9 @@ test "browser notices include each licence once and reject unknown or missing te
 } }
 
 test "the real ones are all there" { provide { TestEnv.Set } {
-    let text = run_well(program(["python3", "${root()}/tools/licences.py"], []))
+    let text = run_well(program(["node", "${root()}/tools/licences.ts"], []))
     let small = std.text.lower(text)
-    let blood = read_text("${root()}/tools/pins.py").split("BLOOD = \"").get_cloned(1) ?? ""
+    let blood = read_text("${root()}/tools/pins.ts").split("BLOOD = \"").get_cloned(1) ?? ""
     for name in ["SQLite 3.", "libcurl", "Blood ${blood.split("\"").get_cloned(0) ?? "?"}", "Inter, the typeface", "@tanstack/react-router", "react-dom", "SIL OPEN FONT LICENSE", "UNICODE LICENSE V3", "libarchive distribution", "Marko Kreen", "Copyright (c) 2026 Anomaly"] {
         if !small.contains(std.text.lower(name)) { wrong("nothing is said of $name") }
     }

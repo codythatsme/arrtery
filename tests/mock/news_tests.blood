@@ -198,13 +198,14 @@ fn Posted.fetched_alone(p: Posted, all: bool = false) -> Vec<(str, Vec<u8>)> nee
 fn zip_opened(bytes: Vec<u8>) -> Json needs { Effects } {
     write("${folder()}/post.zip", bytes)
     json(mock_inside(r#"
-import hashlib, json, zipfile
-out = {}
-with zipfile.ZipFile(sys.argv[1] + "/post.zip") as z:
-    for n in z.namelist():
-        try: out[n] = hashlib.md5(z.read(n)).hexdigest()
-        except Exception as e: out[n] = type(e).__name__
-print(json.dumps(out))
+import {createHash} from 'node:crypto'
+const file=folder+'/post.zip'
+const out={}
+for(const name of execFileSync('unzip',['-Z1',file],{encoding:'utf8'}).trim().split('\n')){
+    const {stdout,status}=spawnSync('unzip',['-P','','-p',file,name],{maxBuffer:64000000})
+    out[name]=status===0?createHash('md5').update(stdout).digest('hex'):[81,82].includes(status)?'locked':'damaged'
+}
+console.log(JSON.stringify(out))
 "#))
 }
 const HARBR: str = "copperwing 1080p web-dl harbr"
@@ -344,7 +345,7 @@ test "the list, the site or nobody says the password of a post" { provide { Test
         let inside = zip_opened(p.fetched_alone()[0].1.clone())
         assert inside.names("").len() > 0
         // That is how the reader of zips says that it needs a password, or that it knows no way to use one.
-        if !inside.all("").all({ x => x.text("") is "RuntimeError" | "NotImplementedError" }) { wrong("with $change it should take a password to read this: ${inside.encode()}") }
+        if !inside.all("").all({ x => x.text("") == "locked" }) { wrong("with $change it should take a password to read this: ${inside.encode()}") }
     }
 } }
 
@@ -412,7 +413,7 @@ test "articles are damaged, and their checksum says so or does not" { provide { 
     let _ = mock_set("articles/${p.id}", "{fine: 1}")
     // What cannot be mended looks well until it is opened.
     let broken = zip_opened(news_post(HARBR, "{box: zip, trouble: damaged}").fetched_alone()[0].1.clone())
-    assert broken.all("").any({ x => x.text("") == "BadZipFile" })
+    assert broken.all("").any({ x => x.text("") == "damaged" })
 } }
 /// Each of them as the first server has it now.
 fn articles_of(ids: Vec<str>) -> Vec<Uncoded> needs { Effects } {

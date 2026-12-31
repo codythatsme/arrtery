@@ -105,8 +105,8 @@ fn Bench.look(b: Bench, mut m: Mind) -> () {
     m.now += 30
     let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move MemoryDownloads {}))
     provide { DownloadStore.Memory(pages), Crate.Shelf(b.lib) } {
-        provide { fakes.Fake(b.client) } { m.hands = tend(HANDS, m.me, m.now) }
-        provide { fake_seeder.Swarm(b.engine) } { m.lends = tend(LENDS, m.me, m.now) }
+        provide { fakes.Fake(b.client) } { m.hands = tend(HANDS, m.me, { => m.now }) }
+        provide { fake_seeder.Swarm(b.engine) } { m.lends = tend(LENDS, m.me, { => m.now }) }
     }
     m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move MemoryDownloads {}) }
     std.sync.Shared.release_mutex(move pages)
@@ -444,7 +444,7 @@ test "each time a download is handed over the book says so before, and that nobo
     provide { DownloadStore.Memory(pages), Crate.Shelf(b.lib), fakes.Fake(b.client) } { provide { Witness(pages, seen) } {
         std.sync.Shared.with_mutex(b.client) { mut c => c.full = true }
         // It takes nothing the first time, the second time, and the third. Between two tries there are two looks.
-        for i in 0u64..6 { let _ = tend(HANDS, m.me, m.now + 30 * i) }
+        for i in 0u64..6 { let _ = tend(HANDS, m.me, { => m.now + 30 * i }) }
     } }
     let all = std.sync.Shared.with_mutex(seen) { mut s => s.clone() }
     std.sync.Shared.release_mutex(move seen)
@@ -482,7 +482,7 @@ test "one single job that is gone was removed by somebody, unless the client was
         for _ in 0..5 {
             m.now += 30
             let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move MemoryDownloads {}))
-            provide { DownloadStore.Memory(pages), Crate.Shelf(b.lib), fakes.Fake(b.client) } { m.hands = tend(HANDS, m.me, m.now, if away { .Some(m.now) } else { .None }) }
+            provide { DownloadStore.Memory(pages), Crate.Shelf(b.lib), fakes.Fake(b.client) } { m.hands = tend(HANDS, m.me, { => m.now }, if away { .Some(m.now) } else { .None }) }
             m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move MemoryDownloads {}) }
             std.sync.Shared.release_mutex(move pages)
         }
@@ -514,7 +514,7 @@ test "what its client does not list for a while and then has lost was lost while
             }
             m.now += 15
             let pages = std.sync.Shared.new_mutex(std.mem.replace(mut m.pages, move MemoryDownloads {}))
-            provide { DownloadStore.Memory(pages), Crate.Shelf(b.lib), fakes.Fake(b.client) } { m.hands = tend(HANDS, m.me, m.now, .Some(came_back)) }
+            provide { DownloadStore.Memory(pages), Crate.Shelf(b.lib), fakes.Fake(b.client) } { m.hands = tend(HANDS, m.me, { => m.now }, .Some(came_back)) }
             m.pages = std.sync.Shared.with_mutex(pages) { mut p => std.mem.replace(mut p, move MemoryDownloads {}) }
             std.sync.Shared.release_mutex(move pages)
         }

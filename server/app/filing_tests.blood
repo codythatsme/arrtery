@@ -20,8 +20,8 @@ fn download_post(base: str, title: core.TitleId, units: Vec<core.UnitId>, name: 
 
 test "from the downloader to the library: a film and a season, moved from one disk to another and known for what is in them" {
     provide { std.sys.Host, native.C } {
-        let (python, base) = mock.open(["--at", "2026-12-24T18:00:00Z", "--stopped"])?
-        defer python.abort()
+        let (worker, base) = mock.open(["--at", "2026-12-24T18:00:00Z", "--stopped"])?
+        defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } {
             mock.tell(base, "sab", "{\"seconds\": 4}")?
             // Small ones: a Mac copies the files of the mock server by sharing their blocks, and Linux writes every byte of them.
@@ -50,7 +50,7 @@ test "from the downloader to the library: a film and a season, moved from one di
                 let config = arrtery.PartConfig { settings, home: "", roots: [arrtery.Root { id: "films", theirs: "$home/films" }, arrtery.Root { id: "tv", theirs: "$home/tv" }, arrtery.Root { id: arrtery.MACHINE, theirs: "/" }] }
                 provide { sabnzbd.Sabnzbd(config) } { provide { TracksDownloadFolder(1) } {
                     for _ in 0u64..60 {
-                        let r = core.tend(core.ConnectionId { n: 1 }, my_name(), Now.seconds())
+                        let r = core.tend(core.ConnectionId { n: 1 }, my_name(), { => Now.seconds() })
                         assert r.problem is .None && r.ours is .None
                         if core.DownloadStore.running(.None)?.is_empty() { break }
                         mock.tell(base, "clock", "{\"advance\": 3}")?
