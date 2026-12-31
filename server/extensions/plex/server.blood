@@ -148,13 +148,16 @@ fn read<T>(config: arrtery.PartConfig, path: str, more: Vec<arrtery.Pair>, f: |s
 }
 
 /// A long list, page by page. The whole of it or a failure: they say how many there are.
-fn pages<T>(config: arrtery.PartConfig, path: str, f: |std.json.DocNode| -> Option<T> from { f }) -> Vec<T> needs { arrtery.Web } fails { arrtery.Problem } {
+fn pages<T: std.Storable>(config: arrtery.PartConfig, path: str, f: |std.json.DocNode| -> Option<T> from { f }) -> Vec<T> needs { arrtery.Web } fails { arrtery.Problem } {
     let out: Vec<T> = []
     let start = 0u64
     loop {
         let got = 0u64
         let total = read(config, path, page(start, 200), { c => {
-            arrtery.each(c, "Metadata", { m => { got += 1; if f(m) is .Some(t) { out.push(t) } } })
+            arrtery.each(c, "Metadata", { m => {
+                got += 1
+                if move f(m) is .Some(t) { out.push(move t) }
+            } })
             arrtery.number(c, "totalSize")
         } })? ?? fail or_stranger(config, refusal(404, "Plex"))
         start += got

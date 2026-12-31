@@ -38,66 +38,66 @@ li .wrong{margin-top:6px}
 a{color:inherit}
 "
 
-fn page(status: u16, move inside: http.SafeHtml) -> http.Response {
-    let b = http.HtmlBuf.new()
-    b.raw("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>arrtery</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><style>")
-    b.raw(PLAIN_STYLE)
-    b.raw("</style></head><body><main>")
-    b.safe(inside)
-    b.raw("</main></body></html>\n")
+fn page(status: u16, move inside: html.Html) -> http.Response {
+    let b = html.Buffer.new()
+    b.raw_trusted("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>arrtery</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><style>")
+    b.raw_trusted(PLAIN_STYLE)
+    b.raw_trusted("</style></head><body><main>")
+    b.html(inside)
+    b.raw_trusted("</main></body></html>\n")
     http.Response.html(status, (move b).finish()).with_header("Cache-Control", "no-store").with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 }
 
 /// `wrong` is what did not work about signing in, and `name` what they typed.
 fn door_page(status: u16, setup: str, wrong: str, name: str) -> http.Response {
-    let b = http.HtmlBuf.new()
+    let b = html.Buffer.new()
     if setup == "owner" {
-        b.elem("h1", [], "Not set up")
-        b.raw("<p><a href=\"./\">Set up in the app</a></p>")
+        b.element("h1", [], "Not set up")
+        b.raw_trusted("<p><a href=\"./\">Set up in the app</a></p>")
         return page(status, (move b).finish())
     }
-    b.elem("h1", [], "Sign in")
-    b.raw("<form method=\"post\" action=\"plain\">")
+    b.element("h1", [], "Sign in")
+    b.raw_trusted("<form method=\"post\" action=\"plain\">")
     if wrong != "" {
         b.open("p", [("class", "wrong"), ("role", "alert")])
         b.text(wrong)
         b.close("p")
     }
-    b.raw("<label for=\"name\">Username</label>")
-    b.void_elem("input", [("id", "name"), ("name", "name"), ("value", name.clone()), ("autocomplete", "username"), ("autocapitalize", "none"), ("required", "")])
-    b.raw("<label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>")
-    b.raw("<button>Sign in</button></form>")
-    b.raw("<p class=\"soft\" style=\"margin-top:28px\"><small>Reset the password with arrtery owner reset --out new-password · Docker users can run docker exec -it arrtery arrtery owner reset --out /config/new-password</small></p>")
+    b.raw_trusted("<label for=\"name\">Username</label>")
+    b.void_element("input", [("id", "name"), ("name", "name"), ("value", name.clone()), ("autocomplete", "username"), ("autocapitalize", "none"), ("required", "")])
+    b.raw_trusted("<label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>")
+    b.raw_trusted("<button>Sign in</button></form>")
+    b.raw_trusted("<p class=\"soft\" style=\"margin-top:28px\"><small>Reset the password with arrtery owner reset --out new-password · Docker users can run docker exec -it arrtery arrtery owner reset --out /config/new-password</small></p>")
     page(status, (move b).finish())
 }
 
-fn line_of(mut b: http.HtmlBuf, name: str, second: str, problem: Option<ProblemSaid>) {
-    b.raw("<li>")
-    b.elem("b", [], name)
-    if second != "" { b.elem("small", [], second) }
-    if problem is .Some(s) { b.elem("div", [("class", "wrong")], s.said) }
-    b.raw("</li>")
+fn line_of(mut b: html.Buffer, name: str, second: str, problem: Option<ProblemSaid>) {
+    b.raw_trusted("<li>")
+    b.element("b", [], name)
+    if second != "" { b.element("small", [], second) }
+    if problem is .Some(s) { b.element("div", [("class", "wrong")], s.said) }
+    b.raw_trusted("</li>")
 }
 fn health_page(h: Health, build: BuildSaid, only: bool) -> http.Response {
-    let b = http.HtmlBuf.new()
+    let b = html.Buffer.new()
     let broken = h.connections.filter({ c => c.problem is .Some(_) }).len() + h.roots.filter({ r => r.problem is .Some(_) }).len() + (if h.backups.problem is .Some(_) { 1 } else { 0 })
-    b.elem("h1", [], match broken {
+    b.element("h1", [], match broken {
         0 => "All working"
         1 => "1 problem"
         n => "$n problems"
     })
-    if only { b.elem("p", [("class", "wrong")], DRY_RUN_TEXT) }
-    b.raw("<p class=\"soft\"><a href=\"./\">Open the app</a></p>")
-    b.raw("<h2>Folders</h2><ul>")
+    if only { b.element("p", [("class", "wrong")], DRY_RUN_TEXT) }
+    b.raw_trusted("<p class=\"soft\"><a href=\"./\">Open the app</a></p>")
+    b.raw_trusted("<h2>Folders</h2><ul>")
     for r in h.roots { line_of(mut b, if r.id == "tv" { "Shows" } else { "Films" }, if r.free_bytes is .Some(n) { "${r.path}, ${n / 1_000_000_000} GB free" } else { r.path.clone() }, r.problem) }
-    if h.roots.is_empty() { b.raw("<li>No library folders</li>") }
+    if h.roots.is_empty() { b.raw_trusted("<li>No library folders</li>") }
     line_of(mut b, "Backups", if h.backups.last is .Some(at) { day_text(at / 86_400) } else { "No backups yet" }, h.backups.problem)
-    b.raw("</ul><h2>Connections</h2><ul>")
-    if h.connections.is_empty() { b.raw("<li>No connections</li>") }
+    b.raw_trusted("</ul><h2>Connections</h2><ul>")
+    if h.connections.is_empty() { b.raw_trusted("<li>No connections</li>") }
     for c in h.connections { line_of(mut b, c.name, "", c.problem) }
-    b.raw("</ul><h2>About</h2>")
-    b.elem("p", [("class", "soft")], "arrtery $VERSION${if build.commit is .Some(c) { ", made from ${arrtery.cut(c, 0, 12)}" } else { "" }}. ${build.system}. ${build.parts}.")
-    b.raw("<form method=\"post\" action=\"plain\"><input type=\"hidden\" name=\"leave\" value=\"yes\"><button class=\"quiet\">Sign out</button></form>")
+    b.raw_trusted("</ul><h2>About</h2>")
+    b.element("p", [("class", "soft")], "arrtery $VERSION${if build.commit is .Some(c) { ", made from ${arrtery.cut(c, 0, 12)}" } else { "" }}. ${build.system}. ${build.parts}.")
+    b.raw_trusted("<form method=\"post\" action=\"plain\"><input type=\"hidden\" name=\"leave\" value=\"yes\"><button class=\"quiet\">Sign out</button></form>")
     page(200, (move b).finish())
 }
 
