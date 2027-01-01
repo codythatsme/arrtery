@@ -349,6 +349,9 @@ CREATE TABLE music_artist(
         problem TEXT NOT NULL DEFAULT ''
     ) STRICT;
 INSERT INTO "music_artist" VALUES(1,'59a82d01-4d8a-4d79-90c8-ac4bd5712ed8','Summer Parade','Dream pop duo from Geelong · Group · AU','summer parade','',1798863670,0,'');
+CREATE TABLE music_client(
+        key_id INTEGER PRIMARY KEY REFERENCES api_key(id) ON DELETE CASCADE
+    ) STRICT;
 CREATE TABLE music_file(
         path TEXT PRIMARY KEY,
         album INTEGER REFERENCES music_album(id) ON DELETE CASCADE,

@@ -818,6 +818,7 @@ export class Handler {
           made: integer(nowSeconds()),
           used: null,
           read_only: present(ask.read_only ?? null),
+          music_only: false,
         })
         return this.json({ ...example('key.json'), id: w.keys.at(-1).id, name: ask.name })
       }

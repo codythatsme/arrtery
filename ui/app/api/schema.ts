@@ -104,7 +104,7 @@ export const ServerState = z.object({
   setup: Step,
   signed_in: z.boolean(),
   music: z.boolean(),
-  access: z.enum(['anonymous', 'owner', 'full', 'read_only']),
+  access: z.enum(['anonymous', 'owner', 'full', 'read_only', 'music']),
   dry_run: z.boolean().nullable(),
   build: Build.nullable(),
 })
@@ -1082,6 +1082,7 @@ export const ApiKey = z.object({
   made: z.number(),
   used: z.number().nullable(),
   read_only: z.boolean(),
+  music_only: z.boolean(),
 })
 export type ApiKey = z.infer<typeof ApiKey>
 

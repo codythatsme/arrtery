@@ -1,0 +1,12 @@
+namespace app
+
+test "pending client codes are bounded and the oldest is forgotten first" {
+    provide { native.C, native.Db.Memory, digest.C, Now.At(1_000), Pairings.Kept } {
+        store.lay_out()?
+        assert store.set_music(true, "", "")?
+        for n in 0..=MAX_PAIRINGS { Pairings.begin(n.to_i64(), "ticket$n", mark_of("test$n"))? }
+        assert (try Pairings.check(0, "ticket0", false)) is .Err(ApiError { status: 410, .. })
+        assert Pairings.check(1, "ticket1", false)?.key_id.is_none()
+        assert Pairings.check(MAX_PAIRINGS.to_i64(), "ticket$MAX_PAIRINGS", false)?.key_id.is_none()
+    }
+}

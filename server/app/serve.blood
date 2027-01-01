@@ -2,7 +2,7 @@
 /// a worker; nothing that asks somebody else is done here at all (rule 8), or on the workers that everybody shares:
 /// see `lanes`.
 ///
-/// Every address asks who you are, except the three in `is_open`. A new one is safe without doing anything for it.
+/// Every address asks who you are, except those in `is_open`. A new one is safe without doing anything for it.
 namespace app
 
 // Numbers say which lane a request goes to: see `lanes`.
@@ -102,18 +102,24 @@ priv fn forged(req: http.Request) -> Option<http.Response> {
 
 /// What anybody may ask: how things stand, and to be let in. The app itself is no secret either, and a development
 /// build is a workbench.
-priv fn is_open(route: u32) -> bool { route == STATE || route == MAKE_OWNER || route == SIGN_IN || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
+priv fn is_open(route: u32) -> bool { route == STATE || route == PAIR_CLIENT || route == MAKE_OWNER || route == SIGN_IN || route >= FILES || route == DEV_ASK || route == DEV_ASKED || route == PLAIN || route == PLAIN_IN }
 
-priv layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost, imports: std.sync.Channel<ImportJob>): http.WorkerHandler needs { core.ReleaseMarks, digest.C, crypto.Crypto, Edits, RemovalGate, Imports, CallTraces, native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, CrashGuard, Outside, store.TitleSummaries, musicbrainz.Catalogue, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
+priv layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<dev_requests.Ask>, cost: HashCost, imports: std.sync.Channel<ImportJob>): http.WorkerHandler needs { core.ReleaseMarks, digest.C, crypto.Crypto, Edits, RemovalGate, Imports, CallTraces, native.Db, native.C, native.Disk, Now, ChangeFeed, Pages, LoginLimits, Roots, PendingSignIns, Pairings, CrashGuard, Outside, store.TitleSummaries, musicbrainz.Catalogue, Catalogues, Searches, LibrarySignals, LibraryProgressStore, Fetching, SubtitleOffers, ActiveStreams, UpdateJob, std.sys.Random, std.sys.Fs, std.sys.Stdio } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         try {
             let route = meta.route_id
-            // Whoever comes to sign in is not helped by an old cookie, and a file is the same for everybody.
-            let caller: Option<Caller> = if route == STATE || route == PLAIN || route == PLAIN_IN || !is_open(route) { let_in(req)? } else { .None }
+            // An old cookie is no help when signing in. An explicit bearer still has to
+            // stay within the client's six routes, even on a public endpoint.
+            let public = is_open(route) && !(route is STATE | PLAIN | PLAIN_IN)
+            let caller: Option<Caller> = if !public { let_in(req)? }
+                else if req.header("Authorization") is .Some(token) { by_key(token)? }
+                else { .None }
             if caller is .None && !is_open(route) { return .Reply(refuse(401, "signed_out", "Not signed in")) }
-            if caller is .Some(c) && c.read_only && !is_read_only(req) { return .Reply(refuse(403, "read_only", "This key is read-only")) }
+            if !public && caller is .Some(c) && c.read_only && !is_read_only(req) { return .Reply(refuse(403, "read_only", "This key is read-only")) }
+            let music_only = caller is .Some(c) && c.music_only
+            if music_only && !music_access(route, req.method()) { return .Reply(refuse(403, "music_only", "This key only has access to music.")) }
             let cookie = if caller is .Some(c) { c.cookie.clone() } else { "" }
-            let outside = caller is .Some(c) && c.read_only
+            let outside = !public && caller is .Some(c) && c.read_only
             if route == EVENTS && caller is .Some(c) { return listen(meta.conn_id, c, req)? }
             let op = operation_for(route)
             let target = if op.contains(":id") { req.param(0) ?? "" } else { "" }
@@ -156,7 +162,7 @@ priv layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<de
                     sign_in_answers(route, req, caller, cost)?
                         ?? settings_answers(route, req, here, caller is .Some(c) && c.session.is_some())?
                         ?? library_answers(route, req, here.home)?
-                        ?? music_answers(route, req, here.home)?
+                        ?? music_answers(route, req, here.home, music_only)?
                         ?? activity_answers(route, req)?
                         ?? people_answers(route, req)?
                         ?? totals_answers(route, req)?
@@ -178,6 +184,15 @@ priv layer ApiHandler(site: Site, here: ServerContext, asks: std.sync.Channel<de
             }
             no => .Reply(no.answer())
         }
+    }
+}
+
+/// Match the registered handler and method. New music actions are private until explicitly granted.
+priv fn music_access(route: u32, method: http.Method) -> bool {
+    match method {
+        .Get => route is STATE | MUSIC | MUSIC_FIND | MUSIC_TRACKS
+        .Post => route is ADD_SONG | ADD_ALBUM
+        _ => false
     }
 }
 

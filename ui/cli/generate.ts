@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { z } from 'zod'
 import { commands, common, type Entry, type Field } from './catalogue.ts'
-import { reads, writes, importChoice, type Read, type Write } from '../app/api/contract.ts'
+import { pairing, reads, writes, importChoice, type Read, type Write } from '../app/api/contract.ts'
 import * as s from '../app/api/schema.ts'
 import assert from 'node:assert/strict'
 
@@ -42,6 +42,8 @@ const claimed = new Set(
     .map((c) => routeKey(c.route)),
 )
 if ('POST reviews' in writes) claimed.add('POST reviews')
+// Pairing is a browser and phone exchange. The CLI never handles its secrets.
+for (const route of Object.keys(pairing)) claimed.add(route)
 assert.deepEqual(registered, web, 'Server routes and web contract disagree')
 assert.deepEqual(claimed, web, 'Add the missing CLI mapping')
 assert.equal(paths.size, commands.length, 'Duplicate command')

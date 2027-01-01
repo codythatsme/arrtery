@@ -1,5 +1,6 @@
+import { ConnectClient } from './connect-client'
 import { ReviewButton } from './reviews'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useRead, useWrite, useAction, sendWith } from '../api/client'
 import type { Requester } from '../api/schema'
 import {
@@ -68,13 +69,25 @@ export function Password() {
   )
 }
 export function Keys() {
+  const state = useRead('state')
   const q = useRead('keys')
+  const [client, setClient] = useState<number>()
+  const connected = useCallback(
+    (id: number) => {
+      setClient(id)
+      void q.refetch()
+    },
+    [q.refetch],
+  )
   const [name, set] = useState(''),
     [readOnly, toggle] = useState(true)
   const make = useWrite('POST keys', {}, () => set(''))
   const remove = useAction((id: number, prompt) => sendWith(prompt, 'DELETE keys/:id', undefined, { id }))
   return (
     <Stack gap="lg">
+      {state.data?.access === 'owner' && (
+        <ConnectClient key={String(state.data.music)} music={state.data.music} connected={connected} />
+      )}
       <Form
         pending={make.isPending}
         error={make.error}
@@ -99,17 +112,23 @@ export function Keys() {
       <Data query={q}>
         {(d) => (
           <List>
-            {d.keys.map((k) => (
+            {d.keys.toReversed().map((k) => (
               <Inspector
                 key={k.id}
+                open={client === k.id}
                 summary={
                   <ItemHeading
                     name={k.name}
-                    detail={k.read_only ? 'Read only' : 'Full access'}
+                    detail={
+                      k.music_only ? 'Music only · #' + k.id : k.read_only ? 'Read only' : 'Full access'
+                    }
                     status={k.used ? 'Used ' + date(k.used) : 'Never used'}
                   />
                 }
               >
+                {client === k.id && (
+                  <Notice tone="success">{k.name} connected. Revoke this key to disconnect it.</Notice>
+                )}
                 <Facts items={[['Created', date(k.made)]]} />
                 <Actions>
                   <ReviewButton

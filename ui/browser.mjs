@@ -180,7 +180,10 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
     // API keys can be shown once. Never include one in a diagnostic screenshot.
     if (!(await page.getByText('Save your key').count()))
       await page
-        .screenshot({ path: picture(`failed-${name}-${process.pid}`), mask: [page.locator('input')] })
+        .screenshot({
+          path: picture(`failed-${name}-${process.pid}`),
+          mask: [page.locator('input, .pairing-qr')],
+        })
         .catch(() => {})
     throw e
   } finally {
@@ -1013,11 +1016,13 @@ async function inspectors({ page, goto, loc, see, button, api, shoot }) {
   await button('Cancel', dialog)
   await see('Noor')
   await goto('settings/keys')
+  const keys = await api('keys')
+  await see('Music only · #4')
   assert.equal(await loc('button', 'Revoke key').count(), 0)
   await inspect(page, 'Kitchen screen')
   await button('Revoke key')
   await button('Cancel', dialog)
-  assert.equal((await api('keys')).keys.length, 2)
+  assert.deepEqual(await api('keys'), keys)
 }
 
 async function titleActions({ page, goto, loc, see, button }) {

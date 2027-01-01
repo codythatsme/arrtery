@@ -11,6 +11,18 @@ Change an example, the server and the app together. Times are around Thursday 24
 
 Every title, person and address here is invented. The posters were drawn for arrtery and are under its licence.
 
+## Pairing a music client
+
+Only the signed-in owner can call `POST /api/clients/code`. Settings keeps the ticket for `POST /api/clients/check` and renders the following plain UTF-8 JSON locally. The example code is for tests only.
+
+```json
+{"type":"arrtery.connect","url":"https://music.example.test:8443/arrtery","code":"0101010101010101010101010101010101010101010101010101010101010101"}
+```
+
+Append `/api/clients/pair` to the base URL, keeping any path prefix. POST the code and client name as JSON with `Content-Type: application/json` and `X-Arrtery: 1`. Omit cookies, authorization and Plex credentials. A code works once within two minutes. An inactive code returns 410 `pairing_expired`. With music off, pairing returns 409 `disabled`.
+
+Use the returned key as a bearer token for `GET /api/state?observe=true`. The `music` scope also permits GET on `/api/music`, `/api/music/find` and `/api/music/tracks`, and POST on `/api/music/songs` and `/api/music/albums`. Keep codes and keys out of logs and URLs.
+
 ## Reading the shapes
 
 - A missing thing is `null`, never left out. An empty list is `[]`.

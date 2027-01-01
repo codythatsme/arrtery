@@ -425,6 +425,52 @@ export const scenarios = {
     await p.button('Upcoming')
     await p.see('Pale Sun')
   },
+  pairing: async (p, mock) => {
+    await p.signIn()
+    await p.goto('settings/keys')
+    assert.ok(await p.loc('button', 'Connect client').isDisabled())
+    await p.loc('link', 'Music tracking').click()
+    await p.loc('switch', 'Enable music tracking').click()
+    await p.button('Save changes')
+    await p.see('Saved')
+    await p.goto('settings/keys')
+    const qr = p.page.locator('svg.pairing-qr')
+    async function issue(button) {
+      const issued = p.page.waitForResponse(p.base + 'api/clients/code')
+      await p.button(button)
+      const { code } = await (await issued).json()
+      await qr.waitFor()
+      await p.see('https://music.example.test:8443/arrtery')
+      assert.ok(!(await p.page.content()).includes(code))
+      const box = await qr.boundingBox()
+      assert.ok(box && box.width >= 240 && box.height === box.width)
+      return code
+    }
+    async function redeem(code, status) {
+      const r = await fetch(p.base + 'api/clients/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Arrtery': '1' },
+        body: JSON.stringify({ code, name: 'Murmur' }),
+      })
+      assert.equal(r.status, status)
+      await r.body.cancel()
+    }
+    const first = await issue('Connect client')
+    await p.button('Cancel')
+    await qr.waitFor({ state: 'hidden' })
+    await redeem(first, 410)
+    await issue('Connect client')
+    await told(mock, 'clock', { advance: '2m' })
+    await p.see(/Code expired/)
+    await p.page.setViewportSize({ width: 390, height: 844 })
+    const next = await issue('New code')
+    await redeem(next, 200)
+    await p.see(/Murmur connected/)
+    await p.see(/Music only/)
+    await qr.waitFor({ state: 'hidden' })
+    await p.confirm('Revoke key')
+    await p.loc('button', 'Revoke key').waitFor({ state: 'hidden' })
+  },
   music: async (p) => {
     await p.signIn()
     await p.see('Overview')

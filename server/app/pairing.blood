@@ -1,0 +1,115 @@
+/// The browser gets a short-lived code to show once. A separate ticket lets just that
+/// session check or cancel it without sending the code again.
+namespace app
+
+priv const CLIENT_CODE: u32 = 153
+priv const CHECK_CLIENT: u32 = 154
+priv const PAIR_CLIENT: u32 = 155
+priv const PAIR_SECONDS: u64 = 120
+priv const MAX_PAIRINGS: u64 = 20
+
+@derive(std.Json) priv struct ClientCode { priv code: str, priv ticket: str, priv expires_in_s: u64 }
+@derive(std.Json) priv struct CheckClient { priv ticket: str, priv cancel: Option<bool> }
+@derive(Copy, std.Json) priv struct ClientStatus { priv key_id: Option<i64> }
+@derive(std.Json) priv struct PairClient { priv code: str, priv name: str }
+@derive(std.Json) priv struct ClientKey { priv key: str }
+
+priv struct Pairing {
+    priv session: i64
+    priv ticket: str
+    priv mark: Vec<u8>
+    priv expires: u64
+    priv key_id: Option<i64> = .None
+}
+
+priv shareable service Pairings {
+    fn begin(session: i64, ticket: str, mark: Vec<u8>) fails { native.DbError, ApiError }
+    fn check(session: i64, ticket: str, cancel: bool) -> ClientStatus fails { ApiError }
+    fn redeem(mark: Vec<u8>, name: str, key_mark: Vec<u8>) -> i64 fails { native.DbError, ApiError }
+    fn clear()
+}
+
+priv fn expired_pairing() -> ApiError {
+    ApiError { status: 410, code: "pairing_expired", said: "This code is no longer active. Open a new one in Settings." }
+}
+
+priv fn no_pairings() -> std.sync.Mutex<Vec<Pairing>> { std.sync.Mutex.new([]) }
+priv fn forget_pairings(move all: std.sync.Mutex<Vec<Pairing>>) { let _ = std.sync.Mutex.into_inner(move all) }
+
+/// Keep only a fingerprint of the code. The same lock covers replacement, cancellation and
+/// committing the key, so two scans can never both take the same code.
+pub layer Pairings.Kept: Pairings needs { Now, native.Db, digest.C } {
+    let all: std.sync.Mutex<Vec<Pairing>> = no_pairings()
+    defer forget_pairings(move all)
+    fn begin(session: i64, ticket: str, mark: Vec<u8>) fails { native.DbError, ApiError } {
+        all.with { mut a =>
+            require_music()?
+            let now = Now.running()
+            a.retain { p => p.session != session && now < p.expires }
+            if a.len() >= MAX_PAIRINGS { let _ = a.try_remove(0) }
+            a.push(Pairing { session, ticket: ticket.clone(), mark: mark.clone(), expires: now + PAIR_SECONDS })
+        }
+    }
+    fn check(session: i64, ticket: str, cancel: bool) -> ClientStatus fails { ApiError } {
+        let p = all.with { mut a =>
+            let now = Now.running()
+            let p = a.find({ x => x.session == session && x.ticket == ticket && now < x.expires })
+            if cancel && p.is_some() { a.retain { x => x.session != session } }
+            p
+        } ?? { fail expired_pairing() }
+        ClientStatus { key_id: p.key_id }
+    }
+    fn redeem(mark: Vec<u8>, name: str, key_mark: Vec<u8>) -> i64 fails { native.DbError, ApiError } {
+        all.with { mut a =>
+            let now = Now.running()
+            for p in mut a {
+                if p.key_id.is_some() || now >= p.expires || !digest.equal(p.mark, mark) { continue }
+                if live_session(p.session, Now.seconds())? is .None { fail expired_pairing() }
+                let .Some(id) = store.make_music_key(p.session, name, key_mark, Now.seconds())? else {
+                    require_music()?
+                    fail expired_pairing()
+                }
+                // Leave a receipt even if the scan came in just before expiry.
+                p.key_id = .Some(id)
+                p.expires = now + PAIR_SECONDS
+                return id
+            }
+            fail expired_pairing()
+        }
+    }
+    fn clear() { all.with { mut a => a.clear() } }
+}
+
+priv fn client_code(route: u32, req: http.Request, caller: Caller) -> http.Response needs { Pairings, native.Db, digest.C, std.sys.Random } fails { native.DbError, ApiError } {
+    let .Some(session) = caller.session else { fail ApiError { status: 403, code: "owner", said: "Sign in to connect a client." } }
+    if route == CHECK_CLIENT {
+        let c = body_of<CheckClient>(req)?
+        return answer(Pairings.check(session, c.ticket, c.cancel == .Some(true))?)
+    }
+    if store.setup()? != "done" { fail ApiError { status: 409, code: "setup", said: "Finish setup before connecting a client." } }
+    let bytes = random_bytes(32)?
+    defer bytes.zeroize()
+    let code = ClientCode { code: std.enc.hex_str(bytes), ticket: random_text(12)?, expires_in_s: PAIR_SECONDS }
+    defer std.text.zeroize(mut code.code)
+    Pairings.begin(session, code.ticket, mark_of(code.code))?
+    answer(code)
+}
+
+priv fn pair_client(req: http.Request) -> http.Response needs { Pairings, native.Db, digest.C, ChangeFeed, std.sys.Random } fails { native.DbError, ApiError } {
+    if req.header("Authorization").is_some() || req.header("Cookie").is_some() {
+        fail ApiError { status: 403, code: "credentials", said: "Send the pairing code without other credentials." }
+    }
+    if !std.text.eq_ignore_ascii_case((req.header("Content-Type") ?? "").split(";")[0].trim(), "application/json") {
+        fail ApiError { status: 415, code: "content_type", said: "Send JSON to connect a client." }
+    }
+    require_music()?
+    let b = body_of<PairClient>(req)?
+    defer std.text.zeroize(mut b.code)
+    if b.code.len() != 64 { fail expired_pairing() }
+    let name = key_name(b.name)?
+    let secret = random_text(32)?
+    defer std.text.zeroize(mut secret)
+    let id = Pairings.redeem(mark_of(b.code), name, mark_of(secret))?
+    ChangeFeed.changed(["keys"])
+    answer(ClientKey { key: "$KEY_FRONT$id-$secret" })
+}

@@ -131,7 +131,18 @@ function action<B extends z.ZodType, R extends z.ZodType>(body: B, result: R) {
   return { body, result }
 }
 const empty = z.undefined()
+// These one-time credentials travel directly between Settings and a scanning client.
+const code = text.regex(/^[0-9a-f]{64}$/)
+export const pairing = {
+  'POST clients/code': action(empty, z.object({ code, ticket: text, expires_in_s: id })),
+  'POST clients/check': action(
+    z.object({ ticket: text, cancel: flag.optional() }),
+    z.object({ key_id: id.nullable() }),
+  ),
+  'POST clients/pair': action(z.object({ code, name: text }), z.object({ key: text })),
+}
 export const writes = {
+  ...pairing,
   'POST reviews': action(
     z.strictObject({ operation: z.enum(reviewable), target: text, choice: text, input: z.json() }),
     s.Impact,
