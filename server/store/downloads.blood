@@ -108,8 +108,9 @@ priv fn excuse_downloads(ids: Vec<core.DownloadId>, now: u64, news: Vec<core.New
 }
 priv fn take_download_up(id: core.DownloadId, downloader: core.ConnectionId, now: u64) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        let .Some(r) = tx.first<DownloadRow>(sql"SELECT ${download_columns()} FROM download o WHERE id = ${id.n} AND (EXISTS (SELECT 1 FROM title t WHERE t.id = o.title AND t.removed IS NULL) OR (o.title IS NULL AND EXISTS(SELECT 1 FROM music_settings WHERE enabled)))")? else { return false }
+        let .Some(r) = tx.first<DownloadRow>(sql"SELECT ${download_columns()} FROM download o WHERE id = ${id.n} AND (o.title IS NULL OR EXISTS (SELECT 1 FROM title t WHERE t.id = o.title AND t.removed IS NULL))")? else { return false }
         let o = r.download()?
+        if o.music is .Some(m) && !music_still_wanted(mut tx, m, now)? { return false }
         if !core.may_go_on(running_in(mut tx, .None)?, o, downloader) || (o.music.is_none() && was_let_go(mut tx, o)?) { return false }
         let x = o.going_on(downloader, now)
         tx.run(sql"UPDATE download SET rev = rev + 1, downloader = ${downloader.n}, stage = 'held', how = '', ended = 0, rest = ${std.json.encode(download_doc(x))} WHERE id = ${id.n}")?
@@ -210,10 +211,13 @@ priv fn download_events(mut tx: native.Tx, o: core.Download, was: PreviousDownlo
     // Withdrawing a request and settling its job must survive the same revision check.
     if o.music is .Some(music) {
         let stop = how == .Stopped
-        match music {
-            .Album { id } => { tx.run(sql"UPDATE music_album SET due = 0, said = '', wanted = CASE WHEN $stop THEN 0 ELSE wanted END WHERE id = $id")? }
-            .Song { id } => { tx.run(sql"UPDATE music_song SET due = 0, said = '', wanted = CASE WHEN $stop THEN 0 ELSE wanted END WHERE id = $id")? }
+        let (due, said): (u64, str) = (0, "")
+        if how is .Bad { fault_kind } && fault_kind is .Damaged | .Unfit && core.music_rest(music_tried(mut tx, music)?, o.ended) is .Some(pause) {
+            due = pause.until
+            said = pause.said()
         }
+        let (table, target) = match music { .Album { id } => (sql"music_album", id), .Song { id } => (sql"music_song", id) }
+        tx.run(sql"UPDATE $table SET due = $due, said = $said, wanted = CASE WHEN $stop THEN 0 ELSE wanted END WHERE id = $target")?
     }
     download_event(mut tx, o, action, job, o.ended)?
 }

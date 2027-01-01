@@ -118,9 +118,19 @@ pub fn songs_for_filing(id: u64, job: core.DownloadId, now: u64, tags: Vec<str> 
         ORDER BY s.id = target.id DESC, s.id")?
 }
 
+/// A bad indexer response never reached a downloader. Remember the offer only for this request.
+pub fn reject_music(b: MusicSearch, prints: Vec<str>, how: core.End, now: u64) needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"INSERT INTO music_rejection(album, song, prints, how, at)
+        SELECT CASE WHEN NOT ${b.song} THEN ${b.id} END, CASE WHEN ${b.song} THEN ${b.id} END, ${std.json.encode(prints)}, ${end_word(how)}, $now
+        WHERE EXISTS(${available(b.target(), now)})")?
+}
+@derive(sql.Row) priv struct MusicRejected { priv prints: str, priv how: str, priv at: u64 }
 priv fn music_tried(mut tx: native.Tx, m: core.MusicId) -> Vec<core.Tried> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.Tried> = []
     let item = match m { .Album { id } => sql"album = $id", .Song { id } => sql"song = $id" }
+    for r in tx.rows<MusicRejected>(sql"SELECT prints, how, at FROM music_rejection WHERE $item")? {
+        out.push(core.Tried { title: core.TitleId { n: 0 }, units: [], prints: doc_of<Vec<str>>(r.prints, "music offer")?, end: end_of(r.how)?, at: r.at })
+    }
     for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE $item AND stage IN ('closed', 'leaving') ORDER BY ended, id")? {
         if r.download()?.tried() is .Some(t) { out.push(t.clone()) }
     }

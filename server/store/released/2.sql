@@ -17,7 +17,7 @@ CREATE TABLE api_key(
         used INTEGER,
         read_only INTEGER NOT NULL DEFAULT 0    -- 1: it opens what may be looked at, and changes nothing
     ) STRICT;
-INSERT INTO "api_key" VALUES(1,'Doorbell',X'7B583CE89DE2AC4411D4F1E5F53F969B7EA80CA6D82D55C319C198E302540C92',1798736798,NULL,1);
+INSERT INTO "api_key" VALUES(1,'Doorbell',X'3D34E8731A4C0D8028C078646D6C6A3B85492EB5E5A4FD86CDC17EAA2076D8BA',1798777274,NULL,1);
 CREATE TABLE caption(root TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY (root, path)) STRICT, WITHOUT ROWID;
 INSERT INTO "caption" VALUES('films','Copperwing (2025)/Copperwing (2025) 1080p.en.srt');
 INSERT INTO "caption" VALUES('tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E01 - Pilot.en.srt');
@@ -47,16 +47,16 @@ CREATE TABLE connection(
         seen INTEGER NOT NULL DEFAULT 0,
         hints TEXT NOT NULL DEFAULT '[]'
     ) STRICT;
-INSERT INTO "connection" VALUES(1,'tmdb','TMDB','{"key":"mock-tmdb-key"}',1,'','',0,1798736792,1798736792,'[]');
-INSERT INTO "connection" VALUES(2,'tvmaze','TVmaze','{}',2,'','',0,1798736792,1798736792,'[]');
-INSERT INTO "connection" VALUES(3,'newznab','Harbour Index','{"address":"http://127.0.0.1:35997/newznab","key":"mock-newznab-key"}',3,'','',0,1798736794,1798736794,'[]');
-INSERT INTO "connection" VALUES(4,'torznab','Tide Pool','{"address":"http://127.0.0.1:35997/torznab/1","key":"mock-torznab-key"}',4,'','',0,1798736794,1798736794,'[]');
-INSERT INTO "connection" VALUES(5,'sabnzbd','SABnzbd','{"address":"http://127.0.0.1:35997/sabnzbd","key":"mock-sabnzbd-key"}',5,'','',0,1798736794,1798736794,'[]');
-INSERT INTO "connection" VALUES(6,'qbittorrent','qBittorrent','{"address":"http://127.0.0.1:35997/qbittorrent","name":"admin","password":"mock-qbittorrent-password"}',6,'','',0,1798736794,1798736794,'[]');
-INSERT INTO "connection" VALUES(7,'opensubtitles','OpenSubtitles','{"name":"rowanhale","password":"mock-password"}',7,'','',0,1798736798,1798736799,'[]');
-INSERT INTO "connection" VALUES(8,'plex','Plex','{"address":"http://127.0.0.1:35997/plex","token":"mock-plex-token"}',8,'','',0,1798736798,1798736799,'[]');
-INSERT INTO "connection" VALUES(9,'jellyfin','Jellyfin','{"address":"http://127.0.0.1:35997/jellyfin","key":"mock-jellyfin-key"}',9,'','',0,1798736798,1798736799,'[]');
-INSERT INTO "connection" VALUES(10,'plex.watchlist','Plex watchlists','{"token":"mock-plex-token"}',10,'','',0,1798736800,1798736801,'[]');
+INSERT INTO "connection" VALUES(1,'tmdb','TMDB','{"key":"mock-tmdb-key"}',1,'','',0,1798777266,1798777266,'[]');
+INSERT INTO "connection" VALUES(2,'tvmaze','TVmaze','{}',2,'','',0,1798777266,1798777266,'[]');
+INSERT INTO "connection" VALUES(3,'newznab','Harbour Index','{"address":"http://127.0.0.1:40981/newznab","key":"mock-newznab-key"}',3,'','',0,1798777270,1798777270,'[]');
+INSERT INTO "connection" VALUES(4,'torznab','Tide Pool','{"address":"http://127.0.0.1:40981/torznab/1","key":"mock-torznab-key"}',4,'','',0,1798777271,1798777271,'[]');
+INSERT INTO "connection" VALUES(5,'sabnzbd','SABnzbd','{"address":"http://127.0.0.1:40981/sabnzbd","key":"mock-sabnzbd-key"}',5,'','',0,1798777271,1798777271,'[]');
+INSERT INTO "connection" VALUES(6,'qbittorrent','qBittorrent','{"address":"http://127.0.0.1:40981/qbittorrent","name":"admin","password":"mock-qbittorrent-password"}',6,'','',0,1798777271,1798777271,'[]');
+INSERT INTO "connection" VALUES(7,'opensubtitles','OpenSubtitles','{"name":"rowanhale","password":"mock-password"}',7,'','',0,1798777274,1798777275,'[]');
+INSERT INTO "connection" VALUES(8,'plex','Plex','{"address":"http://127.0.0.1:40981/plex","token":"mock-plex-token"}',8,'','',0,1798777274,1798777275,'[]');
+INSERT INTO "connection" VALUES(9,'jellyfin','Jellyfin','{"address":"http://127.0.0.1:40981/jellyfin","key":"mock-jellyfin-key"}',9,'','',0,1798777274,1798777275,'[]');
+INSERT INTO "connection" VALUES(10,'plex.watchlist','Plex watchlists','{"token":"mock-plex-token"}',10,'','',0,1798777276,1798777277,'[]');
 CREATE TABLE counter(name TEXT PRIMARY KEY, last INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 INSERT INTO "counter" VALUES('download',1);
 CREATE TABLE crash_guard(
@@ -106,7 +106,7 @@ CREATE TABLE download (
         rest TEXT NOT NULL,
         CHECK ((title IS NOT NULL) + (album IS NOT NULL) + (song IS NOT NULL) = 1)
     ) STRICT;
-INSERT INTO "download" VALUES(1,14,4,NULL,NULL,5,3,'closed','filed','Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR',NULL,'HARBR','1080p','now',4938954407,1798736801,1798736808,NULL,'{"units":[18],"what":"Grandmother Versus the Moon","replaces":false,"prints":["offer:3:e77ff8191ab83d05d83336c90a612866","article:a10:8594ab78980ddfbb29b4.06.3@mock.example","article:b9:8594ab78980ddfbb29b4.06.3@mock.example","article:a10:8594ab78980ddfbb29b4.02.3@mock.example","article:b9:8594ab78980ddfbb29b4.02.3@mock.example","article:a10:8594ab78980ddfbb29b4.15.2@mock.example","article:b9:8594ab78980ddfbb29b4.15.2@mock.example","article:a10:8594ab78980ddfbb29b4.11.2@mock.example","article:b9:8594ab78980ddfbb29b4.11.2@mock.example","article:a10:8594ab78980ddfbb29b4.01.1@mock.example","article:b9:8594ab78980ddfbb29b4.01.1@mock.example","guid:127.0.0.1:35997:e77ff8191ab83d05d83336c90a612866"],"holds":1,"untold":false,"skip":[],"passwords":[],"taken":["Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR.[91e0fde49c-1]"],"refused":[],"unsure":[],"filled":[18],"absent":0,"together":false,"looked":1798736808,"moved":1798736808,"still":0,"job":{"id":"91e0fde49c-1","title":"Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR","state":{"is":"done","problem":null,"doing":"","fault":null},"got":4938954407,"bytes":4938954407},"last_problem":null,"chosen":false,"goes_by":null,"begun":false,"instead":[],"rivals":null}');
+INSERT INTO "download" VALUES(1,14,4,NULL,NULL,5,3,'closed','filed','Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR',NULL,'HARBR','1080p','now',4938954407,1798777277,1798777284,NULL,'{"units":[18],"what":"Grandmother Versus the Moon","replaces":false,"prints":["offer:3:e77ff8191ab83d05d83336c90a612866","article:a10:8594ab78980ddfbb29b4.06.3@mock.example","article:b9:8594ab78980ddfbb29b4.06.3@mock.example","article:a10:8594ab78980ddfbb29b4.02.3@mock.example","article:b9:8594ab78980ddfbb29b4.02.3@mock.example","article:a10:8594ab78980ddfbb29b4.15.2@mock.example","article:b9:8594ab78980ddfbb29b4.15.2@mock.example","article:a10:8594ab78980ddfbb29b4.11.2@mock.example","article:b9:8594ab78980ddfbb29b4.11.2@mock.example","article:a10:8594ab78980ddfbb29b4.01.1@mock.example","article:b9:8594ab78980ddfbb29b4.01.1@mock.example","guid:127.0.0.1:40981:e77ff8191ab83d05d83336c90a612866"],"holds":1,"untold":false,"skip":[],"passwords":[],"taken":["Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR.[f9f417e8f2-1]"],"refused":[],"unsure":[],"filled":[18],"absent":0,"together":false,"looked":1798777284,"moved":1798777284,"still":0,"job":{"id":"f9f417e8f2-1","title":"Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR","state":{"is":"done","problem":null,"doing":"","fault":null},"got":4938954407,"bytes":4938954407},"last_problem":null,"chosen":false,"goes_by":null,"begun":false,"instead":[],"rivals":null}');
 CREATE TABLE event(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         at INTEGER NOT NULL,
@@ -120,60 +120,60 @@ CREATE TABLE event(
         duration_ms INTEGER,
         said TEXT NOT NULL
     ) STRICT;
-INSERT INTO "event" VALUES(1,1798736792,'backup.completed','success','arrtery',NULL,NULL,'backup','',NULL,'Backup completed');
-INSERT INTO "event" VALUES(2,1798736794,'scan.started','started','arrtery',NULL,NULL,'scan:tv','scan:tv:1798736794',NULL,'Scan started · shows');
-INSERT INTO "event" VALUES(3,1798736794,'scan.started','started','arrtery',NULL,NULL,'scan:films','scan:films:1798736794',NULL,'Scan started · films');
-INSERT INTO "event" VALUES(4,1798736794,'scan.completed','success','arrtery',NULL,NULL,'scan:films','scan:films:1798736794',2,'Scan completed · films');
-INSERT INTO "event" VALUES(5,1798736794,'scan.completed','success','arrtery',NULL,NULL,'scan:tv','scan:tv:1798736794',4,'Scan completed · shows');
-INSERT INTO "event" VALUES(6,1798736794,'library.added','success','arrtery',NULL,1,'title:1','title:1',NULL,'Title added · Copperwing');
-INSERT INTO "event" VALUES(7,1798736794,'library.added','success','arrtery',NULL,2,'title:2','title:2',NULL,'Title added · The Glass Parish');
-INSERT INTO "event" VALUES(8,1798736794,'source.feed','success','arrtery',NULL,NULL,'connection:3','run:izGXwurKItykq-kZ',20,'Check new releases · connection #3');
-INSERT INTO "event" VALUES(9,1798736794,'source.feed','success','arrtery',NULL,NULL,'connection:4','run:p39_IdGWTnedjZeY',24,'Check new releases · connection #4');
-INSERT INTO "event" VALUES(10,1798736799,'subtitle.added','success','arrtery',NULL,1,'file:1','file:1',NULL,'Subtitles added · Copperwing');
-INSERT INTO "event" VALUES(11,1798736799,'subtitle.added','success','arrtery',NULL,2,'file:2','file:2',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(12,1798736799,'subtitle.added','success','arrtery',NULL,2,'file:3','file:3',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(13,1798736799,'subtitle.added','success','arrtery',NULL,2,'file:4','file:4',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(14,1798736799,'subtitle.added','success','arrtery',NULL,2,'file:5','file:5',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(15,1798736799,'subtitle.added','success','arrtery',NULL,2,'file:6','file:6',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(16,1798736799,'subtitle.added','success','arrtery',NULL,2,'file:7','file:7',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(17,1798736800,'subtitle.added','success','arrtery',NULL,2,'file:8','file:8',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(18,1798736800,'subtitle.added','success','arrtery',NULL,2,'file:9','file:9',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(19,1798736800,'subtitle.added','success','arrtery',NULL,2,'file:10','file:10',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(20,1798736800,'subtitle.added','success','arrtery',NULL,2,'file:11','file:11',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(21,1798736800,'subtitle.added','success','arrtery',NULL,2,'file:12','file:12',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(22,1798736800,'subtitle.added','success','arrtery',NULL,2,'file:13','file:13',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(23,1798736800,'subtitle.added','success','arrtery',NULL,2,'file:14','file:14',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(24,1798736801,'library.added','success','arrtery',NULL,3,'title:3','title:3',NULL,'Title added · The Moth Department');
-INSERT INTO "event" VALUES(25,1798736801,'request.created','pending','arrtery',NULL,3,'request:1','request:1',NULL,'Approval needed · The Moth Department');
-INSERT INTO "event" VALUES(26,1798736801,'library.added','success','arrtery',NULL,4,'title:4','title:4',NULL,'Title added · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(27,1798736801,'request.created','pending','arrtery',NULL,4,'request:2','request:2',NULL,'Approval needed · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(28,1798736801,'subtitle.added','success','arrtery',NULL,2,'file:15','file:15',NULL,'Subtitles added · The Glass Parish');
-INSERT INTO "event" VALUES(29,1798736801,'request.approved','success','arrtery',NULL,4,'request:2','request:2',NULL,'Request approved · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(30,1798736801,'source.search','success','arrtery',NULL,4,'search:4','run:YtcDUwphJQJMM2UX',86,'Search for releases · connection #4 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(31,1798736801,'source.search','success','arrtery',NULL,4,'search:4','run:9-MrIu62ZnCLN68n',86,'Search for releases · connection #3 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(32,1798736801,'source.fetch','success','arrtery',NULL,NULL,'connection:3','run:aKkNu1jiAYL1lzEA',26,'Fetch release · connection #3');
-INSERT INTO "event" VALUES(33,1798736801,'download.submit','success','arrtery',NULL,4,'download:1','run:o3eTjK9WrYe2xDtu',14,'Send to downloader · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(34,1798736801,'download.queued','success','arrtery',NULL,4,'download:1','download:1',NULL,'Queued with downloader · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(35,1798736801,'download.files','success','arrtery',NULL,4,'download:1','run:vxCJZZmKTwdcx2v3',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(36,1798736802,'download.files','success','arrtery',NULL,4,'download:1','run:blj7o_NHWFmUKzlm',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(37,1798736802,'download.files','success','arrtery',NULL,4,'download:1','run:qKu71mh9UV42lveA',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(38,1798736804,'download.files','success','arrtery',NULL,4,'download:1','run:9FE8AG6J1X0vm2VA',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(39,1798736805,'download.files','success','arrtery',NULL,4,'download:1','run:e9tb3I_pJGpiZgWZ',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(40,1798736805,'download.files','success','arrtery',NULL,4,'download:1','run:_uLPEhyNt--iJsLl',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(41,1798736806,'download.files','success','arrtery',NULL,4,'download:1','run:qxzDQVD2SjppBdpQ',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(42,1798736806,'download.files','success','arrtery',NULL,4,'download:1','run:a1zmG1O0Q-ll6cye',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(43,1798736807,'download.files','success','arrtery',NULL,4,'download:1','run:lSDcmbMWeDNjyv1S',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(44,1798736807,'download.files','success','arrtery',NULL,4,'download:1','run:1OZy4rjF2GG4ZfsK',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(45,1798736808,'download.files','success','arrtery',NULL,4,'download:1','run:asaBYCixPexvDH4c',2,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(46,1798736808,'import.completed','success','arrtery',NULL,4,'download:1','download:1',NULL,'Download imported · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(47,1798736808,'download.completed','success','arrtery',NULL,4,'download:1','download:1',NULL,'Download completed · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(48,1798736808,'download.files','success','arrtery',NULL,4,'download:1','run:7yMnpfo5nZ6P5xZv',2,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(49,1798736808,'download.files','success','arrtery',NULL,4,'download:1','run:xgACFS9eDc-dX_BP',2,'List downloaded files · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(50,1798736808,'download.drop','success','arrtery',NULL,4,'download:1','run:famQx0cPrCGw7TcE',3,'Remove from downloader · connection #5 · Grandmother Versus the Moon');
-INSERT INTO "event" VALUES(51,1798736868,'scan.started','started','arrtery',NULL,NULL,'scan:tv','scan:tv:1798736868',NULL,'Scan started · shows');
-INSERT INTO "event" VALUES(52,1798736868,'scan.started','started','arrtery',NULL,NULL,'scan:films','scan:films:1798736868',NULL,'Scan started · films');
-INSERT INTO "event" VALUES(53,1798736868,'scan.completed','success','arrtery',NULL,NULL,'scan:tv','scan:tv:1798736868',2,'Scan completed · shows');
-INSERT INTO "event" VALUES(54,1798736868,'scan.completed','success','arrtery',NULL,NULL,'scan:films','scan:films:1798736868',2,'Scan completed · films');
+INSERT INTO "event" VALUES(1,1798777266,'backup.completed','success','arrtery',NULL,NULL,'backup','',NULL,'Backup completed');
+INSERT INTO "event" VALUES(2,1798777268,'scan.started','started','arrtery',NULL,NULL,'scan:films','scan:films:1798777268',NULL,'Scan started · films');
+INSERT INTO "event" VALUES(3,1798777268,'scan.started','started','arrtery',NULL,NULL,'scan:tv','scan:tv:1798777268',NULL,'Scan started · shows');
+INSERT INTO "event" VALUES(4,1798777268,'scan.completed','success','arrtery',NULL,NULL,'scan:films','scan:films:1798777268',1,'Scan completed · films');
+INSERT INTO "event" VALUES(5,1798777268,'scan.completed','success','arrtery',NULL,NULL,'scan:tv','scan:tv:1798777268',3,'Scan completed · shows');
+INSERT INTO "event" VALUES(6,1798777270,'library.added','success','arrtery',NULL,1,'title:1','title:1',NULL,'Title added · Copperwing');
+INSERT INTO "event" VALUES(7,1798777270,'library.added','success','arrtery',NULL,2,'title:2','title:2',NULL,'Title added · The Glass Parish');
+INSERT INTO "event" VALUES(8,1798777270,'source.feed','success','arrtery',NULL,NULL,'connection:3','run:O8Fly-jRpMrm3mjw',301,'Check new releases · connection #3');
+INSERT INTO "event" VALUES(9,1798777271,'source.feed','success','arrtery',NULL,NULL,'connection:4','run:i5vTFd-IK7mdH--W',210,'Check new releases · connection #4');
+INSERT INTO "event" VALUES(10,1798777275,'subtitle.added','success','arrtery',NULL,1,'file:1','file:1',NULL,'Subtitles added · Copperwing');
+INSERT INTO "event" VALUES(11,1798777275,'subtitle.added','success','arrtery',NULL,2,'file:2','file:2',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(12,1798777275,'subtitle.added','success','arrtery',NULL,2,'file:3','file:3',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(13,1798777275,'subtitle.added','success','arrtery',NULL,2,'file:4','file:4',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(14,1798777275,'subtitle.added','success','arrtery',NULL,2,'file:5','file:5',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(15,1798777275,'subtitle.added','success','arrtery',NULL,2,'file:6','file:6',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(16,1798777275,'subtitle.added','success','arrtery',NULL,2,'file:7','file:7',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(17,1798777276,'subtitle.added','success','arrtery',NULL,2,'file:8','file:8',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(18,1798777276,'subtitle.added','success','arrtery',NULL,2,'file:9','file:9',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(19,1798777276,'subtitle.added','success','arrtery',NULL,2,'file:10','file:10',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(20,1798777276,'subtitle.added','success','arrtery',NULL,2,'file:11','file:11',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(21,1798777276,'subtitle.added','success','arrtery',NULL,2,'file:12','file:12',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(22,1798777276,'subtitle.added','success','arrtery',NULL,2,'file:13','file:13',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(23,1798777276,'subtitle.added','success','arrtery',NULL,2,'file:14','file:14',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(24,1798777277,'library.added','success','arrtery',NULL,3,'title:3','title:3',NULL,'Title added · The Moth Department');
+INSERT INTO "event" VALUES(25,1798777277,'request.created','pending','arrtery',NULL,3,'request:1','request:1',NULL,'Approval needed · The Moth Department');
+INSERT INTO "event" VALUES(26,1798777277,'library.added','success','arrtery',NULL,4,'title:4','title:4',NULL,'Title added · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(27,1798777277,'request.created','pending','arrtery',NULL,4,'request:2','request:2',NULL,'Approval needed · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(28,1798777277,'subtitle.added','success','arrtery',NULL,2,'file:15','file:15',NULL,'Subtitles added · The Glass Parish');
+INSERT INTO "event" VALUES(29,1798777277,'request.approved','success','arrtery',NULL,4,'request:2','request:2',NULL,'Request approved · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(30,1798777277,'source.search','success','arrtery',NULL,4,'search:4','run:BOHhnSAv8cQA9RZa',67,'Search for releases · connection #4 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(31,1798777277,'source.search','success','arrtery',NULL,4,'search:4','run:tiWqbNkVWVAeQuqN',171,'Search for releases · connection #3 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(32,1798777277,'source.fetch','success','arrtery',NULL,NULL,'connection:3','run:e7gePBSNfJ7Wk4Bw',121,'Fetch release · connection #3');
+INSERT INTO "event" VALUES(33,1798777277,'download.submit','success','arrtery',NULL,4,'download:1','run:Hn05M_CulKRCEVA7',14,'Send to downloader · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(34,1798777277,'download.queued','success','arrtery',NULL,4,'download:1','download:1',NULL,'Queued with downloader · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(35,1798777277,'download.files','success','arrtery',NULL,4,'download:1','run:3mDGTNLeO2AXzHgQ',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(36,1798777278,'download.files','success','arrtery',NULL,4,'download:1','run:NfU99cUqn5D2I-Q-',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(37,1798777279,'download.files','success','arrtery',NULL,4,'download:1','run:TJTMGlkYVpTrE3SU',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(38,1798777281,'download.files','success','arrtery',NULL,4,'download:1','run:EDPQoa3UhAJwasZx',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(39,1798777281,'download.files','success','arrtery',NULL,4,'download:1','run:HkKPMMh5VcQBRHZX',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(40,1798777282,'download.files','success','arrtery',NULL,4,'download:1','run:qi_M0ILrR9M4zeMg',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(41,1798777282,'download.files','success','arrtery',NULL,4,'download:1','run:p_ms6bCYn4SdYd58',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(42,1798777283,'download.files','success','arrtery',NULL,4,'download:1','run:9O88DFroFslHXpJ5',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(43,1798777283,'download.files','success','arrtery',NULL,4,'download:1','run:VznWy-GCCamrqrF7',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(44,1798777284,'download.files','success','arrtery',NULL,4,'download:1','run:qIPdbklQUh44vIqK',0,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(45,1798777284,'download.files','success','arrtery',NULL,4,'download:1','run:1HJ_UPli-Rta6QGV',2,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(46,1798777284,'import.completed','success','arrtery',NULL,4,'download:1','download:1',NULL,'Download imported · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(47,1798777284,'download.completed','success','arrtery',NULL,4,'download:1','download:1',NULL,'Download completed · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(48,1798777284,'download.files','success','arrtery',NULL,4,'download:1','run:0WAnwsSZqCNrsV99',2,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(49,1798777284,'download.files','success','arrtery',NULL,4,'download:1','run:21zHIyDRMVBT9gKV',2,'List downloaded files · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(50,1798777284,'download.drop','success','arrtery',NULL,4,'download:1','run:YSwbr-HcotTbLnpK',3,'Remove from downloader · connection #5 · Grandmother Versus the Moon');
+INSERT INTO "event" VALUES(51,1798777344,'scan.started','started','arrtery',NULL,NULL,'scan:tv','scan:tv:1798777344',NULL,'Scan started · shows');
+INSERT INTO "event" VALUES(52,1798777344,'scan.started','started','arrtery',NULL,NULL,'scan:films','scan:films:1798777344',NULL,'Scan started · films');
+INSERT INTO "event" VALUES(53,1798777344,'scan.completed','success','arrtery',NULL,NULL,'scan:films','scan:films:1798777344',1,'Scan completed · films');
+INSERT INTO "event" VALUES(54,1798777344,'scan.completed','success','arrtery',NULL,NULL,'scan:tv','scan:tv:1798777344',2,'Scan completed · shows');
 CREATE TABLE facts(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
         catalogue TEXT NOT NULL,
@@ -194,14 +194,14 @@ CREATE TABLE facts(
         drawn INTEGER NOT NULL DEFAULT 0,       -- it is animated
         PRIMARY KEY (title, catalogue)
     ) STRICT, WITHOUT ROWID;
-INSERT INTO "facts" VALUES(1,'','Copperwing',2025,'copperwing','copperwing','','','','',0,'',0,0,1798736794,0,0);
-INSERT INTO "facts" VALUES(1,'tmdb','Copperwing',2025,'copperwing','copperwing','A clockmaker''s apprentice repairs a bird that was never alive, and it asks for wages.','https://image.tmdb.org/t/p/w500/copperwing.jpg','en','US',118,'2025-11-29',0,0,1798736794,1803621076,0);
-INSERT INTO "facts" VALUES(2,'','The Glass Parish',2021,'the glass parish','glass parish','','','','',0,'',0,0,1798736794,0,0);
-INSERT INTO "facts" VALUES(2,'tvmaze','The Glass Parish',2021,'the glass parish','glass parish','The American version. There are more windows, and more people behind them.','https://static.tvmaze.com/uploads/images/original_untouched/6/glass-parish-2021.jpg','en','US',51,'',0,1,1798736794,1799331353,0);
-INSERT INTO "facts" VALUES(3,'','The Moth Department',2025,'the moth department','moth department','','','','',0,'',0,0,1798736801,0,0);
-INSERT INTO "facts" VALUES(3,'tvmaze','The Moth Department',2025,'the moth department','moth department','A night-shift police unit handles the cases that only come out when the lights are on.','https://static.tvmaze.com/uploads/images/original_untouched/10/moth-department.jpg','en','',49,'',0,0,1798736801,1798823662,0);
-INSERT INTO "facts" VALUES(4,'','Grandmother Versus the Moon',2024,'grandmother versus the moon','grandmother versus the moon','','','','',0,'',0,0,1798736801,0,0);
-INSERT INTO "facts" VALUES(4,'tmdb','Grandmother Versus the Moon',2024,'grandmother versus the moon','grandmother versus the moon','The tides have been rude lately. Nan has written a letter.','https://image.tmdb.org/t/p/w500/grandmother-moon.jpg','en','US',92,'2024-10-13',0,0,1798736801,1803713283,0);
+INSERT INTO "facts" VALUES(1,'','Copperwing',2025,'copperwing','copperwing','','','','',0,'',0,0,1798777270,0,0);
+INSERT INTO "facts" VALUES(1,'tmdb','Copperwing',2025,'copperwing','copperwing','A clockmaker''s apprentice repairs a bird that was never alive, and it asks for wages.','https://image.tmdb.org/t/p/w500/copperwing.jpg','en','US',118,'2025-11-29',0,0,1798777270,1803661552,0);
+INSERT INTO "facts" VALUES(2,'','The Glass Parish',2021,'the glass parish','glass parish','','','','',0,'',0,0,1798777270,0,0);
+INSERT INTO "facts" VALUES(2,'tvmaze','The Glass Parish',2021,'the glass parish','glass parish','The American version. There are more windows, and more people behind them.','https://static.tvmaze.com/uploads/images/original_untouched/6/glass-parish-2021.jpg','en','US',51,'',0,1,1798777270,1799371829,0);
+INSERT INTO "facts" VALUES(3,'','The Moth Department',2025,'the moth department','moth department','','','','',0,'',0,0,1798777277,0,0);
+INSERT INTO "facts" VALUES(3,'tvmaze','The Moth Department',2025,'the moth department','moth department','A night-shift police unit handles the cases that only come out when the lights are on.','https://static.tvmaze.com/uploads/images/original_untouched/10/moth-department.jpg','en','',49,'',0,0,1798777277,1798864138,0);
+INSERT INTO "facts" VALUES(4,'','Grandmother Versus the Moon',2024,'grandmother versus the moon','grandmother versus the moon','','','','',0,'',0,0,1798777277,0,0);
+INSERT INTO "facts" VALUES(4,'tmdb','Grandmother Versus the Moon',2024,'grandmother versus the moon','grandmother versus the moon','The tides have been rude lately. Nan has written a letter.','https://image.tmdb.org/t/p/w500/grandmother-moon.jpg','en','US',92,'2024-10-13',0,0,1798777277,1803753759,0);
 CREATE TABLE facts_retry(                         -- a catalogue did not answer about this one
         title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE,
         at INTEGER NOT NULL
@@ -225,24 +225,24 @@ CREATE TABLE file(
         absent_looks INTEGER NOT NULL DEFAULT 0,
         UNIQUE (root, path)
     ) STRICT;
-INSERT INTO "file" VALUES(1,1,'films','Copperwing (2025)/Copperwing (2025) 1080p.mkv',200000,'53/6574828/200000/1798736792061505799/1798736792061505799','1080p',7080000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(2,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E01 - Pilot.mkv',200000,'53/6574832/200000/1798736792068505778/1798736792068505778','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(3,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E02 - The Ninth Chimney.mkv',200000,'53/6574833/200000/1798736792069505775/1798736792069505775','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(4,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E03 - The Patient Compass.mkv',200000,'53/6574834/200000/1798736792070505772/1798736792070505772','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(5,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E04 - The Salted Orchard.mkv',200000,'53/6574835/200000/1798736792072505765/1798736792072505765','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(6,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E05 - The Reluctant Inheritance.mkv',200000,'53/6574836/200000/1798736792073505762/1798736792073505762','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(7,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E06 - The Quiet Compass.mkv',200000,'53/6574837/200000/1798736792075505756/1798736792075505756','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(8,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E07 - The Second Ferry.mkv',200000,'53/6574838/200000/1798736792076505753/1798736792076505753','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(9,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E08 - The Counterfeit Harvest.mkv',200000,'53/6574839/200000/1798736792077505750/1798736792077505750','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(10,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E01 - The Upside-Down Staircase.mkv',200000,'53/6574841/200000/1798736792079505744/1798736792079505744','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(11,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E02 - The Second Anchor.mkv',200000,'53/6574842/200000/1798736792080505741/1798736792080505741','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(12,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E03 - The Upside-Down Teaspoon.mkv',200000,'53/6574843/200000/1798736792081505737/1798736792081505737','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(13,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E04 - The Reluctant Anchor.mkv',200000,'53/6574844/200000/1798736792082505735/1798736792082505735','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(14,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E05 - The Counterfeit Piano.mkv',200000,'53/6574845/200000/1798736792084505729/1798736792084505729','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(15,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E06 - The Late Harvest.mkv',200000,'53/6574846/200000/1798736792085505725/1798736792085505725','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(16,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E07 - The Crooked Inheritance.mkv',200000,'53/6574847/200000/1798736792086505722/1798736792086505722','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(17,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E08 - The Crooked Harvest.mkv',200000,'53/6574848/200000/1798736792087505719/1798736792087505719','1080p',3060000,0,'','',0,NULL,1798736794,NULL,0);
-INSERT INTO "file" VALUES(18,4,'films','Grandmother Versus the Moon (2024)/Grandmother Versus the Moon (2024) - 1080p.mkv',4938954407,'53/6574911/4938954407/1798736806355462516/1798736808384038033','1080p',5520000,0,'Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR','HARBR',1,1,1798736808,NULL,0);
+INSERT INTO "file" VALUES(1,1,'films','Copperwing (2025)/Copperwing (2025) 1080p.mkv',200000,'53/7889467/200000/1798777266048412970/1798777266048412970','1080p',7080000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(2,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E01 - Pilot.mkv',200000,'53/7889471/200000/1798777266053412967/1798777266053412967','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(3,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E02 - The Ninth Chimney.mkv',200000,'53/7889472/200000/1798777266054412966/1798777266054412966','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(4,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E03 - The Patient Compass.mkv',200000,'53/7889473/200000/1798777266055412965/1798777266055412965','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(5,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E04 - The Salted Orchard.mkv',200000,'53/7889474/200000/1798777266056412964/1798777266056412964','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(6,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E05 - The Reluctant Inheritance.mkv',200000,'53/7889475/200000/1798777266057412964/1798777266057412964','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(7,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E06 - The Quiet Compass.mkv',200000,'53/7889476/200000/1798777266058412963/1798777266058412963','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(8,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E07 - The Second Ferry.mkv',200000,'53/7889477/200000/1798777266060412961/1798777266060412961','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(9,2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E08 - The Counterfeit Harvest.mkv',200000,'53/7889478/200000/1798777266061412961/1798777266061412961','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(10,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E01 - The Upside-Down Staircase.mkv',200000,'53/7889480/200000/1798777266062412960/1798777266062412960','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(11,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E02 - The Second Anchor.mkv',200000,'53/7889481/200000/1798777266063412959/1798777266063412959','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(12,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E03 - The Upside-Down Teaspoon.mkv',200000,'53/7889482/200000/1798777266064412959/1798777266064412959','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(13,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E04 - The Reluctant Anchor.mkv',200000,'53/7889483/200000/1798777266065412958/1798777266065412958','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(14,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E05 - The Counterfeit Piano.mkv',200000,'53/7889484/200000/1798777266066412957/1798777266066412957','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(15,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E06 - The Late Harvest.mkv',200000,'53/7889485/200000/1798777266067412956/1798777266067412956','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(16,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E07 - The Crooked Inheritance.mkv',200000,'53/7889486/200000/1798777266068412955/1798777266068412955','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(17,2,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E08 - The Crooked Harvest.mkv',200000,'53/7889487/200000/1798777266069412955/1798777266069412955','1080p',3060000,0,'','',0,NULL,1798777268,NULL,0);
+INSERT INTO "file" VALUES(18,4,'films','Grandmother Versus the Moon (2024)/Grandmother Versus the Moon (2024) - 1080p.mkv',4938954407,'53/7889579/4938954407/1798777282484401062/1798777284556355371','1080p',5520000,0,'Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR','HARBR',1,1,1798777284,NULL,0);
 CREATE TABLE file_unit(
         file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
         at INTEGER NOT NULL,                    -- the first, the second
@@ -276,7 +276,7 @@ CREATE TABLE filing(
         done INTEGER NOT NULL DEFAULT 0,
         rest TEXT NOT NULL                      -- see FilingDoc
     ) STRICT;
-INSERT INTO "filing" VALUES(1,1,'Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR.[91e0fde49c-1]','films','Grandmother Versus the Moon (2024)/Grandmother Versus the Moon (2024) - 1080p.mkv',1,'{"from":{"root":"machine","path":"tmp/.bt-10xswtvj4xqfe/arrtery-e2e-7833fdfec6/mock/downloads/complete/arrtery/Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR.[91e0fde49c-1]/Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR.mkv"},"bytes":4938954407,"may_move":true,"file":{"id":0,"title":4,"units":[18],"place":{"root":"films","path":"Grandmother Versus the Moon (2024)/Grandmother Versus the Moon (2024) - 1080p.mkv"},"bytes":4938954407,"stamp":"53/6574911/4938954407/1798736806355462516/1798736808384038033","resolution":"1080p","length_ms":5520000,"credits_ms":0,"post":"Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR","crew":"HARBR","repack":1,"download":1,"added":1798736808,"absent":null},"captions":null,"of":"","replaces":[],"probe":{"length_ms":5520000,"width":1920,"height":1080,"credits_ms":0,"codec":"h264","light":"","rate":24000,"tracks":[{"language":"en","kind":"sound","for_sdh":false,"foreign_only":false,"pictures":false}]}}');
+INSERT INTO "filing" VALUES(1,1,'Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR.[f9f417e8f2-1]','films','Grandmother Versus the Moon (2024)/Grandmother Versus the Moon (2024) - 1080p.mkv',1,'{"from":{"root":"machine","path":"tmp/.bt-29e61t61n456g/arrtery-e2e-a8c45c947b/mock/downloads/complete/arrtery/Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR.[f9f417e8f2-1]/Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR.mkv"},"bytes":4938954407,"may_move":true,"file":{"id":0,"title":4,"units":[18],"place":{"root":"films","path":"Grandmother Versus the Moon (2024)/Grandmother Versus the Moon (2024) - 1080p.mkv"},"bytes":4938954407,"stamp":"53/7889579/4938954407/1798777282484401062/1798777284556355371","resolution":"1080p","length_ms":5520000,"credits_ms":0,"post":"Grandmother.Versus.the.Moon.2024.REPACK.1080p.WEB-DL.DDP5.1.H.264-HARBR","crew":"HARBR","repack":1,"download":1,"added":1798777284,"absent":null},"captions":null,"of":"","replaces":[],"probe":{"length_ms":5520000,"width":1920,"height":1080,"credits_ms":0,"codec":"h264","light":"","rate":24000,"tracks":[{"language":"en","kind":"sound","for_sdh":false,"foreign_only":false,"pictures":false}]}}');
 CREATE TABLE folder_answer(
         root TEXT NOT NULL,
         folder TEXT NOT NULL,
@@ -334,6 +334,7 @@ CREATE TABLE music_album(
         tries INTEGER NOT NULL DEFAULT 0,
         said TEXT NOT NULL DEFAULT ''
     ) STRICT;
+INSERT INTO "music_album" VALUES(1,1,'fc81d1ab-bb1e-4e22-be09-58d5c1290668','Red Umbrellas','red umbrellas','Album','2020-01-02',NULL,0,0,0,0,'');
 CREATE TABLE music_artist(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         mbid TEXT UNIQUE,                       -- NULL when known only from a directory
@@ -345,6 +346,7 @@ CREATE TABLE music_artist(
         page INTEGER NOT NULL DEFAULT 0,
         problem TEXT NOT NULL DEFAULT ''
     ) STRICT;
+INSERT INTO "music_artist" VALUES(1,'59a82d01-4d8a-4d79-90c8-ac4bd5712ed8','Summer Parade','Dream pop duo from Geelong · Group · AU','summer parade','',1798863670,0,'');
 CREATE TABLE music_file(
         path TEXT PRIMARY KEY,
         album INTEGER REFERENCES music_album(id) ON DELETE CASCADE,
@@ -355,6 +357,14 @@ CREATE TABLE music_file(
         bytes INTEGER NOT NULL,
         CHECK (album IS NOT NULL OR song IS NOT NULL OR recording <> '')
     ) STRICT, WITHOUT ROWID;
+CREATE TABLE music_rejection(
+        album INTEGER REFERENCES music_album(id) ON DELETE CASCADE,
+        song INTEGER REFERENCES music_song(id) ON DELETE CASCADE,
+        prints TEXT NOT NULL,
+        how TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        CHECK ((album IS NULL) <> (song IS NULL))
+    ) STRICT;
 CREATE TABLE music_settings(
         id INTEGER PRIMARY KEY CHECK (id = 1),
         enabled INTEGER NOT NULL,
@@ -363,6 +373,7 @@ CREATE TABLE music_settings(
         scanned INTEGER NOT NULL DEFAULT 0,
         problem TEXT NOT NULL DEFAULT ''
     ) STRICT;
+INSERT INTO "music_settings" VALUES(1,1,'','',0,'');
 CREATE TABLE music_song(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         artist INTEGER NOT NULL REFERENCES music_artist(id) ON DELETE CASCADE,
@@ -379,6 +390,7 @@ CREATE TABLE music_song(
         tries INTEGER NOT NULL DEFAULT 0,
         said TEXT NOT NULL DEFAULT ''
     ) STRICT;
+INSERT INTO "music_song" VALUES(1,1,1,'7c560b48-464c-4043-bba4-f614ed804b4f','High Street','high street','high street','',181900,'2020-01-02',1,0,0,'');
 CREATE TABLE name_answer(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
         name TEXT NOT NULL,
@@ -394,12 +406,12 @@ CREATE TABLE news(
         title INTEGER,                          -- it may be gone, and the news stays
         units TEXT NOT NULL DEFAULT '[]'
     ) STRICT;
-INSERT INTO "news" VALUES(1,1798736794,'filed','Library read: 17 videos',NULL,'[]');
-INSERT INTO "news" VALUES(2,1798736801,'asked','imke.osei requested The Moth Department',3,'[]');
-INSERT INTO "news" VALUES(3,1798736801,'asked','teodorv requested Grandmother Versus the Moon',4,'[]');
-INSERT INTO "news" VALUES(4,1798736801,'approved','You approved Grandmother Versus the Moon',4,'[]');
-INSERT INTO "news" VALUES(5,1798736801,'ordered','Grandmother Versus the Moon: download queued',4,'[18]');
-INSERT INTO "news" VALUES(6,1798736808,'filed','Grandmother Versus the Moon: ready to watch',4,'[18]');
+INSERT INTO "news" VALUES(1,1798777270,'filed','Library read: 17 videos',NULL,'[]');
+INSERT INTO "news" VALUES(2,1798777277,'asked','imke.osei requested The Moth Department',3,'[]');
+INSERT INTO "news" VALUES(3,1798777277,'asked','teodorv requested Grandmother Versus the Moon',4,'[]');
+INSERT INTO "news" VALUES(4,1798777277,'approved','You approved Grandmother Versus the Moon',4,'[]');
+INSERT INTO "news" VALUES(5,1798777277,'ordered','Grandmother Versus the Moon: download queued',4,'[18]');
+INSERT INTO "news" VALUES(6,1798777284,'filed','Grandmother Versus the Moon: ready to watch',4,'[18]');
 CREATE TABLE notice(
         id INTEGER PRIMARY KEY REFERENCES event(id) ON DELETE CASCADE,
         key TEXT NOT NULL UNIQUE,
@@ -412,8 +424,8 @@ CREATE TABLE notice(
         extent TEXT NOT NULL DEFAULT '',
         place TEXT NOT NULL DEFAULT ''          -- where in the app it is, for the link in a message
     ) STRICT;
-INSERT INTO "notice" VALUES(25,'request 1','asked','The Moth Department','','imke.osei',1798736801,'','requests');
-INSERT INTO "notice" VALUES(27,'request 2','asked','Grandmother Versus the Moon','','teodorv',1798736801,'','requests');
+INSERT INTO "notice" VALUES(25,'request 1','asked','The Moth Department','','imke.osei',1798777277,'','requests');
+INSERT INTO "notice" VALUES(27,'request 2','asked','Grandmother Versus the Moon','','teodorv',1798777277,'','requests');
 CREATE TABLE number(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
         catalogue TEXT NOT NULL,
@@ -484,7 +496,7 @@ CREATE TABLE owner(
         password TEXT NOT NULL,
         made INTEGER NOT NULL
     ) STRICT;
-INSERT INTO "owner" VALUES(1,'rowan','$argon2id$v=19$m=1024,t=1,p=1$YICmsV4dCtNcimpYIrnN+g$jT9Wgm1V9g9sI5eR803DFjgb6fkbP0hn780mptcYbbc',1798736792);
+INSERT INTO "owner" VALUES(1,'rowan','$argon2id$v=19$m=1024,t=1,p=1$SsZ6q8WABlamtjHQPRE33Q$nwpG7npY9bNsimyZt2CCv3zVCVkkL/JFT1uHBQAS9gI',1798777266);
 CREATE TABLE path_mapping(
         server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
         root TEXT NOT NULL,
@@ -522,22 +534,22 @@ CREATE TABLE place_changed(
         at INTEGER NOT NULL,
         UNIQUE (root, path)
     ) STRICT;
-INSERT INTO "place_changed" VALUES(1,'films','Copperwing (2025)/Copperwing (2025) 1080p.mkv',0,1798736799);
-INSERT INTO "place_changed" VALUES(2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E01 - Pilot.mkv',0,1798736799);
-INSERT INTO "place_changed" VALUES(3,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E02 - The Ninth Chimney.mkv',0,1798736799);
-INSERT INTO "place_changed" VALUES(4,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E03 - The Patient Compass.mkv',0,1798736799);
-INSERT INTO "place_changed" VALUES(5,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E04 - The Salted Orchard.mkv',0,1798736799);
-INSERT INTO "place_changed" VALUES(6,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E05 - The Reluctant Inheritance.mkv',0,1798736799);
-INSERT INTO "place_changed" VALUES(7,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E06 - The Quiet Compass.mkv',0,1798736799);
-INSERT INTO "place_changed" VALUES(8,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E07 - The Second Ferry.mkv',0,1798736800);
-INSERT INTO "place_changed" VALUES(9,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E08 - The Counterfeit Harvest.mkv',0,1798736800);
-INSERT INTO "place_changed" VALUES(10,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E01 - The Upside-Down Staircase.mkv',0,1798736800);
-INSERT INTO "place_changed" VALUES(11,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E02 - The Second Anchor.mkv',0,1798736800);
-INSERT INTO "place_changed" VALUES(12,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E03 - The Upside-Down Teaspoon.mkv',0,1798736800);
-INSERT INTO "place_changed" VALUES(13,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E04 - The Reluctant Anchor.mkv',0,1798736800);
-INSERT INTO "place_changed" VALUES(14,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E05 - The Counterfeit Piano.mkv',0,1798736800);
-INSERT INTO "place_changed" VALUES(15,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E06 - The Late Harvest.mkv',0,1798736801);
-INSERT INTO "place_changed" VALUES(16,'films','Grandmother Versus the Moon (2024)/Grandmother Versus the Moon (2024) - 1080p.mkv',0,1798736808);
+INSERT INTO "place_changed" VALUES(1,'films','Copperwing (2025)/Copperwing (2025) 1080p.mkv',0,1798777275);
+INSERT INTO "place_changed" VALUES(2,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E01 - Pilot.mkv',0,1798777275);
+INSERT INTO "place_changed" VALUES(3,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E02 - The Ninth Chimney.mkv',0,1798777275);
+INSERT INTO "place_changed" VALUES(4,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E03 - The Patient Compass.mkv',0,1798777275);
+INSERT INTO "place_changed" VALUES(5,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E04 - The Salted Orchard.mkv',0,1798777275);
+INSERT INTO "place_changed" VALUES(6,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E05 - The Reluctant Inheritance.mkv',0,1798777275);
+INSERT INTO "place_changed" VALUES(7,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E06 - The Quiet Compass.mkv',0,1798777275);
+INSERT INTO "place_changed" VALUES(8,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E07 - The Second Ferry.mkv',0,1798777276);
+INSERT INTO "place_changed" VALUES(9,'tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E08 - The Counterfeit Harvest.mkv',0,1798777276);
+INSERT INTO "place_changed" VALUES(10,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E01 - The Upside-Down Staircase.mkv',0,1798777276);
+INSERT INTO "place_changed" VALUES(11,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E02 - The Second Anchor.mkv',0,1798777276);
+INSERT INTO "place_changed" VALUES(12,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E03 - The Upside-Down Teaspoon.mkv',0,1798777276);
+INSERT INTO "place_changed" VALUES(13,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E04 - The Reluctant Anchor.mkv',0,1798777276);
+INSERT INTO "place_changed" VALUES(14,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E05 - The Counterfeit Piano.mkv',0,1798777276);
+INSERT INTO "place_changed" VALUES(15,'tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E06 - The Late Harvest.mkv',0,1798777277);
+INSERT INTO "place_changed" VALUES(16,'films','Grandmother Versus the Moon (2024)/Grandmother Versus the Moon (2024) - 1080p.mkv',0,1798777284);
 CREATE TABLE placed_subtitle(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         file INTEGER NOT NULL,
@@ -558,21 +570,21 @@ CREATE TABLE placed_subtitle(
         done INTEGER NOT NULL DEFAULT 0,
         UNIQUE (root, path)
     ) STRICT;
-INSERT INTO "placed_subtitle" VALUES(1,1,'[1]','films','Copperwing (2025)/Copperwing (2025) 1080p.en.srt','15670-50330c4db56d0a4496de34eee205759b','en',0,0,7,'900001690','Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-HARBR','Copperwing (2025)/Copperwing (2025) 1080p.mkv',200000,7080000,1798736799,1);
-INSERT INTO "placed_subtitle" VALUES(2,2,'[2]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E01 - Pilot.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600090','The.Glass.Parish.2021.S01E01.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E01 - Pilot.mkv',200000,3060000,1798736799,1);
-INSERT INTO "placed_subtitle" VALUES(3,3,'[3]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E02 - The Ninth Chimney.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600190','The.Glass.Parish.2021.S01E02.The.Ninth.Chimney.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E02 - The Ninth Chimney.mkv',200000,3060000,1798736799,1);
-INSERT INTO "placed_subtitle" VALUES(4,4,'[4]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E03 - The Patient Compass.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600290','The.Glass.Parish.2021.S01E03.The.Patient.Compass.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E03 - The Patient Compass.mkv',200000,3060000,1798736799,1);
-INSERT INTO "placed_subtitle" VALUES(5,5,'[5]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E04 - The Salted Orchard.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600390','The.Glass.Parish.2021.S01E04.The.Salted.Orchard.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E04 - The Salted Orchard.mkv',200000,3060000,1798736799,1);
-INSERT INTO "placed_subtitle" VALUES(6,6,'[6]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E05 - The Reluctant Inheritance.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600490','The.Glass.Parish.2021.S01E05.The.Reluctant.Inheritance.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E05 - The Reluctant Inheritance.mkv',200000,3060000,1798736799,1);
-INSERT INTO "placed_subtitle" VALUES(7,7,'[7]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E06 - The Quiet Compass.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600590','The.Glass.Parish.2021.S01E06.The.Quiet.Compass.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E06 - The Quiet Compass.mkv',200000,3060000,1798736799,1);
-INSERT INTO "placed_subtitle" VALUES(8,8,'[8]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E07 - The Second Ferry.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600690','The.Glass.Parish.2021.S01E07.The.Second.Ferry.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E07 - The Second Ferry.mkv',200000,3060000,1798736800,1);
-INSERT INTO "placed_subtitle" VALUES(9,9,'[9]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E08 - The Counterfeit Harvest.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600790','The.Glass.Parish.2021.S01E08.The.Counterfeit.Harvest.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E08 - The Counterfeit Harvest.mkv',200000,3060000,1798736800,1);
-INSERT INTO "placed_subtitle" VALUES(10,10,'[10]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E01 - The Upside-Down Staircase.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600890','The.Glass.Parish.2021.S02E01.The.Upside-Down.Staircase.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E01 - The Upside-Down Staircase.mkv',200000,3060000,1798736800,1);
-INSERT INTO "placed_subtitle" VALUES(11,11,'[11]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E02 - The Second Anchor.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600990','The.Glass.Parish.2021.S02E02.The.Second.Anchor.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E02 - The Second Anchor.mkv',200000,3060000,1798736800,1);
-INSERT INTO "placed_subtitle" VALUES(12,12,'[12]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E03 - The Upside-Down Teaspoon.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900601090','The.Glass.Parish.2021.S02E03.The.Upside-Down.Teaspoon.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E03 - The Upside-Down Teaspoon.mkv',200000,3060000,1798736800,1);
-INSERT INTO "placed_subtitle" VALUES(13,13,'[13]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E04 - The Reluctant Anchor.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900601190','The.Glass.Parish.2021.S02E04.The.Reluctant.Anchor.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E04 - The Reluctant Anchor.mkv',200000,3060000,1798736800,1);
-INSERT INTO "placed_subtitle" VALUES(14,14,'[14]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E05 - The Counterfeit Piano.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900601290','The.Glass.Parish.2021.S02E05.The.Counterfeit.Piano.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E05 - The Counterfeit Piano.mkv',200000,3060000,1798736800,1);
-INSERT INTO "placed_subtitle" VALUES(15,15,'[15]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E06 - The Late Harvest.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900601390','The.Glass.Parish.2021.S02E06.The.Late.Harvest.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E06 - The Late Harvest.mkv',200000,3060000,1798736801,1);
+INSERT INTO "placed_subtitle" VALUES(1,1,'[1]','films','Copperwing (2025)/Copperwing (2025) 1080p.en.srt','15670-50330c4db56d0a4496de34eee205759b','en',0,0,7,'900001690','Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-HARBR','Copperwing (2025)/Copperwing (2025) 1080p.mkv',200000,7080000,1798777275,1);
+INSERT INTO "placed_subtitle" VALUES(2,2,'[2]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E01 - Pilot.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600090','The.Glass.Parish.2021.S01E01.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E01 - Pilot.mkv',200000,3060000,1798777275,1);
+INSERT INTO "placed_subtitle" VALUES(3,3,'[3]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E02 - The Ninth Chimney.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600190','The.Glass.Parish.2021.S01E02.The.Ninth.Chimney.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E02 - The Ninth Chimney.mkv',200000,3060000,1798777275,1);
+INSERT INTO "placed_subtitle" VALUES(4,4,'[4]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E03 - The Patient Compass.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600290','The.Glass.Parish.2021.S01E03.The.Patient.Compass.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E03 - The Patient Compass.mkv',200000,3060000,1798777275,1);
+INSERT INTO "placed_subtitle" VALUES(5,5,'[5]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E04 - The Salted Orchard.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600390','The.Glass.Parish.2021.S01E04.The.Salted.Orchard.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E04 - The Salted Orchard.mkv',200000,3060000,1798777275,1);
+INSERT INTO "placed_subtitle" VALUES(6,6,'[6]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E05 - The Reluctant Inheritance.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600490','The.Glass.Parish.2021.S01E05.The.Reluctant.Inheritance.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E05 - The Reluctant Inheritance.mkv',200000,3060000,1798777275,1);
+INSERT INTO "placed_subtitle" VALUES(7,7,'[7]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E06 - The Quiet Compass.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600590','The.Glass.Parish.2021.S01E06.The.Quiet.Compass.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E06 - The Quiet Compass.mkv',200000,3060000,1798777275,1);
+INSERT INTO "placed_subtitle" VALUES(8,8,'[8]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E07 - The Second Ferry.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600690','The.Glass.Parish.2021.S01E07.The.Second.Ferry.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E07 - The Second Ferry.mkv',200000,3060000,1798777276,1);
+INSERT INTO "placed_subtitle" VALUES(9,9,'[9]','tv','The Glass Parish (2021)/Season 01/The Glass Parish - S01E08 - The Counterfeit Harvest.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600790','The.Glass.Parish.2021.S01E08.The.Counterfeit.Harvest.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 01/The Glass Parish - S01E08 - The Counterfeit Harvest.mkv',200000,3060000,1798777276,1);
+INSERT INTO "placed_subtitle" VALUES(10,10,'[10]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E01 - The Upside-Down Staircase.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600890','The.Glass.Parish.2021.S02E01.The.Upside-Down.Staircase.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E01 - The Upside-Down Staircase.mkv',200000,3060000,1798777276,1);
+INSERT INTO "placed_subtitle" VALUES(11,11,'[11]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E02 - The Second Anchor.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900600990','The.Glass.Parish.2021.S02E02.The.Second.Anchor.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E02 - The Second Anchor.mkv',200000,3060000,1798777276,1);
+INSERT INTO "placed_subtitle" VALUES(12,12,'[12]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E03 - The Upside-Down Teaspoon.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900601090','The.Glass.Parish.2021.S02E03.The.Upside-Down.Teaspoon.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E03 - The Upside-Down Teaspoon.mkv',200000,3060000,1798777276,1);
+INSERT INTO "placed_subtitle" VALUES(13,13,'[13]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E04 - The Reluctant Anchor.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900601190','The.Glass.Parish.2021.S02E04.The.Reluctant.Anchor.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E04 - The Reluctant Anchor.mkv',200000,3060000,1798777276,1);
+INSERT INTO "placed_subtitle" VALUES(14,14,'[14]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E05 - The Counterfeit Piano.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900601290','The.Glass.Parish.2021.S02E05.The.Counterfeit.Piano.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E05 - The Counterfeit Piano.mkv',200000,3060000,1798777276,1);
+INSERT INTO "placed_subtitle" VALUES(15,15,'[15]','tv','The Glass Parish (2021)/Season 02/The Glass Parish - S02E06 - The Late Harvest.en.srt','6770-53a4c4ec6b9914aa2700a299b50e278a','en',0,0,7,'900601390','The.Glass.Parish.2021.S02E06.The.Late.Harvest.1080p.WEB-DL.DDP5.1.H.264-HARBR','The Glass Parish (2021)/Season 02/The Glass Parish - S02E06 - The Late Harvest.mkv',200000,3060000,1798777277,1);
 CREATE TABLE play(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         server INTEGER NOT NULL,
@@ -609,10 +621,10 @@ CREATE TABLE poster(
         kind TEXT NOT NULL DEFAULT '',
         at INTEGER NOT NULL
     ) STRICT;
-INSERT INTO "poster" VALUES(1,'tmdb','https://image.tmdb.org/t/p/w500/copperwing.jpg','1-ab79b26e.jpg','image/jpeg',1798736794);
-INSERT INTO "poster" VALUES(2,'tvmaze','https://static.tvmaze.com/uploads/images/original_untouched/6/glass-parish-2021.jpg','2-f114fa68.jpg','image/jpeg',1798736794);
-INSERT INTO "poster" VALUES(3,'tvmaze','https://static.tvmaze.com/uploads/images/original_untouched/10/moth-department.jpg','3-36e4dd98.jpg','image/jpeg',1798736801);
-INSERT INTO "poster" VALUES(4,'tmdb','https://image.tmdb.org/t/p/w500/grandmother-moon.jpg','4-a63c7e20.jpg','image/jpeg',1798736801);
+INSERT INTO "poster" VALUES(1,'tmdb','https://image.tmdb.org/t/p/w500/copperwing.jpg','1-ab79b26e.jpg','image/jpeg',1798777270);
+INSERT INTO "poster" VALUES(2,'tvmaze','https://static.tvmaze.com/uploads/images/original_untouched/6/glass-parish-2021.jpg','2-f114fa68.jpg','image/jpeg',1798777270);
+INSERT INTO "poster" VALUES(3,'tvmaze','https://static.tvmaze.com/uploads/images/original_untouched/10/moth-department.jpg','3-36e4dd98.jpg','image/jpeg',1798777277);
+INSERT INTO "poster" VALUES(4,'tmdb','https://image.tmdb.org/t/p/w500/grandmother-moon.jpg','4-a63c7e20.jpg','image/jpeg',1798777277);
 CREATE TABLE rejected_length(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
         units TEXT NOT NULL,
@@ -687,8 +699,8 @@ CREATE TABLE request(
         back INTEGER NOT NULL DEFAULT 1,        -- 0: it does not bring back what the owner had let go of before
         CHECK ((part = 'season') = (season IS NOT NULL) AND (part = 'one') = (unit IS NOT NULL))
     ) STRICT;
-INSERT INTO "request" VALUES(1,3,2,'all',NULL,NULL,'asked',1798736801,'plex.watchlist 184643b7ba395c3e ee1521bb0a23263b68d5b132',0,1);
-INSERT INTO "request" VALUES(2,4,3,'all',NULL,NULL,'approved',1798736801,'plex.watchlist dd060c10750cdea8 a303f2b42ba9e8826694e847',0,1);
+INSERT INTO "request" VALUES(1,3,2,'all',NULL,NULL,'asked',1798777277,'plex.watchlist 184643b7ba395c3e ee1521bb0a23263b68d5b132',0,1);
+INSERT INTO "request" VALUES(2,4,3,'all',NULL,NULL,'approved',1798777277,'plex.watchlist dd060c10750cdea8 a303f2b42ba9e8826694e847',0,1);
 CREATE TABLE requester(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
@@ -732,16 +744,16 @@ CREATE TABLE root(
         sure TEXT NOT NULL DEFAULT '',          -- the path of which the owner said that it is right all the same
         again INTEGER NOT NULL DEFAULT 0        -- 1: something in it changed that we did not do
     ) STRICT, WITHOUT ROWID;
-INSERT INTO "root" VALUES('films','/srv/arrtery/mock/media/films','37bb41901d8a5c8658008852',0,0,0,30,1798736868,'',0,NULL,NULL,'/srv/arrtery/mock/media/films',1798736794,'',0,'',0);
-INSERT INTO "root" VALUES('tv','/srv/arrtery/mock/media/tv','3e204c1288a56ab41dfc529f',0,0,0,30,1798736868,'',0,NULL,NULL,'/srv/arrtery/mock/media/tv',1798736794,'',0,'',0);
+INSERT INTO "root" VALUES('films','/srv/arrtery/mock/media/films','5177d1a4d54b04cf89084ca1',0,0,0,30,1798777344,'',0,NULL,NULL,'/srv/arrtery/mock/media/films',1798777268,'',0,'',0);
+INSERT INTO "root" VALUES('tv','/srv/arrtery/mock/media/tv','8dde6bffc121b7d50c47a979',0,0,0,30,1798777344,'',0,NULL,NULL,'/srv/arrtery/mock/media/tv',1798777268,'',0,'',0);
 CREATE TABLE root_count(                    -- how many videos were in it, whatever they are
         root TEXT PRIMARY KEY,
         path TEXT NOT NULL,
         videos INTEGER NOT NULL,
         at INTEGER NOT NULL
     ) STRICT, WITHOUT ROWID;
-INSERT INTO "root_count" VALUES('films','/srv/arrtery/mock/media/films',1,1798736792);
-INSERT INTO "root_count" VALUES('tv','/srv/arrtery/mock/media/tv',16,1798736792);
+INSERT INTO "root_count" VALUES('films','/srv/arrtery/mock/media/films',1,1798777266);
+INSERT INTO "root_count" VALUES('tv','/srv/arrtery/mock/media/tv',16,1798777266);
 CREATE TABLE search_record(
         unit INTEGER PRIMARY KEY REFERENCES unit(id) ON DELETE CASCADE,
         looked INTEGER NOT NULL,
@@ -769,8 +781,8 @@ CREATE TABLE second_listing(
         due INTEGER NOT NULL,
         believed INTEGER NOT NULL
     ) STRICT;
-INSERT INTO "second_listing" VALUES(2,'tmdb',1798736794,1811696794,1);
-INSERT INTO "second_listing" VALUES(3,'tmdb',1798736801,1811696801,1);
+INSERT INTO "second_listing" VALUES(2,'tmdb',1798777270,1811737270,1);
+INSERT INTO "second_listing" VALUES(3,'tmdb',1798777277,1811737277,1);
 CREATE TABLE second_number(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
         catalogue TEXT NOT NULL,
@@ -847,14 +859,14 @@ CREATE TABLE server_state(
         doubted INTEGER NOT NULL DEFAULT 0,
         lost TEXT NOT NULL DEFAULT ''           -- what the owner is told as long as none of its files is one of ours. '': nothing
     ) STRICT;
-INSERT INTO "server_state" VALUES(8,1798736868,1798736799,0,1798736800,'tv /srv/arrtery/mock/media/tv
+INSERT INTO "server_state" VALUES(8,1798777344,1798777275,0,1798777276,'tv /srv/arrtery/mock/media/tv
 films /srv/arrtery/mock/media/films
 
-',1798736800,1,0,'');
-INSERT INTO "server_state" VALUES(9,1798736868,1798736799,0,1798736800,'tv /srv/arrtery/mock/media/tv
+',1798777276,1,0,'');
+INSERT INTO "server_state" VALUES(9,1798777344,1798777275,0,1798777276,'tv /srv/arrtery/mock/media/tv
 films /srv/arrtery/mock/media/films
 
-',1798736800,1,0,'');
+',1798777276,1,0,'');
 CREATE TABLE server_title(
         id INTEGER PRIMARY KEY,
         server INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
@@ -870,22 +882,23 @@ CREATE TABLE session(
         made INTEGER NOT NULL,
         seen INTEGER NOT NULL
     ) STRICT;
-INSERT INTO "session" VALUES(1,X'9B8EDDEF03D519022AC363AAC74635CA784F56F1EB961B56EDF426FDB281415C',1798736792,1798736792);
+INSERT INTO "session" VALUES(1,X'E4BA40E5EA7AAAC1A1F86D0CCAD76765DA7D926E5EE541EDFF436E7A69C46C04',1798777266,1798777266);
 CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
 INSERT INTO "setting" VALUES('advanced','{"avoid":[],"prefer":[],"most_mb_per_hour":null,"replace_by_itself":false,"sound":""}');
-INSERT INTO "setting" VALUES('backups.last','1798736792');
+INSERT INTO "setting" VALUES('backups.last','1798777266');
 INSERT INTO "setting" VALUES('backups.problem','');
-INSERT INTO "setting" VALUES('backups.tried','1798736792');
-INSERT INTO "setting" VALUES('known_browsers','NQxb_-jB-x9NyxZKoWRJN5PuGeLH1n3cNzJ6lTUyVTI');
+INSERT INTO "setting" VALUES('backups.tried','1798777266');
+INSERT INTO "setting" VALUES('known_browsers','53HW3vDbWnQVD3-w4_UkYaOf4zRt2222gQ1s-k6bR_o');
 INSERT INTO "setting" VALUES('languages','["en"]');
-INSERT INTO "setting" VALUES('me','91e0fde49c');
+INSERT INTO "setting" VALUES('me','f9f417e8f2');
 INSERT INTO "setting" VALUES('notices.file','17');
 INSERT INTO "setting" VALUES('notices.question','5');
 INSERT INTO "setting" VALUES('reads','{"sdh":"either","foreign":false,"only_from":0}');
-INSERT INTO "setting" VALUES('recognition.done','1798736794');
+INSERT INTO "setting" VALUES('recognition.done','1798777270');
 INSERT INTO "setting" VALUES('recognition.paused','');
 INSERT INTO "setting" VALUES('running','');
 INSERT INTO "setting" VALUES('setup','folders');
+INSERT INTO "setting" VALUES('site traffic 127.0.0.1','{"calls":[1798777270,1798777270,1798777270,1798777270,1798777270,1798777270,1798777271,1798777271,1798777277,1798777277,1798777277],"limited":0,"strikes":0,"until":0}');
 INSERT INTO "setting" VALUES('version','0.1.0');
 CREATE TABLE source(
         connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
@@ -895,8 +908,8 @@ CREATE TABLE source(
         used INTEGER NOT NULL DEFAULT 0,
         renews INTEGER NOT NULL DEFAULT 0       -- when its next day begins
     ) STRICT;
-INSERT INTO "source" VALUES(3,'1798696020 3460824107d608f77fa60ca92988f940 fe381ca80a379beccbed384b24d91ee8 cdea1089290d484b8f7845d7cdc14dc8 87d33c93398627fa8dd3b43142d70a94 27f08bbb5f9760dabbc98adc00420fb8',1798736794,0,0,0);
-INSERT INTO "source" VALUES(4,'1798696020 98a65cfefcdb660c%20-%20Late.with.Odalys.Finch.2026.12.30.Ulric.Birch.1080p.WEB.H264-KITE 86d9de4a42780fa9%20-%20Late.with.Odalys.Finch.2026.12.30.720p.HDTV.x264-CRUMB 96dd16e68f636378%20-%20The.Moth.Department.S02.720p.HDTV.x264-KITE 717be3413074601e%20-%20Late.with.Odalys.Finch.2026.12.29.Silas.Ravn.1080p.WEB.H264-KITE 3ee4f0c0a7fdc7c5%20-%20Late.with.Odalys.Finch.2026.12.29.720p.HDTV.x264-CRUMB',1798736794,0,0,0);
+INSERT INTO "source" VALUES(3,'1798696020 3460824107d608f77fa60ca92988f940 fe381ca80a379beccbed384b24d91ee8 cdea1089290d484b8f7845d7cdc14dc8 87d33c93398627fa8dd3b43142d70a94 27f08bbb5f9760dabbc98adc00420fb8',1798777270,0,0,0);
+INSERT INTO "source" VALUES(4,'1798696020 98a65cfefcdb660c%20-%20Late.with.Odalys.Finch.2026.12.30.Ulric.Birch.1080p.WEB.H264-KITE 86d9de4a42780fa9%20-%20Late.with.Odalys.Finch.2026.12.30.720p.HDTV.x264-CRUMB 96dd16e68f636378%20-%20The.Moth.Department.S02.720p.HDTV.x264-KITE 717be3413074601e%20-%20Late.with.Odalys.Finch.2026.12.29.Silas.Ravn.1080p.WEB.H264-KITE 3ee4f0c0a7fdc7c5%20-%20Late.with.Odalys.Finch.2026.12.29.720p.HDTV.x264-CRUMB',1798777271,0,0,0);
 CREATE TABLE subscription(
         action TEXT NOT NULL,
         connection INTEGER NOT NULL REFERENCES connection(id) ON DELETE CASCADE,
@@ -919,7 +932,7 @@ CREATE TABLE subtitle_quota(
         renews INTEGER NOT NULL,
         at INTEGER NOT NULL
     ) STRICT;
-INSERT INTO "subtitle_quota" VALUES(7,20,5,0,1798736801);
+INSERT INTO "subtitle_quota" VALUES(7,20,5,0,1798777277);
 CREATE TABLE subtitle_search(
         file INTEGER NOT NULL REFERENCES file(id) ON DELETE CASCADE,
         language TEXT NOT NULL,
@@ -982,10 +995,10 @@ CREATE TABLE title(
         -- So many of its videos say by their numbers which of the ways it is counted in is meant here.
         telling INTEGER NOT NULL DEFAULT 0
     ) STRICT;
-INSERT INTO "title" VALUES(1,'film','tmdb',1798736794,'films','Copperwing (2025)',NULL,NULL,'','',NULL,NULL,6,NULL,0,0,'',0);
-INSERT INTO "title" VALUES(2,'show','tvmaze',1798736794,'tv','The Glass Parish (2021)',NULL,NULL,'','',NULL,NULL,54,NULL,1,0,'',0);
-INSERT INTO "title" VALUES(3,'show','tvmaze',1798736801,NULL,NULL,NULL,NULL,'','',NULL,NULL,22,NULL,0,0,'',0);
-INSERT INTO "title" VALUES(4,'film','tmdb',1798736801,'films','Grandmother Versus the Moon (2024)',NULL,NULL,'','',NULL,NULL,25,NULL,0,0,'',0);
+INSERT INTO "title" VALUES(1,'film','tmdb',1798777270,'films','Copperwing (2025)',NULL,NULL,'','',NULL,NULL,6,NULL,0,0,'',0);
+INSERT INTO "title" VALUES(2,'show','tvmaze',1798777270,'tv','The Glass Parish (2021)',NULL,NULL,'','',NULL,NULL,54,NULL,1,0,'',0);
+INSERT INTO "title" VALUES(3,'show','tvmaze',1798777277,NULL,NULL,NULL,NULL,'','',NULL,NULL,22,NULL,0,0,'',0);
+INSERT INTO "title" VALUES(4,'film','tmdb',1798777277,'films','Grandmother Versus the Moon (2024)',NULL,NULL,'','',NULL,NULL,25,NULL,0,0,'',0);
 CREATE TABLE title_pause(title INTEGER PRIMARY KEY REFERENCES title(id) ON DELETE CASCADE, until INTEGER NOT NULL) STRICT;
 CREATE TABLE title_tag(
         title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
@@ -1114,14 +1127,14 @@ INSERT INTO "unit_facts" VALUES(6,'tvmaze','The Reluctant Inheritance','2021-04-
 INSERT INTO "unit_facts" VALUES(7,'tvmaze','The Quiet Compass','2021-04-08T21:00:00-04:00',51);
 INSERT INTO "unit_facts" VALUES(8,'tvmaze','The Second Ferry','2021-04-15T21:00:00-04:00',51);
 INSERT INTO "unit_facts" VALUES(9,'tvmaze','The Counterfeit Harvest','2021-04-22T21:00:00-04:00',51);
-INSERT INTO "unit_facts" VALUES(10,'tvmaze','The Upside-Down Staircase','2026-06-02T13:21:00-04:00',51);
-INSERT INTO "unit_facts" VALUES(11,'tvmaze','The Second Anchor','2026-06-09T13:21:00-04:00',51);
-INSERT INTO "unit_facts" VALUES(12,'tvmaze','The Upside-Down Teaspoon','2026-06-16T13:21:00-04:00',51);
-INSERT INTO "unit_facts" VALUES(13,'tvmaze','The Reluctant Anchor','2026-06-23T13:21:00-04:00',51);
-INSERT INTO "unit_facts" VALUES(14,'tvmaze','The Counterfeit Piano','2026-06-30T13:21:00-04:00',51);
-INSERT INTO "unit_facts" VALUES(15,'tvmaze','The Late Harvest','2026-07-07T13:21:00-04:00',51);
-INSERT INTO "unit_facts" VALUES(16,'tvmaze','The Crooked Inheritance','2026-07-14T13:21:00-04:00',51);
-INSERT INTO "unit_facts" VALUES(17,'tvmaze','The Crooked Harvest','2026-07-21T13:21:00-04:00',51);
+INSERT INTO "unit_facts" VALUES(10,'tvmaze','The Upside-Down Staircase','2026-06-03T00:36:00-04:00',51);
+INSERT INTO "unit_facts" VALUES(11,'tvmaze','The Second Anchor','2026-06-10T00:36:00-04:00',51);
+INSERT INTO "unit_facts" VALUES(12,'tvmaze','The Upside-Down Teaspoon','2026-06-17T00:36:00-04:00',51);
+INSERT INTO "unit_facts" VALUES(13,'tvmaze','The Reluctant Anchor','2026-06-24T00:36:00-04:00',51);
+INSERT INTO "unit_facts" VALUES(14,'tvmaze','The Counterfeit Piano','2026-07-01T00:36:00-04:00',51);
+INSERT INTO "unit_facts" VALUES(15,'tvmaze','The Late Harvest','2026-07-08T00:36:00-04:00',51);
+INSERT INTO "unit_facts" VALUES(16,'tvmaze','The Crooked Inheritance','2026-07-15T00:36:00-04:00',51);
+INSERT INTO "unit_facts" VALUES(17,'tvmaze','The Crooked Harvest','2026-07-22T00:36:00-04:00',51);
 INSERT INTO "unit_facts" VALUES(18,'tmdb','','2024-10-13',92);
 INSERT INTO "unit_facts" VALUES(19,'tvmaze','Pilot','2025-12-28',49);
 INSERT INTO "unit_facts" VALUES(20,'tvmaze','The Unposted Signal','2025-12-28',49);
@@ -1197,7 +1210,7 @@ CREATE TABLE unmatched_folder(
         isnt TEXT NOT NULL DEFAULT '[]',
         UNIQUE (root, folder, name)
     ) STRICT;
-INSERT INTO "unmatched_folder" VALUES(18,'films','holiday','',1798736868,0,0,NULL,1798736868,'No film “holiday” found','[]','',NULL,'[]');
+INSERT INTO "unmatched_folder" VALUES(18,'films','holiday','',1798777344,0,0,NULL,1798777344,'No film “holiday” found','[]','',NULL,'[]');
 CREATE TABLE unmatched_folder_file(
         root TEXT NOT NULL,
         path TEXT NOT NULL,
@@ -1206,7 +1219,7 @@ CREATE TABLE unmatched_folder_file(
         unmatched_folder INTEGER NOT NULL REFERENCES unmatched_folder(id) ON DELETE CASCADE,
         PRIMARY KEY (root, path)
     ) STRICT, WITHOUT ROWID;
-INSERT INTO "unmatched_folder_file" VALUES('films','holiday/beach.avi',100000,'53/6574915/100000/1798736808459456246/1798736808460456244',18);
+INSERT INTO "unmatched_folder_file" VALUES('films','holiday/beach.avi',100000,'53/7889586/100000/1798777284578399542/1798777284578399542',18);
 CREATE TABLE unmatched_folder_gone(
         root TEXT NOT NULL,
         path TEXT NOT NULL,
@@ -1237,24 +1250,24 @@ CREATE TABLE video_details(
         light TEXT NOT NULL DEFAULT '',
         rate INTEGER NOT NULL DEFAULT 0         -- pictures in a thousand seconds. 0: it does not say
     ) STRICT;
-INSERT INTO "video_details" VALUES(1,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(2,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(3,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(4,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(5,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(6,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(7,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(8,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(9,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(10,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(11,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(12,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(13,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(14,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(15,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(16,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(17,200000,1,1798736794,'',1920,1080,'h264','',24000);
-INSERT INTO "video_details" VALUES(18,4938954407,1,1798736808,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(1,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(2,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(3,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(4,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(5,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(6,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(7,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(8,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(9,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(10,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(11,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(12,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(13,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(14,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(15,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(16,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(17,200000,1,1798777270,'',1920,1080,'h264','',24000);
+INSERT INTO "video_details" VALUES(18,4938954407,1,1798777284,'',1920,1080,'h264','',24000);
 CREATE TABLE watchlist_item(
         key TEXT PRIMARY KEY,                   -- the part it came through, and what that calls it
         connection INTEGER NOT NULL,
@@ -1279,14 +1292,14 @@ CREATE TABLE watchlist_item(
         was INTEGER,
         passed INTEGER NOT NULL DEFAULT 0       -- 1: it was on the list already when that was looked at first, and is left alone
     ) STRICT, WITHOUT ROWID;
-INSERT INTO "watchlist_item" VALUES('plex.watchlist 184643b7ba395c3e ee1521bb0a23263b68d5b132',10,2,'show','The Moth Department',2025,'[{"key":"imdb","value":"tt99500010"},{"key":"tmdb","value":"9500010"},{"key":"tvdb","value":"8900010"}]',0,'taken',1,1,'',0,1798736801,0,0,0,0,0,NULL,0);
-INSERT INTO "watchlist_item" VALUES('plex.watchlist dd060c10750cdea8 a303f2b42ba9e8826694e847',10,3,'film','Grandmother Versus the Moon',2024,'[{"key":"imdb","value":"tt99000013"},{"key":"tmdb","value":"9000013"},{"key":"tvdb","value":"8900013"}]',0,'taken',2,1,'',0,1798736801,0,0,0,0,0,NULL,0);
+INSERT INTO "watchlist_item" VALUES('plex.watchlist 184643b7ba395c3e ee1521bb0a23263b68d5b132',10,2,'show','The Moth Department',2025,'[{"key":"imdb","value":"tt99500010"},{"key":"tmdb","value":"9500010"},{"key":"tvdb","value":"8900010"}]',0,'taken',1,1,'',0,1798777277,0,0,0,0,0,NULL,0);
+INSERT INTO "watchlist_item" VALUES('plex.watchlist dd060c10750cdea8 a303f2b42ba9e8826694e847',10,3,'film','Grandmother Versus the Moon',2024,'[{"key":"imdb","value":"tt99000013"},{"key":"tmdb","value":"9000013"},{"key":"tvdb","value":"8900013"}]',0,'taken',2,1,'',0,1798777277,0,0,0,0,0,NULL,0);
 CREATE TABLE watchlist_state(
         connection INTEGER PRIMARY KEY REFERENCES connection(id) ON DELETE CASCADE,
         how TEXT NOT NULL DEFAULT '',
         began INTEGER NOT NULL DEFAULT 0
     ) STRICT;
-INSERT INTO "watchlist_state" VALUES(10,'careful',1798736801);
+INSERT INTO "watchlist_state" VALUES(10,'careful',1798777277);
 CREATE INDEX tagged_titles ON title_tag(tag);
 CREATE INDEX facts_due ON facts(due) WHERE catalogue <> '';
 CREATE INDEX ident_value ON ident(key, value);
@@ -1328,6 +1341,8 @@ CREATE INDEX music_file_album ON music_file(album);
 CREATE INDEX music_file_song ON music_file(song);
 CREATE INDEX music_file_recording ON music_file(recording) WHERE recording <> '';
 CREATE INDEX music_file_words ON music_file(album, words) WHERE recording = '';
+CREATE INDEX music_rejection_album ON music_rejection(album) WHERE album IS NOT NULL;
+CREATE INDEX music_rejection_song ON music_rejection(song) WHERE song IS NOT NULL;
 CREATE INDEX download_album ON download(album) WHERE album IS NOT NULL;
 CREATE UNIQUE INDEX music_active_album ON download(album) WHERE album IS NOT NULL AND stage <> 'closed';
 CREATE INDEX download_song ON download(song) WHERE song IS NOT NULL;

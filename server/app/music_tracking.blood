@@ -178,7 +178,19 @@ priv fn search_music(b: store.MusicSearch, now: u64) -> bool needs { MusicTracki
                 ChangeFeed.changed(["music"])
                 return true
             }
-            let payload = core.Sources.fetch(f.source, o.key) ?? continue
+            let payload = core.Sources.fetch(f.source, o.key) catch {
+                arrtery.Fault { fault_kind, .. } => {
+                    let how = core.End.Bad { fault_kind }
+                    if how.permanent() {
+                        let prints = o.prints.clone()
+                        prints.push(core.offer_print(f.source, o.key))
+                        store.reject_music(b, prints, how, now)?
+                        said = "Indexer returned an unusable release"
+                    }
+                    continue
+                }
+                arrtery.Problem { .. } => continue
+            }
             let bytes = if payload.bytes > 0 { payload.bytes } else { o.bytes }
             if bytes > 12_000_000_000 || DryRun.only() || store.music_settings()? != s || read_mark(s.path) != s.mark { continue }
             if room.refuses(bytes, "music") is .Some(p) {

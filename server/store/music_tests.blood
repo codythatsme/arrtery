@@ -163,6 +163,10 @@ test "the shared ledger rechecks album requests, blocks duplicates, and never in
         assert request_album(album, false)?
         assert core.DownloadStore.open(d, payload, [], [])? == .None
         assert request_album(album, true)?
+        if music_due(now)? is .Some(b) {
+            reject_music(b, ["bad offer"], .Bad { fault_kind: .Damaged }, now)?
+            assert core.DownloadStore.open(core.Download { prints: ["bad offer"], ..d.clone() }, payload, [], [])?.is_none()
+        }
         let id = core.DownloadStore.open(d, payload, [], [])? ?? core.DownloadId { n: 0 }
         assert id.n > 0 && music_downloads()?[0].album_id() == .Some(album)
         assert core.DownloadStore.open(d, payload, [], [])? == .None
@@ -173,5 +177,8 @@ test "the shared ledger rechecks album requests, blocks duplicates, and never in
         assert music_page("", "wanted", 0, 0, now)?.albums.is_empty()
         assert native.value<u64>(sql"SELECT count(*) FROM news WHERE title IS NULL")? == 1
         assert native.value<u64>(sql"SELECT count(*) FROM event WHERE title IS NULL")? == 1
+        core.forget_downloader(d.downloader, now)?
+        assert !core.DownloadStore.take_up(id, core.ConnectionId { n: 5 }, now)?
+        assert request_album(album, true)? && core.DownloadStore.take_up(id, core.ConnectionId { n: 5 }, now)?
     } }
 }
