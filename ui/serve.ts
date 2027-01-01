@@ -874,7 +874,7 @@ export class Handler {
     }
     if (compare(bits, ['updates']) === 0) {
       if (way === 'PUT') {
-        w.updates = present(ask.tell) ? example('updates.newer.json') : example('updates.json')
+        w.updates = ask.tell ? example('updates.newer.json') : { ...example('updates.json'), tell: false }
       }
       if (way === 'POST') {
         w.updates = example('updates.downloading.json')
@@ -1064,9 +1064,6 @@ export class Handler {
         page.titles = page.titles.filter((t) => contains(w.assigned[t.id] ?? [], integer(query.tag)))
         Object.assign(page, { unknown: 0, unnamed: [] })
       }
-      if (contains(query, 'after')) {
-        page.titles = []
-      }
       if ((query.status ?? null) === 'missing') {
         page.titles = page.titles.filter((t) =>
           ['wanted', 'ordered', 'fetching', 'filing'].includes(t.status),
@@ -1077,19 +1074,13 @@ export class Handler {
       if (['added', 'year'].includes(query.sort ?? null)) {
         page.titles.sort(by((t) => -(t[query.sort] || 0), false))
       }
-      if (
-        words ||
-        contains(query, 'kind') ||
-        contains(query, 'after') ||
-        contains(query, 'status') ||
-        contains(query, 'tag')
-      ) {
-        Object.assign(page, {
-          total: page.titles.length,
-          here: page.titles.map((t) => t.here > 0).reduce((total, item) => total + Number(item), 0),
-          next: null,
-        })
-      }
+      page.total = page.titles.length
+      page.pages = Math.ceil(page.total / 12)
+      page.here = page.titles.filter((t) => t.here > 0).length
+      const number = Math.min(integer(query.page ?? '1'), page.pages)
+      const start = Math.max(0, number - 1) * 12
+      page.titles = page.titles.slice(start, start + 12)
+      page.next = number < page.pages ? number + 1 : null
       return this.json(page)
     }
     if (bits[0] === 'titles' && way === 'DELETE') {

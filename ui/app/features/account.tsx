@@ -273,6 +273,7 @@ export function About() {
           <Section title="Updates">
             <Toggle
               label="Check for updates daily"
+              hint="Check GitHub for new versions. You choose when to install them."
               checked={d.tell}
               disabled={tell.isPending}
               onChange={(v) => tell.mutate({ tell: v })}

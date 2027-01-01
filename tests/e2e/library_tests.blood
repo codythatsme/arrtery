@@ -97,7 +97,7 @@ test "nonsense about titles is refused" { provide { TestEnv.Set } {
     for change in ["{kind: song}", "{ids: []}", "{ids: [{key: '', value: ''}]}", "{monitor: maybe}", "{monitor: season}", "{quality: {resolution: 8k, size: small}}", "{kind: 7}", "{ids: x}"] {
         let _ = expect_refusal(400, "POST", "/api/titles", good.with(change).encode())
     }
-    for path in ["titles?kind=song", "titles?status=lost", "titles?sort=size", "titles?after=x", "titles?after=1-x", "news?after=x"] { let _ = expect_refusal(400, "GET", "/api/$path", "") }
+    for path in ["titles?kind=song", "titles?status=lost", "titles?sort=size", "titles?page=x", "titles?page=0", "titles?page=-1", "news?after=x"] { let _ = expect_refusal(400, "GET", "/api/$path", "") }
     for path in ["titles/99", "titles/0", "titles/x", "titles/99999999999999999999", "posters/99", "posters/arrtery.db", "posters/x", "find/song/tmdb:1", "find/film/tmdb"] { let _ = expect_refusal(404, "GET", "/api/$path", "") }
     assert titles("").is_empty()
 } }
@@ -112,7 +112,7 @@ test "a number too large is nonsense everywhere" { provide { TestEnv.Set } {
     let site = quoted(key_of("newznab").text("address"))
     for n in ["18446744073709551615", "9223372036854775808", "9000000000000001", "1${std.text.repeat("0", 30)}"] {
         let cases: Vec<(str, str, str, str)> = [
-            ("GET", "news?after=$n", "", "400"), ("GET", "titles?after=$n-60", "", "400"), ("GET", "titles?after=1-$n", "", "400"), ("GET", "titles/$n", "", "404"), ("DELETE", "titles/$n", "", "404"),
+            ("GET", "news?after=$n", "", "400"), ("GET", "titles?page=$n", "", "400"), ("GET", "titles/$n", "", "404"), ("DELETE", "titles/$n", "", "404"),
             ("GET", "posters/$n", "", "404"), ("POST", "titles/$n/monitor", "{monitor: all}", "404"), ("PUT", "titles/$n/quality", "{own: null}", "404"), ("POST", "titles/$n/match", "{name: x, never: true}", "404"),
             ("POST", "recognition/$n", "{never: true}", "404"), ("PUT", "connections/$n", "{test: missing}", "404"), ("DELETE", "connections/$n", "", "404"),
             ("DELETE", "keys/$n", "", "404"), ("GET", "find/film/tmdb:$n", "", "404 503"),
@@ -249,8 +249,15 @@ test "pages, search and order of the library" { provide { TestEnv.Set } {
     assert same(names.slice(0, 5).map({ n => n.split(" | ").get_cloned(0) ?? "" }), ["1987 Kilometres", "2041: The Long Weekend", "Antarctica, Continued", "The Ballad of Tram 5", "The Cartographer's Apology"])
     // A page has sixty, and the next one goes on behind it.
     let first = get("/api/titles")
-    let rest_of_them = get("/api/titles?after=${in_url(first.text("next"))}")
-    assert first.len("titles") == 60
+    assert first.num("next") == 2
+    let rest_of_them = get("/api/titles?page=2")
+    assert first.len("titles") == 60 && first.num("pages") == 2
+    assert get("/api/titles?page=1") == first
+    assert get("/api/titles?page=99") == rest_of_them
+    assert get("/api/titles?words=thund&page=2").len("titles") == 2
+    for arg in ["0", "-1", "wrong"] {
+        assert expect_refusal(400, "GET", "/api/titles?page=$arg", "").text("field") == "page"
+    }
     assert first.num("total").to_u64() == made + 1
     assert rest_of_them.is_null("next")
     // Nobody is on two pages or on none.

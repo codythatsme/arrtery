@@ -900,7 +900,7 @@ test "a release with resolution alone counts as TV for imported profiles" {
     }
 }
 
-test "imported remux permissions are separate per resolution and never override a global exclusion" {
+test "remuxes are allowed by default and library exclusions take precedence over imported permissions" {
     provide { TestMarks } {
         let b = a_context(1)
         let l = a_matcher(TitleUnits { title: b.title.clone(), units: b.units.clone() }, [], [])
@@ -908,32 +908,32 @@ test "imported remux permissions are separate per resolution and never override 
         offer.read = l.read(offer.offer.title, 0)
         let normal = a_post("Harbour.Lights.S01E01.1080p.BluRay.x264-TEST", [u(101)])
         normal.read = l.read(normal.offer.title, 0)
-        assert only_no(b, offer) == .Excluded { format: "Remux" }
-        b.exclude.tv_1080p_remux = false
         assert decide(b, [offer.clone()])[0].good()
         b.title.allowed = ["1080p", "4K Remux"]
-        assert only_no(b, offer) == .Excluded { format: "Remux" }
+        assert only_no(b, offer) == .Other { said: "Outside the imported quality profile" }
         assert decide(b, [normal.clone()])[0].good()
         b.title.allowed = ["1080p Remux"]
-        b.exclude.tv_1080p_remux = true
         assert decide(b, [offer.clone()])[0].good() && !decide(b, [normal])[0].good()
-        b.exclude.remux = true
+        let filters = Exclusions { tv: Formats { remux: true } }
+        b.exclude = filters.of(b.title.name.kind)
         assert only_no(b, offer) == .Excluded { format: "Remux" }
         let film = a_film_context([])
         film.needed = [u(1)]
         film.early = [u(1)]
+        film.exclude = filters.of(film.title.name.kind)
         let movie = a_film_post("Film.2025.1080p.BluRay.REMUX-TEST", .P1080)
         movie.read.formats.remux = true
         assert decide(film, [movie.clone()])[0].good()
         film.title.allowed = ["1080p Blu-ray", "1080p Remux"]
-        assert decide(film, [movie])[0].good()
+        assert decide(film, [movie.clone()])[0].good()
+        film.exclude.remux = true
+        assert only_no(film, movie) == .Excluded { format: "Remux" }
     }
 }
 
 test "a release title exclusion can reject an otherwise allowed remux or Blu-ray" {
     provide { TestMarks } {
         let b = a_context(1)
-        b.exclude.tv_1080p_remux = false
         let l = a_matcher(TitleUnits { title: b.title.clone(), units: b.units.clone() }, [], [])
         let c = a_post("Harbour.Lights.S01E01.1080p.BluRay.REMUX", [u(101)])
         c.read = l.read(c.offer.title, 0)
@@ -962,7 +962,6 @@ test "release exclusions distinguish full discs from encodes remuxes and 3D" {
         c.read = l.read("${post.offer.title}.BluRay.ISO", 0)
         assert decide(b, [c.clone()])[0].good()
         b.exclude.full_disc = true
-        b.exclude.tv_1080p_remux = false
         for label in ["BluRay.ISO", "BDMV", "BD50", "BD3D", "BR-DISK", "Complete.UHD.Blu-ray", "FULL.BLURAY", "BD.100", "DVD9", "Full.Disc", "Full-Disk", "FullDisc"] {
             c.read = l.read("${post.offer.title}.$label", 0)
             assert only_no(b, c) == .Excluded { format: "Full disc" }
@@ -971,7 +970,7 @@ test "release exclusions distinguish full discs from encodes remuxes and 3D" {
             c.read = l.read("${post.offer.title}.$label", 0)
             assert decide(b, [c.clone()])[0].good()
         }
-        b.exclude = Exclusions { remux: true, three_d: true }
+        b.exclude = Formats { remux: true, three_d: true }
         c.read = l.read("${post.offer.title}.BluRay.REMUX", 0)
         assert only_no(b, c) == .Excluded { format: "Remux" }
         c.read = l.read("${post.offer.title}.3D.HSBS", 0)

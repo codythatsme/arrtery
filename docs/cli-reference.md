@@ -835,13 +835,14 @@ Review    Resuming score holds is permanent.
 
   --films-resolution RES    sd, 720p, 1080p, 4k · Picture resolution
   --films-size SIZE         small, standard, best · Size preset
+  --films-exclude-full-disc BOOL  true or false · Exclude full discs
+  --films-exclude-remux BOOL  true or false · Exclude remuxes
+  --films-exclude-3d BOOL   true or false · Exclude 3D releases
   --tv-resolution RES       sd, 720p, 1080p, 4k · Picture resolution
   --tv-size SIZE            small, standard, best · Size preset
-  --exclude-full-disc BOOL  true or false · Exclude full disc releases
-  --exclude-remux BOOL      true or false · Exclude all remuxes
-  --exclude-tv-1080p-remux BOOL  true or false · Exclude 1080p TV remuxes
-                                 without an imported profile
-  --exclude-3d BOOL         true or false · Exclude 3D releases
+  --tv-exclude-full-disc BOOL  true or false · Exclude full discs
+  --tv-exclude-remux BOOL   true or false · Exclude remuxes
+  --tv-exclude-3d BOOL      true or false · Exclude 3D releases
   --resume-scores N         Resume exactly N titles on score holds · Minimum 1
   --preview                 Show effects without applying them
   --confirm REVIEW          Accept this exact preview using its review ID
@@ -922,7 +923,8 @@ Access    Owner session or full key
   --sdh SDH                 either, rather, never · Treatment of accessibility
                             subtitles
   --foreign BOOL            true or false · Include foreign dialogue
-  --only-new BOOL           true or false · Only fetch subtitles for new videos
+  --only-new BOOL           true or false · Skip automatic subtitle searches for
+                            existing videos
   --preview                 Show effects without applying them
   --if-revision REVISION    Require the revision returned by the previous read
 Do not combine --subtitle and --no-subtitles
@@ -1103,7 +1105,7 @@ Resume downloads and file changes
 Access    Owner session or full key
 Review    Downloads, replacements and file changes may start immediately.
 
-  --only-new                Skip subtitle backfill
+  --only-new                Skip automatic subtitle searches for existing videos
   --preview                 Show effects without applying them
   --confirm REVIEW          Accept this exact preview using its review ID
   --if-revision REVISION    Require the revision returned by the previous read
@@ -1976,8 +1978,8 @@ Access    Owner session or API key, including read-only
                             fetching, filing, here, suspect · Filter by unit
                             state
   --sort SORT               name, added, year · Sort order, default name
-  --after CURSOR            Use data.next from the last page with the same
-                            filters. Stop at null.
+  --page N                  Page number, starting at 1, 60 titles per page ·
+                            Minimum 1
 
 Example   arrtery titles list --status missing
 

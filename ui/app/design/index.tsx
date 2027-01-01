@@ -174,9 +174,14 @@ export function Page({
     </div>
   )
 }
-export function Section({ title, actions, children }: Content & { title: ReactNode; actions?: ReactNode }) {
+export function Section({
+  title,
+  actions,
+  label,
+  children,
+}: Content & { title: ReactNode; actions?: ReactNode; label?: string }) {
   return (
-    <section className="section">
+    <section className="section" aria-label={label}>
       <Row spread>
         <h2>{title}</h2>
         {actions}

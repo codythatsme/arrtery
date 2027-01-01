@@ -52,7 +52,7 @@ pub struct SearchContext {
     pub have: Vec<File> = []                  // its files
     pub choice: Choice
     pub advanced: Advanced = Advanced {}
-    pub exclude: Exclusions = Exclusions {}
+    pub exclude: Formats = Formats {}
     pub tried: Vec<Tried> = []
     pub blocks: Blocklist = Blocklist {}
     pub downloader_statuses: Vec<DownloaderStatus>
@@ -565,12 +565,10 @@ priv fn Match.in_profile(r: Match, allowed: Vec<str>) -> bool {
 priv fn SearchContext.weigh_words(b: SearchContext, c: Candidate, mut v: Verdict) -> () {
     if c.read.rough { v.no.push(.Rough) }
     if b.exclude.full_disc && c.read.formats.full_disc { v.no.push(.Excluded { format: "Full disc" }) }
-    let profile = !b.title.allowed.is_empty()
-    let outside = profile && !c.read.in_profile(b.title.allowed)
-    if c.read.formats.remux {
-        let tv_default = !profile && b.exclude.tv_1080p_remux && b.title.name.kind == .Show && c.read.resolution == .Some(.P1080)
-        if b.exclude.remux || tv_default || outside { v.no.push(.Excluded { format: "Remux" }) }
-    } else if outside { v.no.push(.Other { said: "Outside the imported quality profile" }) }
+    if b.exclude.remux && c.read.formats.remux { v.no.push(.Excluded { format: "Remux" }) }
+    if !b.title.allowed.is_empty() && !c.read.in_profile(b.title.allowed) {
+        v.no.push(.Other { said: "Outside the imported quality profile" })
+    }
     if b.exclude.three_d && c.read.formats.three_d { v.no.push(.Excluded { format: "3D" }) }
     for w in b.advanced.avoid {
         if has_word(c.offer.title, w) { v.no.push(.Avoided { word: w.clone() }) }

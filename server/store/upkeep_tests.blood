@@ -47,3 +47,18 @@ test "after a backup was put back only the posters that are gone are fetched aga
         }
     }
 }
+
+test "switching off daily checks forgets releases and discards late replies" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        assert updates()? == Updates { tell: true }
+        heard_of("1.2.3", "somewhere", 10, 20)?
+        assert updates()?.newest == "1.2.3"
+        tell_of_updates(false)?
+        heard_of("1.2.4", "somewhere", 20, 30)?
+        heard_nothing("offline", 40)?
+        assert updates()? == Updates { tell: false }
+        tell_of_updates(true)?
+        assert updates()? == Updates { tell: true }
+    } }
+}

@@ -32,6 +32,11 @@ priv fn named_values(c: Call, names: [str]) -> std.json.Value {
     (move b).finish()
 }
 
+priv fn put_field(doc: std.json.Value, path: str, value: std.json.Value) -> std.json.Value {
+    let pair = std.text.split_once(path, ".") ?? { return put(doc, path, value) }
+    put(doc, pair.before, put_field(at(doc, pair.before), pair.after, value))
+}
+
 priv fn change_settings(c: Call, before: std.json.Value) -> std.json.Value fails { Failure } {
     let key = c.leaf.read
     let out = editable(key, before)
@@ -55,8 +60,7 @@ priv fn change_settings(c: Call, before: std.json.Value) -> std.json.Value fails
         "quality" | "naming" => {
             for f in c.leaf.options {
                 if !c.has(f.name) || f.control || f.name == "resume-scores" { continue }
-                let pair = std.text.split_once(f.key, ".") ?? { fail broken_catalogue() }
-                out = put(out, pair.before, put(at(out, pair.before), pair.after, c.get(f.name)))
+                out = put_field(out, f.key, c.get(f.name))
             }
             if key == "quality" { out = put(out, "resume_scores", number(c.num("resume-scores"))) }
         }

@@ -12,6 +12,8 @@ priv fn installed_copy(page: str = "page") needs { Effects } {
     prepare_install(page)
     Server.start()
     owner()
+    // Each installation test publishes its own release before enabling checks.
+    let _ = put("/api/updates", "{tell: false}")
     if page == "app" {
         let _ = post("/api/setup/step", "{at: done}")
         return
@@ -79,7 +81,7 @@ test "only the signed in owner may install the newest release" { provide { TestE
     installed_copy()
     publish_update()
     assert expect_refusal(409, "POST", "/api/updates", update_body()).text("code") == "not_the_newest"
-    assert asked("github", "").is_empty()
+    assert !update_status().is("tell")
     offered_update()
     for v in ["99.0.0", our_version(), "../../x", ""] {
         assert expect_refusal(409, "POST", "/api/updates", "{version: '$v'}").text("code") == "not_the_newest"
