@@ -2,11 +2,17 @@
 /// Keep the downloader's own track names and the original files it may still be seeding.
 namespace app
 
-priv layer MusicFiler: core.Filer needs { core.Filer, core.Disk, Hands } {
+priv layer MusicFiler: core.Filer needs { core.Filer, core.Disk, Hands, Edits } {
     fn take(download: core.Download, file: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> core.FilingResult fails { arrtery.Fault, arrtery.Problem } {
-        if download.song_id() is .Some(id) { return take_songs(download, id, job, now)? }
-        if download.album_id() is .Some(id) { return take_music(download, id, job)? }
-        core.Filer.take(download, file, job, at, may_move, now)?
+        let .Some(target) = download.music else { return core.Filer.take(download, file, job, at, may_move, now)? }
+        // Stop and Try next use this same key. A cross-disk copy can finish long after it starts.
+        let key: Vec<str> = ["download/${download.id.n}"]
+        if !Edits.enter(key) { fail arrtery.Problem { cause: .Storage, said: "Checking whether this download is still wanted." } }
+        defer Edits.leave(key)
+        match target {
+            .Song { id } => take_songs(download, id, job, now)?
+            .Album { id } => take_music(download, id, job)?
+        }
     }
     fn useless(download: core.Download, files: Vec<str>) -> Vec<str> fails { arrtery.Problem } {
         if download.music.is_some() {

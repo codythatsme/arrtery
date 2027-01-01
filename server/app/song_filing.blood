@@ -32,7 +32,7 @@ priv fn matches_song(track: AudioTrack, s: store.SongToFile, release: str) -> bo
     release.starts_with("${core.plain_words(s.artist)} ") || core.track_words(track.name, "") != s.version
 }
 
-priv fn take_songs(o: core.Download, id: u64, job: Vec<arrtery.File>, now: u64) -> core.FilingResult needs { core.Disk, Hands } fails { arrtery.Problem, arrtery.Fault } {
+priv fn take_songs(o: core.Download, id: u64, job: Vec<arrtery.File>, now: u64) -> core.FilingResult needs { core.Disk, Hands, Edits } fails { arrtery.Problem, arrtery.Fault } {
     let files = audio_files(job)?
     let tags = files.filter({ f => f.recording != "" }).map({ f => f.recording.clone() })
     let targets = store.songs_for_filing(id, o.id, now, tags) catch { t => fail t.problem() }
@@ -50,6 +50,9 @@ priv fn take_songs(o: core.Download, id: u64, job: Vec<arrtery.File>, now: u64) 
     }
     for (choice, file) in selected {
         // Copying an earlier track can take long enough for someone to withdraw another.
+        let key: Vec<str> = ["music-song/${choice.id}"]
+        if !Edits.enter(key) { fail arrtery.Problem { cause: .Storage, said: "Checking whether this song is still wanted." } }
+        defer Edits.leave(key)
         let current = store.songs_for_filing(id, o.id, now, tags, choice.id) catch { t => fail t.problem() }
         let .Some(s) = current.get_view(0) else { continue }
         if s.here || !matches_song(file, s, release) { continue }

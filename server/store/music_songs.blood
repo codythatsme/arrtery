@@ -95,8 +95,10 @@ priv fn song_artist(mut tx: native.Tx, a: arrtery.Artist, now: u64) -> u64 needs
 
 priv fn add_recording(mut tx: native.Tx, r: arrtery.Recording, now: u64) -> u64 needs { native.Db } fails { native.DbError } {
     let song = r.song
-    // An existing request keeps its chosen destination, including while being filed.
-    if tx.first<SongOwner>(sql"SELECT id, artist FROM music_song WHERE mbid = ${song.mbid}")? is .Some(old) {
+    // A new album selection can replace a stopped, still-missing request. Never redirect an active job or a file.
+    if tx.first<SongOwner>(sql"SELECT id, artist FROM music_song s WHERE mbid = ${song.mbid}
+        AND (s.wanted OR ${r.album.is_none()} OR ${song_here()}
+            OR EXISTS(SELECT 1 FROM download WHERE song = s.id AND stage <> 'closed'))")? is .Some(old) {
         tx.run(sql"UPDATE music_song SET wanted = 1, tries = 0, due = 0, said = '' WHERE id = ${old.id}")?
         return old.artist
     }
@@ -111,7 +113,10 @@ priv fn add_recording(mut tx: native.Tx, r: arrtery.Recording, now: u64) -> u64 
     let words = music_words(song.title)
     let version = music_words(core.song_label(song.title, song.detail))
     tx.run(sql"INSERT INTO music_song(artist, album, mbid, title, words, version, detail, length_ms, released, wanted)
-        VALUES ($artist, $album, ${song.mbid}, ${song.title}, $words, $version, ${song.detail}, ${song.length_ms}, $released, 1)")?
+        VALUES ($artist, $album, ${song.mbid}, ${song.title}, $words, $version, ${song.detail}, ${song.length_ms}, $released, 1)
+        ON CONFLICT(mbid) DO UPDATE SET artist = excluded.artist, album = excluded.album, title = excluded.title,
+            words = excluded.words, version = excluded.version, detail = excluded.detail, length_ms = excluded.length_ms,
+            released = excluded.released, wanted = 1, tries = 0, due = 0, said = ''")?
     artist
 }
 @derive(Copy, sql.Row) priv struct SongOwner { priv id: u64, priv artist: u64 }

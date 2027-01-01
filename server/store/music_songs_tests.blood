@@ -11,7 +11,7 @@ test "a recording across albums is one request, independent of full albums and f
         assert set_music(true, "/music", "disk")?
         let artist = add_songs([arrtery.Recording { artist: BAND, song: HIGH, album: .Some(RECORD) }], now)? ?? 0
         let other = arrtery.Album { mbid: "93237726-e380-4679-b96a-ad4a1d7d0b75", title: "The First Jump" }
-        assert add_songs([arrtery.Recording { artist: BAND, song: HIGH, album: .Some(other) }], now)? == .Some(artist)
+        assert add_songs([arrtery.Recording { artist: BAND, song: HIGH, album: .Some(other.clone()) }], now)? == .Some(artist)
         assert artist_due(now)?.is_none()
         let page = music_page("", "all", 0, 0, now)?
         assert page.total == 1 && page.songs.len() == 1 && page.albums.len() == 1
@@ -37,8 +37,9 @@ test "a recording across albums is one request, independent of full albums and f
         assert requested_songs(now)? == 1
         assert request_song(id, false)? && music_due(now)?.is_none()
         assert follow_artist(artist, true, now)? && !music_page("", "songs", artist, 0, now)?.songs[0].wanted
-        assert request_song(id, true)? && requested_songs(now)? == 1
-        assert !music_page("", "all", artist, 0, now)?.albums[0].wanted
+        assert add_songs([arrtery.Recording { artist: BAND, song: HIGH, album: .Some(other.clone()) }], now)? == .Some(artist)
+        assert requested_songs(now)? == 1 && music_due(now)? is .Some(again) && again.id == id && again.album == other.title
+        assert !music_page("", "all", artist, 0, now)?.albums.any({ a => a.wanted })
     }
 }
 
