@@ -64,13 +64,13 @@ test "a late dry run cannot overwrite a newer quality choice" {
         let h = core.SearchRecord { unit: core.UnitId { n: 2 }, looked: NOW, would: 10, would_source: .Some(core.ConnectionId { n: source }), said: "1080p" }
         let late = core.SearchRecord { said: "720p", ..h.clone() }
         assert set_quality(core.Quality { shows: lower, ..hd }, .None, 0)?
-        assert keep_dry_run(t, lower, core.Exclusions {}, [], [late.clone()])?
+        assert keep_dry_run(t, lower, core.Formats {}, [], [late.clone()])?
         assert set_quality(hd, .None, 0)?
-        assert keep_dry_run(t, hd.shows, core.Exclusions {}, [], [h.clone()])?
-        assert !keep_dry_run(t, lower, core.Exclusions {}, [], [late.clone()])?
+        assert keep_dry_run(t, hd.shows, core.Formats {}, [], [h.clone()])?
+        assert !keep_dry_run(t, lower, core.Formats {}, [], [late.clone()])?
         assert title_record(t)? is .Some(f) && f.around.search_records == [h]
         let _ = native.run(sql"UPDATE title SET resolution = '720p', size = 'standard' WHERE id = ${t.n}")?
-        assert keep_dry_run(t, lower, core.Exclusions {}, [], [late])?
+        assert keep_dry_run(t, lower, core.Formats {}, [], [late])?
     } }
 }
 test "a dry run keeps choices across search mode edits and forgets a changed, disconnected or paused site's choices and refuses late answers" {
@@ -81,11 +81,11 @@ test "a dry run keeps choices across search mode edits and forgets a changed, di
         let choice = core.Quality.default().shows
         let h = core.SearchRecord { unit: core.UnitId { n: 2 }, looked: NOW, would: 10, said: "Site one", would_source: .Some(core.ConnectionId { n: first }) }
         let k = core.SearchRecord { unit: core.UnitId { n: 3 }, said: "Site two", would_source: .Some(core.ConnectionId { n: other }), ..h.clone() }
-        assert keep_dry_run(t, choice, core.Exclusions {}, [], [h.clone(), k.clone()])?
+        assert keep_dry_run(t, choice, core.Formats {}, [], [h.clone(), k.clone()])?
         let .Some(before) = title_record(t)? else { return assert false }
         disconnect(first)?
         assert title_record(t)? is .Some(left) && left.changed > before.changed && left.around.search_records == [k.clone()]
-        assert !keep_dry_run(t, choice, core.Exclusions {}, [], [h])?
+        assert !keep_dry_run(t, choice, core.Formats {}, [], [h])?
         let settings = Map.new<str, str>()
         for mode in ["all", "requests", "feed"] {
             settings.insert("search_mode", mode.clone())
@@ -95,10 +95,10 @@ test "a dry run keeps choices across search mode edits and forgets a changed, di
         settings.insert("address", "https://another.example")
         reconnect(other, "Other", settings, NOW + 20)?
         assert title_record(t)? is .Some(changed) && changed.around.search_records.is_empty()
-        assert keep_dry_run(t, choice, core.Exclusions {}, [], [k.clone()])?
+        assert keep_dry_run(t, choice, core.Formats {}, [], [k.clone()])?
         settings.insert("search_mode", "paused")
         reconnect(other, "Other", settings, NOW + 30)?
-        assert !keep_dry_run(t, choice, core.Exclusions {}, [], [k])?
+        assert !keep_dry_run(t, choice, core.Formats {}, [], [k])?
         assert title_record(t)? is .Some(after) && after.around.search_records.is_empty()
     } }
 }
@@ -108,10 +108,12 @@ test "a change to release filters clears the dry-run explanation and rejects lat
         let site = connect("newznab", "First", Map.new(), NOW)?
         let q = core.Quality.default()
         let h = core.SearchRecord { unit: core.UnitId { n: 2 }, looked: NOW, would: 10, said: "Site one", would_source: .Some(core.ConnectionId { n: site }) }
-        assert keep_dry_run(t, q.shows, core.Exclusions {}, [], [h.clone()])?
-        assert set_quality(q, .Some(core.Exclusions { remux: true }), 0)?
+        assert keep_dry_run(t, q.shows, core.Formats {}, [], [h.clone()])?
+        assert set_quality(q, .Some(core.Exclusions { films: core.Formats { remux: true } }), 0)?
+        assert keep_dry_run(t, q.shows, core.Formats {}, [], [h.clone()])?
+        assert set_quality(q, .Some(core.Exclusions { tv: core.Formats { remux: true } }), 0)?
         look_again_since(0)?
-        assert !keep_dry_run(t, q.shows, core.Exclusions {}, [], [h])?
+        assert !keep_dry_run(t, q.shows, core.Formats {}, [], [h])?
         let .Some(f) = title_record(t)? else { return assert false }
         let again = f.around.search_records[0]
         assert again.looked == 0 && again.would == 0 && again.would_source.is_none() && again.said.is_empty()

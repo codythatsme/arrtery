@@ -132,6 +132,8 @@ priv fn titles(req: http.Request) -> http.Response needs { native.Db, store.Titl
         tag = number_from(value)
         if (tag ?? 0) == 0 { fail bad("tag", "Choose a tag from the list.") }
     }
+    let asked_page = number_from(q.get_cloned("page") ?? "1") ?? 0
+    if asked_page == 0 { fail bad("page", "Choose a page starting at 1.") }
     let all = store.cards(kind, q.get_cloned("words") ?? "", sort, tag)?
     let known: Map<u64, store.TitleSummary> = Map.new()
     if is is .Some(i) {
@@ -143,16 +145,9 @@ priv fn titles(req: http.Request) -> http.Response needs { native.Db, store.Titl
         all.retain({ c => known.get_view(c.id) is .Some(g) && g.is is .Filing | .Fetching | .Ordered | .Wanted })
     }
     let there = store.titles_here()?
-    let from: u64 = 0
-    if q.get_cloned("after") is .Some(text) && text != "" {
-        // "19-60": the last one was title 19, and it was the 60th. If it is gone meanwhile, its place is still there.
-        let bits = text.split("-")
-        let ended = ApiError { status: 400, code: "bad_input", said: "Invalid page", field: "after" }
-        if bits.len() != 2 { fail ended }
-        let last = number_from(bits[0]) ?? { fail ended }
-        let place = number_from(bits[1]) ?? { fail ended }
-        from = if all.find_index({ c => c.id == last }) is .Some(i) { i + 1 } else { std.num.min(place, all.len()) }
-    }
+    let pages = (all.len() + ON_A_PAGE - 1) / ON_A_PAGE
+    // A library change can remove the last page while the owner is viewing it.
+    let from = std.num.min(asked_page, pages).saturating_sub(1) * ON_A_PAGE
     let to = std.num.min(from + ON_A_PAGE, all.len())
     let page = all.slice(from, to)
     if is is .None && !missing { known = title_summaries_of(page)? }
@@ -164,7 +159,7 @@ priv fn titles(req: http.Request) -> http.Response needs { native.Db, store.Titl
             said: if g.is == .Here && g.here < g.of { some_text(g.said) } else { worth_saying(g.is, g.said) }
         })
     }
-    let next: Option<str> = if to < all.len() && to > from { .Some("${all[to - 1].id}-$to") } else { .None }
+    let next: Option<u64> = if asked_page < pages { .Some(asked_page + 1) } else { .None }
     let unknown: u64 = 0
     for r in store.roots()? {
         if tag.is_some() { break }
@@ -172,7 +167,7 @@ priv fn titles(req: http.Request) -> http.Response needs { native.Db, store.Titl
         let p = store.progress(r.id)?
         unknown += p.waiting + p.asked
     }
-    answer(TitlesSaid { titles: cards, total: all.len(), here: all.count({ c => there.contains(c.id) }), next, unknown, unnamed: if unknown > 0 && from == 0 { store.unnamed(kind, q.get_cloned("words") ?? "", 5)? } else { [] } })
+    answer(TitlesSaid { titles: cards, total: all.len(), pages, here: all.count({ c => there.contains(c.id) }), next, unknown, unnamed: if unknown > 0 && from == 0 { store.unnamed(kind, q.get_cloned("words") ?? "", 5)? } else { [] } })
 }
 
 // ---- one title

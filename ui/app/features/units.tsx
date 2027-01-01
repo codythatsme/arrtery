@@ -23,9 +23,11 @@ import {
   Notice,
   Badge,
 } from '../design'
-import { Actions, ActionRow, FileName, Inspector, ItemHeading } from '../design/inspector'
+import { Actions, ActionRow, Facts, FileName, Inspector, ItemHeading } from '../design/inspector'
 import { MatchSource } from '../design/episode-picker'
 import { EpisodeInspector, SeasonList, SeasonPanel } from '../design/seasons'
+import { ReleaseChoice, ReleaseList } from '../design/releases'
+import { releaseAge, releaseOrders, releaseResults, type ReleaseOrder } from './release-results'
 import { VideoChoice, VideoInspector } from '../design/video'
 import {
   Trash2,
@@ -69,60 +71,107 @@ const verdicts: Record<Verdict, string> = {
 
 function Offers({ id }: { id: number }) {
   const [filter, search] = useState('')
+  const [order, sort] = useState<ReleaseOrder>('rank')
   const offers = useRead('units/:id/offers', { id })
   const take = useWrite('POST downloads')
   return (
     <Data query={offers}>
       {(d) => {
-        const term = filter.trim().toLowerCase()
-        const visible = term
-          ? d.offers.filter((o) => [o.name, o.source, o.said].join(' ').toLowerCase().includes(term))
-          : d.offers
+        const visible = releaseResults(d.offers, filter, order)
+        const now = Date.now() / 1000
         return (
           <Stack>
             {d.looking && <Muted>Checking sources…</Muted>}
             {d.problem && <Notice>{d.problem.said}</Notice>}
             {!d.looking && !d.problem && !d.offers.length && <Empty title="No releases found" />}
-            {(d.offers.length > 5 || filter) && (
-              <Field label="Filter releases" type="search" value={filter} onValue={search} />
-            )}
-            {term && !d.looking && !d.problem && d.offers.length > 0 && !visible.length && (
+            <ReleaseList
+              controls={
+                (d.offers.length > 1 || filter) && (
+                  <>
+                    <Field
+                      label="Filter releases"
+                      type="search"
+                      value={filter}
+                      onValue={search}
+                      placeholder="Name or format"
+                    />
+                    <Select label="Sort by" value={order} onValue={sort} options={releaseOrders} />
+                  </>
+                )
+              }
+            >
+              {visible.map((o) => {
+                const { format, video, audio, languages, group, pack } = o.media
+                const present = o.verdict === 'coming' || o.verdict === 'here'
+                const posted = o.posted ? date(o.posted) : 'Unknown'
+                const protocol = o.way === 'torrent' ? 'Torrent' : o.way
+                const spoken = languages.map(languageName).join(', ')
+                return (
+                  <ReleaseChoice
+                    key={o.id}
+                    name={o.name}
+                    quality={
+                      [resolution(o.resolution), format].filter(Boolean).join(' ') || 'Unknown quality'
+                    }
+                    technical={[video, audio, spoken].filter(Boolean).join(' · ')}
+                    indexer={o.source}
+                    protocol={[protocol, o.seeders != null && count(o.seeders, 'seeder')]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    size={bytes(o.bytes || null)}
+                    age={releaseAge(o.posted, now)}
+                    posted={posted}
+                    decision={
+                      (o.verdict !== 'fine' || o.said || pack) && (
+                        <Row as="span">
+                          {o.verdict !== 'fine' && (
+                            <Badge
+                              tone={
+                                o.verdict === 'no' || o.block
+                                  ? 'warning'
+                                  : o.verdict === 'best'
+                                    ? 'success'
+                                    : 'muted'
+                              }
+                            >
+                              {o.verdict === 'blocked' ? 'Blocked' : verdicts[o.verdict]}
+                            </Badge>
+                          )}
+                          {pack && <Badge>Pack</Badge>}
+                          {!present && o.said && <Muted>{o.said}</Muted>}
+                        </Row>
+                      )
+                    }
+                  >
+                    <Facts
+                      items={[
+                        ['Posted', posted],
+                        !!group && ['Release group', group],
+                        !!video && ['Video', video],
+                        !!audio && ['Audio', audio],
+                        !!spoken && ['Languages', spoken],
+                      ]}
+                    />
+                    {!present && (
+                      <Actions>
+                        {o.block ? (
+                          <Unblock id={o.block} />
+                        ) : (
+                          <ReleaseActions
+                            unit={id}
+                            offer={o.id}
+                            download={(prompt) => take.mutateAsync({ unit: id, offer: o.id }, prompt)}
+                          />
+                        )}
+                      </Actions>
+                    )}
+                  </ReleaseChoice>
+                )
+              })}
+            </ReleaseList>
+            {filter.trim() && !d.looking && !d.problem && d.offers.length > 0 && !visible.length && (
               <Empty title="No matching releases" />
             )}
-            <List>
-              {visible.map((o) => (
-                <VideoChoice
-                  key={o.id}
-                  name={o.name}
-                  showName={!!term && o.name.toLowerCase().includes(term)}
-                  actions={
-                    o.verdict !== 'here' &&
-                    o.verdict !== 'coming' &&
-                    (o.block ? (
-                      <Unblock id={o.block} />
-                    ) : (
-                      <ReleaseActions
-                        unit={id}
-                        offer={o.id}
-                        download={(prompt) => take.mutateAsync({ unit: id, offer: o.id }, prompt)}
-                      />
-                    ))
-                  }
-                >
-                  <Row as="span">
-                    <Text strong>{resolution(o.resolution ?? 'unknown')}</Text>
-                    <Muted>{bytes(o.bytes)}</Muted>
-                    {o.verdict !== 'fine' && (
-                      <Badge tone={o.verdict === 'no' || o.block ? 'warning' : 'muted'}>
-                        {o.verdict === 'blocked' ? 'Blocked' : verdicts[o.verdict]}
-                      </Badge>
-                    )}
-                  </Row>
-                  <Muted>{[o.source, o.way].filter(Boolean).join(' · ')}</Muted>
-                  {o.verdict !== 'coming' && o.verdict !== 'here' && o.said && <Muted>{o.said}</Muted>}
-                </VideoChoice>
-              ))}
-            </List>
             {take.isSuccess && <Notice tone="success">Download requested.</Notice>}
           </Stack>
         )

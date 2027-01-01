@@ -78,7 +78,7 @@ pub fn backed_up(now: u64, problem: str) needs { native.Db } fails { native.DbEr
 
 pub fn updates() -> Updates needs { native.Db } fails { native.DbError } {
     Updates {
-        tell: setting("updates.tell")? == .Some("yes"), newest: setting("updates.newest")? ?? "", link: setting("updates.link")? ?? "", out: number("updates.out", 0)?
+        tell: setting("updates.tell")? != .Some("no"), newest: setting("updates.newest")? ?? "", link: setting("updates.link")? ?? "", out: number("updates.out", 0)?
         looked: number("updates.looked", 0)?, problem: setting("updates.problem")? ?? ""
         failed: setting("updates.failed")? ?? "", failed_said: setting("updates.failed.said")? ?? "", failed_at: number("updates.failed.at", 0)?
     }
@@ -86,16 +86,23 @@ pub fn updates() -> Updates needs { native.Db } fails { native.DbError } {
 /// When nobody wants to hear of them any more, what was heard is forgotten.
 pub fn tell_of_updates(yes: bool) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
-        if yes { set_within(mut tx, "updates.tell", "yes")? } else { let _ = tx.run(sql"DELETE FROM setting WHERE name LIKE 'updates.%'")? }
+        if !yes { let _ = tx.run(sql"DELETE FROM setting WHERE name LIKE 'updates.%'")? }
+        set_within(mut tx, "updates.tell", if yes { "yes" } else { "no" })?
     }?
+}
+/// An in-flight check may finish after the owner switched checks off.
+priv fn checking_updates(mut tx: native.Tx) -> bool needs { native.Db } fails { native.DbError } {
+    tx.value<u64>(sql"SELECT count(*) FROM setting WHERE name = 'updates.tell' AND value = 'no'")? == 0
 }
 pub fn heard_of(newest: str, link: str, out: u64, now: u64) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
+        if !checking_updates(mut tx)? { return }
         for (name, value) in [("newest", newest.clone()), ("link", link.clone()), ("out", "$out"), ("looked", "$now"), ("problem", "")] { set_within(mut tx, "updates.$name", value)? }
     }?
 }
 pub fn heard_nothing(problem: str, now: u64) needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
+        if !checking_updates(mut tx)? { return }
         set_within(mut tx, "updates.looked", "$now")?
         set_within(mut tx, "updates.problem", problem)?
     }?

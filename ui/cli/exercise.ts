@@ -134,10 +134,10 @@ const queries: QueryExamples = {
       'missing',
       '--sort',
       'year',
-      '--after',
-      cursor,
+      '--page',
+      '2',
     ],
-    { tag: '2', kind: 'film', words: phrase, status: 'missing', sort: 'year', after: cursor },
+    { tag: '2', kind: 'film', words: phrase, status: 'missing', sort: 'year', page: '2' },
   ],
   find: ['search', [phrase, '--kind', 'show'], { words: phrase, kind: 'show' }],
   'languages/outlook': [

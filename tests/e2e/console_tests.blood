@@ -86,9 +86,10 @@ test "terminal settings preserve untouched values and refuse to overwrite a brow
     let preview = cli_data(["settings","quality","set","--films-resolution","4k","--preview"])
     assert preview.is_null("review") && preview.text("changes/0/path") == "films.resolution"
     assert get("/api/quality") == old.at("data")
-    let changed = result_of(["settings","quality","set","--if-revision",stamp.clone(),"--films-resolution","4k","--exclude-remux","false"],"",0)
+    let changed = result_of(["settings","quality","set","--if-revision",stamp.clone(),"--films-resolution","4k","--films-exclude-remux","true","--tv-exclude-3d","true"],"",0)
     assert changed.text("meta/revision") != stamp && changed.at("data") == get("/api/quality")
-    assert changed.at("data/tv") == old.at("data/tv") && !changed.is("data/exclude/remux")
+    assert changed.at("data/tv") == old.at("data/tv") && changed.is("data/exclude/films/remux")
+    assert changed.is("data/exclude/tv/three_d") && !changed.is("data/exclude/tv/remux")
     let edited = put("/api/quality",changed.at("data").with("{tv:{resolution:'720p',size:small}}").encode())
     let conflict = result_of(["settings","quality","set","--films-size","best","--if-revision",changed.text("meta/revision")],"",6)
     assert conflict.text("error/code") == "changed" && conflict.text("next/0/2") == "quality"

@@ -41,17 +41,17 @@ priv fn read_quality(saved: Option<str>) -> core.Quality fails { native.DbError 
 }
 
 @derive(sql.Row) priv struct SearchChoice { priv kind: str, priv resolution: Option<str>, priv size: Option<str>, priv defaults: Option<str>, priv exclusions: Option<str> }
-priv fn still_chosen(mut tx: native.Tx, id: core.TitleId, choice: core.Choice, exclude: core.Exclusions, allowed: Vec<str>) -> bool needs { native.Db } fails { native.DbError } {
+priv fn still_chosen(mut tx: native.Tx, id: core.TitleId, choice: core.Choice, exclude: core.Formats, allowed: Vec<str>) -> bool needs { native.Db } fails { native.DbError } {
     let .Some(t) = tx.first<SearchChoice>(sql"SELECT kind, resolution, size, (SELECT value FROM setting WHERE name = 'quality') AS defaults,
-        (SELECT value FROM setting WHERE name = 'excluded formats') AS exclusions
+        (SELECT value FROM setting WHERE name = 'release exclusions by library') AS exclusions
         FROM title WHERE id = ${id.n} AND removed IS NULL AND hold = '' AND allowed = ${std.text.join(allowed, ",")}")? else { return false }
-    let current = if t.exclusions is .Some(text) { doc_of<core.Exclusions>(text, "the setting excluded formats")? } else { core.Exclusions {} }
-    if current != exclude { return false }
+    let current = if t.exclusions is .Some(text) { doc_of<core.Exclusions>(text, "the setting release exclusions by library")? } else { core.Exclusions {} }
+    if current.of(kind_of(t.kind)) != exclude { return false }
     if t.resolution is .Some(resolution) && t.size is .Some(size) { return ChoiceText { resolution, size }.read()? == choice }
     read_quality(t.defaults)?.of(kind_of(t.kind), .None) == choice
 }
 pub fn exclusions() -> core.Exclusions needs { native.Db } fails { native.DbError } {
-    kept<core.Exclusions>("excluded formats")? ?? core.Exclusions {}
+    kept<core.Exclusions>("release exclusions by library")? ?? core.Exclusions {}
 }
 
 pub const SCORE_RULES: str = "Custom format rules"
@@ -71,7 +71,7 @@ pub fn set_quality(q: core.Quality, exclude: Option<core.Exclusions>, resume_sco
             tx.run(sql"UPDATE title SET hold = '', changed = changed + 1 WHERE ${scores_only()}")?
         }
         set_within(mut tx, "quality", std.json.encode(QualityText { shows: ChoiceText.of(q.shows), films: ChoiceText.of(q.films) }))?
-        if exclude is .Some(e) { set_within(mut tx, "excluded formats", std.json.encode(e))? }
+        if exclude is .Some(e) { set_within(mut tx, "release exclusions by library", std.json.encode(e))? }
         true
     }?
 }

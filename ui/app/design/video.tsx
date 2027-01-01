@@ -18,23 +18,19 @@ export function VideoChoice({
   children,
   name,
   actions,
-  showName,
 }: {
   children: ReactNode
   name: string
   actions: ReactNode
-  showName?: boolean
 }) {
   const summary = (
     <Stack as="span" gap="xs">
       {children}
-      {showName && <FileName name={name} />}
     </Stack>
   )
-  if (showName && !actions) return summary
   return (
     <Inspector summary={summary}>
-      {!showName && <FileName name={name} />}
+      <FileName name={name} />
       {actions && <Actions>{actions}</Actions>}
     </Inspector>
   )

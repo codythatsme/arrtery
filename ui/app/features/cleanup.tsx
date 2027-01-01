@@ -5,21 +5,7 @@ import { ReviewButton } from './reviews'
 import { useState } from 'react'
 import { useRead, useWrite } from '../api/client'
 import type { CleanupPlan } from '../api/schema'
-import {
-  Button,
-  Data,
-  Disclosure,
-  ErrorNote,
-  Field,
-  Muted,
-  Notice,
-  Panel,
-  Row,
-  Section,
-  Stack,
-  Text,
-  Toggle,
-} from '../design'
+import { Button, Data, ErrorNote, Field, Muted, Notice, Panel, Row, Section, Stack, Toggle } from '../design'
 
 export function CleanupSettings() {
   const q = useRead('cleanup')
@@ -35,16 +21,6 @@ export function CleanupSettings() {
               <LibraryPlan plan={p} only={!!only} />
             </Panel>
           ))}
-          <Disclosure title="How to restore a video">
-            <Text>
-              Move the video out of .arrtery-removed, remove the number and double dash from its name, then
-              rescan the library.
-            </Text>
-            <Muted>
-              Backups exclude videos. Subtitles and downloader files stay in place. Hard links keep using
-              space until the last copy is removed.
-            </Muted>
-          </Disclosure>
         </Stack>
       )}
     </Data>
@@ -57,7 +33,7 @@ function LibraryPlan({ plan: p, only }: { plan: CleanupPlan; only: boolean }) {
   const [days, set] = useState(String(p.days))
   const save = useWrite('PUT cleanup')
   const library = p.root === 'tv' ? 'TV shows' : 'Films'
-  const period = Number(days)
+  const period = purge ? Number(days) : p.days
   const invalid = !Number.isInteger(period) || period < 1 || period > 3650
   const review = (recycle && !p.recycle) || (purge && (!p.purge || period !== p.days))
   const changed = recycle !== p.recycle || purge !== p.purge || period !== p.days
@@ -74,24 +50,6 @@ function LibraryPlan({ plan: p, only }: { plan: CleanupPlan; only: boolean }) {
       },
       prompt,
     )
-  const periodField = (
-    <Field
-      label="Days to keep videos"
-      type="number"
-      value={days}
-      onValue={set}
-      min="1"
-      max="3650"
-      aria-invalid={invalid}
-      hint={
-        invalid
-          ? 'Enter a whole number from 1 to 3650.'
-          : purge
-            ? 'Includes videos you move to the bin manually. Deletion is permanent.'
-            : 'Automatic deletion is off.'
-      }
-    />
-  )
   const action = 'Save ' + (p.root === 'tv' ? 'TV settings' : 'film settings')
   return (
     <Section title={library}>
@@ -108,24 +66,38 @@ function LibraryPlan({ plan: p, only }: { plan: CleanupPlan; only: boolean }) {
         )}
         {p.problem && <Notice>{p.problem}</Notice>}
         <Toggle
-          label="Move replaced videos to bin"
+          label="Move replaced videos to the bin"
           checked={recycle}
           disabled={only && !p.recycle}
-          hint={recycle ? 'Scanned videos stay in place.' : undefined}
+          hint="Only applies to videos arrtery downloaded. When off, the old copy stays in the library."
           onChange={move}
         />
         <Toggle
-          label="Permanently delete new bin entries"
+          label="Permanently delete binned videos after a delay"
+          hint={
+            purge
+              ? 'Applies to future bin entries, including videos you move manually.'
+              : 'New bin entries are kept indefinitely, including videos you move manually.'
+          }
           checked={purge}
           disabled={only && !p.purge}
           onChange={expire}
         />
-        {purge || invalid ? (
-          periodField
-        ) : (
-          <Disclosure title="Retention period" value={count(period, 'day')}>
-            {periodField}
-          </Disclosure>
+        {purge && (
+          <Field
+            label="Days to keep videos in the bin"
+            type="number"
+            value={days}
+            onValue={set}
+            min="1"
+            max="3650"
+            aria-invalid={invalid}
+            hint={
+              invalid
+                ? 'Enter a whole number from 1 to 3650.'
+                : 'Deletion is permanent once this period ends.'
+            }
+          />
         )}
         {changed && (p.scheduled > 0 || p.pending > 0) && (
           <Notice>Saving cancels pending moves and deletion dates. Binned videos stay.</Notice>

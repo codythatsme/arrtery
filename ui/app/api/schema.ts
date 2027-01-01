@@ -354,13 +354,12 @@ export type Choice = z.infer<typeof Choice>
 export const Weighed = z.object({ resolution: Resolution, size: Size, gb_per_hour: z.number() })
 export type Weighed = z.infer<typeof Weighed>
 
-export const Exclusions = z.object({
+const Formats = z.object({
   full_disc: z.boolean(),
   remux: z.boolean(),
-  tv_1080p_remux: z.boolean(),
   three_d: z.boolean(),
 })
-export type Exclusions = z.infer<typeof Exclusions>
+export const Exclusions = z.object({ films: Formats, tv: Formats })
 
 export const QualityHolds = z.object({ shows: z.number(), films: z.number(), other: z.number() })
 export type QualityHolds = z.infer<typeof QualityHolds>
@@ -540,8 +539,9 @@ export type Card = z.infer<typeof Card>
 export const Titles = z.object({
   titles: z.array(Card),
   total: z.number(),
+  pages: z.number(),
   here: z.number(),
-  next: z.string().nullable(),
+  next: z.number().nullable(),
   unknown: z.number(),
   unnamed: z.array(z.string()),
 })
@@ -1055,6 +1055,15 @@ export const Offer = z.object({
   posted: z.number().nullable(),
   source: z.string(),
   way: z.string().nullable(),
+  seeders: z.number().nullable(),
+  media: z.object({
+    format: z.string(),
+    video: z.string(),
+    audio: z.string(),
+    languages: z.array(z.string()),
+    group: z.string(),
+    pack: z.boolean(),
+  }),
   verdict: Verdict.or(z.literal('blocked')),
   said: z.string(),
 })
