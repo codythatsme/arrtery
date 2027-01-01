@@ -76,7 +76,7 @@ async function connect(p, id, values, { edit = false, extra } = {}) {
       const input = dialog.getByLabel(label, { exact: true }).nth(index)
       if (!(await input.isVisible()))
         await dialog
-          .getByText(part.several ? 'Server options' : /^(More options|Search limits)$/)
+          .getByText(part.several ? 'Server options' : 'More options', { exact: true })
           .nth(index)
           .click()
       if (field.input === 'switch') {

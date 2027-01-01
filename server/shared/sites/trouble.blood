@@ -5,7 +5,7 @@ priv const HOUR: u64 = 3_600
 
 /// The only place where the key is written into anything.
 pub fn Site.send(s: Site, params: str, most: u64) -> arrtery.WebResponse needs { arrtery.Web } fails { arrtery.Problem } {
-    if s.limits.mode == .Paused { fail arrtery.Problem { cause: .Paused, said: "This search site is paused." } }
+    if s.mode == .Paused { fail arrtery.Problem { cause: .Paused, said: "This search site is paused." } }
     if s.api.is_empty() { fail arrtery.Problem { cause: .Setup, said: "The address of the site is missing." } }
     let key = ""
     std.enc.push_percent(mut key, s.key, .Component)
@@ -37,7 +37,7 @@ pub fn Site.check(s: Site, a: arrtery.WebResponse, now: u64) -> () fails { arrte
         401 => s.no_entry()
         403 => if is_page(a.body) { arrtery.Problem { cause: .Offline, said: "${s.host} refuses arrtery (403). Check that your account is active." } } else { s.no_entry() }
         404 | 405 | 410 => arrtery.Problem { cause: .Setup, said: "No API at ${s.host}. Check the site's API page." }
-        429 => arrtery.Problem { cause: .Offline, said: "${s.host} is limiting requests, waiting", until: now + wait_in(a, now, 600) }
+        429 => arrtery.Problem { cause: .Offline, said: "${s.host} is limiting requests, waiting", until: now + wait_in(a, now, HOUR) }
         _ => arrtery.Problem { cause: .Offline, said: "${s.host} has a problem (error ${a.status}), retrying", until: if a.header("Retry-After") is .Some(_) { now + wait_in(a, now, HOUR) } else { 0 } }
     }
 }

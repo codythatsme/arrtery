@@ -75,9 +75,9 @@ function Offers({ id }: { id: number }) {
           <Stack>
             {d.looking && <Muted>Checking sources…</Muted>}
             {d.problem &&
-              (d.problem.cause === 'turn' && d.problem.until ? (
+              (d.problem.cause === 'offline' && d.problem.until ? (
                 <Muted>
-                  {d.problem.said} Try again after {date(d.problem.until)}.
+                  {d.problem.said} · Retry after {date(d.problem.until)}
                 </Muted>
               ) : (
                 <Notice>{d.problem.said}</Notice>

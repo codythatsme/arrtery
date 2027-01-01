@@ -435,6 +435,18 @@ export function ConnectionForm({
               onChange={(on) => change(k, String(on))}
             />
           )
+        if (f.input === 'choice' && k === 'search_mode')
+          return (
+            <Stack key={k} gap="xs">
+              <Select
+                label={f.label}
+                value={v || 'requests'}
+                onValue={(v) => change(k, v)}
+                options={f.options.map((o) => [o.id, o.label] as const)}
+              />
+              <Muted>{f.help}</Muted>
+            </Stack>
+          )
         if (f.input === 'choice')
           return (
             <Select
@@ -495,11 +507,7 @@ export function ConnectionForm({
       {!setup && displayName}
       {Array.from({ length: count }, (_, i) => {
         const more = inputs(i, true)
-        const label = part.several
-          ? 'Server options'
-          : !setup && part.role === 'source'
-            ? 'Search limits'
-            : 'More options'
+        const label = part.several ? 'Server options' : 'More options'
         return (
           <Stack key={i}>
             {part.several && (

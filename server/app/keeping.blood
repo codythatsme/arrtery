@@ -83,24 +83,10 @@ priv fn still_there(c: store.SavedConnection) -> Option<store.SavedConnection> n
 /// copy of what is here can wait for some hours.
 priv const NEW_EVERY: u64 = 900
 priv const NEW_AT_LEISURE: u64 = 3 * 3_600
-/// A site that allows a hundred questions a day must have some left for looking, so what is new gets a third of them.
+/// Slow down polling only if the regular schedule would exceed a quota the site reports.
 priv fn new_every(per_day: u64, awaited: bool) -> u64 {
     let least = if awaited { NEW_EVERY } else { NEW_AT_LEISURE }
-    if per_day == 0 { least } else { std.num.max(least, 86_400 * 3 / per_day) }
-}
-/// Leave room for extra pages and connection tests, even if the provider says nothing about limits.
-priv fn feed_interval(limits: arrtery.SiteLimits, reported: u64, awaited: bool) -> u64 {
-    let daily = if reported == 0 { limits.daily } else { std.num.min(limits.daily, reported) }
-    std.num.max(new_every(daily, awaited), 3 * 3_600 / limits.hourly)
-}
-/// A poll can need capabilities and more than one page. If the host has only the end
-/// of its allowance left, wait for room before spending any of it on a partial result.
-priv fn room_for_feed(used: SiteUsage, limits: arrtery.SiteLimits) -> u64 {
-    site_ready_at(used, arrtery.SiteLimits {
-        hourly: std.num.max(1, limits.hourly.saturating_sub(2))
-        daily: std.num.max(1, limits.daily.saturating_sub(2))
-        ..limits
-    })
+    if per_day == 0 { least } else { std.num.max(least, 1 + 86_399 / per_day) }
 }
 /// A question may take this long, and reading what is new, which can be ten pages, so long.
 priv const QUESTION_S: u64 = 60
@@ -132,22 +118,26 @@ priv fn serve_once(c: store.SavedConnection, hidden: Vec<str>) -> Option<u64> ne
         problem = .Some(s)
         hear(c, problem, [])?
     }
+    let mode = arrtery.search_mode(c.settings)
     if SourceQueues.next(id) is .Some(q) {
+        // A request can reach the queue just after a mode change. A feed may still need to fetch a release.
+        if mode == .Paused || (mode == .Feed && q.1 is .Find) {
+            SourceQueues.answer(q.0, .Problem { problem: arrtery.Problem { cause: .Paused, said: "Title searches are paused." } })
+            return .Some(0)
+        }
         // It has said until when it is no use to ask. Whoever asks all the same is counted for it, and some sites close
         // an account that does.
         SourceQueues.answer(q.0, if problem is .Some(s) && s.until > now { .Problem { problem: s.clone() } } else { put_to(c, hidden, q.1)? })
         return .Some(0)
     }
-    let limits = arrtery.site_limits(c.settings)
-    if limits.mode == .Paused { return .Some(60) }
+    if mode == .Paused { return .Some(60) }
     if problem.is_some() && !CrashGuard.due(id, .Source, problem, Now.running(), now) { return .Some(60) }
     let s = store.source_state(id)?
-    let every = if s is .Some(x) { feed_interval(limits, x.per_day, !store.sought()?.is_empty()) } else { 0 }
+    let every = if s is .Some(x) { new_every(x.per_day, !store.sought()?.is_empty()) } else { 0 }
     let due = if s is .Some(x) && x.looked > 0 { x.looked + every } else { 0 }
     // Somebody may have set the clock back.
     if problem.is_none() && now < due && due <= now + every { return .Some(std.num.min(due - now, 60)) }
-    let host = saved_host(c)
-    let next = room_for_feed(site_usage(host, now)?, shared_limits(host, limits, store.connections()?))
+    let next = site_usage(saved_host(c), now)?.until
     if next > now { return .Some(std.num.min(next - now, 60)) }
     let first = !(s is .Some(x) && x.looked > 0)
     Stopwatch.start(NEW_S)
@@ -169,10 +159,7 @@ priv fn serve_once(c: store.SavedConnection, hidden: Vec<str>) -> Option<u64> ne
             TaskSignals.wake(SEEK_NOW)
             if first || problem.is_some() { TaskSignals.wake(SEEK_LATER) }
         }
-        .Err(x) => {
-            if x.cause == .Turn && x.until > now { return .Some(std.num.min(x.until - now, 60)) }
-            hear(c, .Some(hushed(x, hidden)), [])?
-        }
+        .Err(x) => hear(c, .Some(hushed(x, hidden)), [])?
     }
     .Some(0)
 }
@@ -206,8 +193,6 @@ priv fn put_to(c: store.SavedConnection, hidden: Vec<str>, q: ToSource) -> FromS
         .Fault { fault } => op.fault(fault.fault_kind)
         _ => op
     })
-    // A lookup deferred to preserve a fetch slot spent nothing and the site is still available.
-    if a is .Problem { problem } && problem.cause == .Turn && problem.until > 0 { return a }
     if q is .Find { store.spent(id, 1, spent, Now.seconds())? }
     hear(c, if a is .Problem { problem } { .Some(problem.clone()) } else { .None }, c.connection.hints)?
     a

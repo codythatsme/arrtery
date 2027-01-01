@@ -562,7 +562,7 @@ const guides: Record<string, string[]> = {
     'Direct imports support Sonarr, Radarr, Prowlarr and Lidarr. For Lidarr, run settings music set --enabled true first. Only music libraries can be imported after setup. For other apps, try arrtery help --search APP to find the corresponding settings.',
     'Use read APP --address URL --secret-fd key=0 with the app’s API key on stdin. For Sonarr or Radarr, include --history and --blocklist on that read if needed.',
     'Use show REF --section summary --wait to check counts and block_notice. Use list --verify to find ready read references, then draft them together.',
-    'Imported sites default to feeds and approved requests. Set search_mode, hourly_limit and daily_limit on each site link before applying. Arrtery shares account quota with Prowlarr even in dry run.',
+    'Imported sites default to feeds and approved requests. Set search_mode to all only if you also want to search for imported gaps. Arrtery shares account quota with Prowlarr even in dry run.',
     'Edit the choices file, run apply --input FILE --preview, then supply the listed --secret-fd bindings with --confirm. Applying consumes all pending previews.',
   ],
 }

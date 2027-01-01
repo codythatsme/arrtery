@@ -106,7 +106,7 @@ priv fn connections_health() -> Vec<ConnectionHealth> needs { native.Db, Now } f
     let out: Vec<ConnectionHealth> = []
     for c in all {
         let s = said(c, [])
-        let traffic: Option<SiteTraffic> = if is_source(c) { .Some(site_traffic(c, all, now)?) } else { .None }
+        let traffic: Option<SiteTraffic> = if is_source(c) { .Some(site_traffic(c, now)?) } else { .None }
         out.push(ConnectionHealth { id: s.id, part: s.part.clone(), name: s.name.clone(), role: s.role.clone(), problem: s.problem.clone(), traffic })
     }
     out
@@ -215,12 +215,6 @@ priv fn checked(part: arrtery.Part, given: Map<str, std.json.Value>, kept: Optio
             .Choice { options } => if s.key == EVENTS_SETTING { valid_events(text, options) } else { options.any({ o => o.id == text }) }
         }
         if !fits_input { fail bad(b.key, "${s.label} is not valid") }
-        if part.role is .Source && s.key is "hourly_limit" | "daily_limit" {
-            let n = whole_number(text)
-            if n == 0 || n > arrtery.MOST_SITE_REQUESTS { fail bad(b.key, "Enter a whole number from 1 to ${arrtery.MOST_SITE_REQUESTS}.") }
-            out.insert(b.key.clone(), "$n")
-            continue
-        }
         if s.key == "port" && s.input is .Number && !(whole_number(text) >= 1 && whole_number(text) <= 65_535) { fail bad(b.key, "A port is a number from 1 to 65535.") }
         out.insert(b.key.clone(), text)
     }
@@ -381,10 +375,10 @@ priv fn try_it(req: http.Request, home: str, caller: Caller) -> http.Response ne
     result.receipt = .Some(receipt(caller, "tested", .Some(passed))?)
     answer(result)
 }
-/// Changing limits or pausing must work even while the site is refusing requests.
+/// Changing the search mode must work even while the site is refusing requests.
 priv fn local_site_edit(settings: Map<str, str>, before: Map<str, str>) -> bool {
-    if arrtery.site_limits(settings).mode == .Paused { return true }
-    !before.is_empty() && arrtery.site_limits(settings) != arrtery.site_limits(before)
+    if arrtery.search_mode(settings) == .Paused { return true }
+    !before.is_empty() && arrtery.search_mode(settings) != arrtery.search_mode(before)
         && settings.lookup("address") == before.lookup("address") && settings.lookup("key") == before.lookup("key")
 }
 /// Of several things in one connection each is tried by itself, as if it were the only one: so what is wrong is said under

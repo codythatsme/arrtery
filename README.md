@@ -42,7 +42,8 @@ To try arrtery alongside another library manager, turn on **Dry run** during set
 - To keep previously rejected downloads out, choose **More to preview → Preview blocked releases** for each library. In **Blocked releases**, clear the filter and select all to include the whole folder. A filtered selection includes matches on every page.
 - **Monitor upcoming releases** follows the imported monitoring choices. Older gaps are opt-in. Choose all monitored gaps in the folder or use **Review titles** to pick individual titles.
 - Review any paused titles under **Quality**. Supported profiles keep their quality groups, upgrade target and standalone release exclusions. Automatic upgrades remain a separate setting.
-- **Feed and requests** watches new releases and searches for approved personal requests, including older watchlist additions. Imported gaps wait for a new release. Choose **Feed and searches** to search the backlog too.
+- New indexers default to **Feed and requests**. arrtery checks new releases for imported gaps and searches immediately for approved personal requests. Choose **Feed and searches** to search the backlog too.
+- **Health** shows recent requests and any pause requested by an indexer. arrtery spaces calls to each host at least two seconds apart and respects account quotas reported by the site. Dry run still uses the same account as other apps.
 
 ## Music
 

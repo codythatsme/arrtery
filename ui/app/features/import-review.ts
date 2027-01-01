@@ -159,10 +159,6 @@ export function importProblem({ choice, preview, app }: ImportPlan) {
   for (const link of choice.links) {
     const item = preview.links[link.index]
     if (!item) return 'Read this preview again.'
-    for (const cap of [link.hourly_limit, link.daily_limit]) {
-      if (cap !== undefined && (!Number.isInteger(cap) || cap < 1 || cap > 10000))
-        return 'Enter a whole number from 1 to 10,000 for each limit on ' + item.name + '.'
-    }
     if ((item.needs_key || link.address) && !link.key.trim())
       return 'Enter the credential for ' + item.name + ' or leave it out.'
   }

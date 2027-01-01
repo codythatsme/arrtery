@@ -89,7 +89,9 @@ priv fn summary_context() -> store.SummaryContext needs { native.Db, Roots, Down
     // What is found next is for the one whose turn it is. One that cannot work holds up nobody else.
     let busy = if core.whose_turn(downloader_statuses) is .Some(d) { store.downloads_waiting(d.id.n)? >= LINE } else { false }
     let (films, shows) = (kept_from(.Film, all, roots, away, new), kept_from(.Show, all, roots, away, new))
+    let modes = all.filter({ c => is_source(c) && c.connection.problem.is_none() }).map({ c => arrtery.search_mode(c.settings) })
     store.SummaryContext {
+        search_mode: if modes.contains(.All) { .All } else if modes.contains(.Requests) { .Requests } else { .Feed }
         downloader_statuses, names: all.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
         films: if films == "" { wasted.clone() } else { films }, shows: if shows == "" { wasted } else { shows }, away, busy
     }
@@ -104,7 +106,7 @@ priv fn kept_from(kind: arrtery.Kind, all: Vec<store.SavedConnection>, roots: Ve
     if !roots.contains(root) { return no_root(root).said }
     if away.contains(root) { return "Disk for ${what_is_in(root)} not found. $WAITS" }
     if new.contains(root) { return "Still reading your ${what_is_in(root)}" }
-    let active = sources.filter({ c => arrtery.site_limits(c.settings).mode != .Paused })
+    let active = sources.filter({ c => arrtery.search_mode(c.settings) != .Paused })
     if active.is_empty() { return "All search sites are paused." }
     let well = active.filter({ c => c.connection.problem is .None })
     if !well.is_empty() { return "" }
