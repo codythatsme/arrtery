@@ -22,6 +22,14 @@ async function eventually(label, test, timeout = 60000) {
   } while (Date.now() < until)
   throw Error('Timed out waiting for ' + label)
 }
+async function inspectMusic(p, name) {
+  const row = p.page
+    .locator('summary')
+    .filter({ has: p.page.getByText(name, { exact: true }) })
+    .first()
+  await row.waitFor()
+  if (!(await row.evaluate((el) => el.parentElement.open))) await row.click()
+}
 async function present(p, title) {
   await eventually(
     title,
@@ -40,14 +48,20 @@ async function connect(p, id, values, { edit = false, extra } = {}) {
   if (onboarding && id === 'opensubtitles') await p.button('Set up ' + part.name)
   else if (onboarding && edit) await p.button('Edit ' + part.name)
   else if (edit)
-    await p.button(
-      /^Edit /,
-      p.page
-        .locator('.row')
-        .filter({ hasText: part.name, has: p.page.getByText('Edit', { exact: true }) })
-        .last(),
-    )
-  else await p.button('Add ' + part.name)
+    await p.page
+      .getByRole('button', { name: /^Edit / })
+      .filter({ hasText: part.name })
+      .last()
+      .click()
+  else {
+    if (!onboarding) {
+      const add = p.page
+        .locator('details')
+        .filter({ has: p.page.getByLabel('Add ' + part.name, { exact: true }) })
+      if ((await add.count()) && !(await add.evaluate((el) => el.open))) await add.locator('summary').click()
+    }
+    await p.button('Add ' + part.name)
+  }
   const dialog = onboarding ? setup : p.page.getByRole('dialog').last()
   const action = edit ? 'Save connection' : 'Connect'
   async function fill(values, index) {
@@ -59,9 +73,9 @@ async function connect(p, id, values, { edit = false, extra } = {}) {
         onboarding && field.key === 'name' && /^(user )?name$/i.test(field.label) ? 'Username' : field.label
       const input = dialog.getByLabel(label, { exact: true }).nth(index)
       await input.waitFor({ state: 'attached' })
-      if (onboarding && !(await input.isVisible()))
+      if (!(await input.isVisible()))
         await dialog
-          .getByText(part.several ? 'Server options' : 'More options', { exact: true })
+          .getByText(part.several ? 'Server options' : /^(More options|Search limits)$/)
           .nth(index)
           .click()
       if (field.input === 'switch') {
@@ -83,30 +97,31 @@ async function requests(p, custom) {
   await p.signIn()
   await p.see('imke.osei')
   await p.goto('requests')
-  const film = p.section('Grandmother Versus the Moon')
+  const film = p.page.locator('.inspector').filter({ hasText: 'Grandmother Versus the Moon' })
+  await film.locator('summary').click()
   if (custom) {
-    await film.getByText('Download options').click()
     await film.getByLabel('Custom quality').check()
     await film.getByLabel('Resolution').selectOption('4k')
   }
   await p.button('Approve', film)
   await film.waitFor({ state: 'hidden' })
-  await p.button('Decline', p.section('The Moth Department'))
+  await p.button('Decline', p.page.locator('.inspector').filter({ hasText: 'The Moth Department' }))
   await p.see('No pending requests')
   if (custom) {
     await p.goto('settings/people')
-    await p.confirm('Always approve', p.page.locator('.list > div').filter({ hasText: 'imke.osei' }))
+    const person = p.page
+      .locator('.inspector')
+      .filter({ has: p.page.locator('summary').filter({ hasText: 'imke.osei' }) })
+    await person.locator('summary').click()
+    await p.confirm('Always approve', person)
     await p.see('Require approval')
     await p.goto('watching')
     await p.see('Slow Thunder')
   }
 }
 async function match(p, label) {
-  const row = p.page
-    .locator('.row')
-    .filter({ hasText: label, has: p.page.getByText('Match', { exact: true }) })
-    .last()
-  await p.button('Match', row)
+  const row = p.page.getByRole('button', { name: /Match/ }).filter({ hasText: label }).last()
+  await row.click()
   await row.waitFor({ state: 'hidden' })
 }
 async function configureFilms(p, mock) {
@@ -251,10 +266,18 @@ export const scenarios = {
     await match(p, /Harbour Nine.*2017/)
     for (const folder of ['Holiday 2019', 'untitled folder']) {
       const panel = p.section(folder)
+      await panel.getByText('Files and folders', { exact: true }).click()
       await p.confirm('Ignore', panel)
       await panel.waitFor({ state: 'hidden' })
     }
     await p.loc('link', /Kettle & Co/).click()
+    const group = p.page
+      .locator('.inspector')
+      .filter({ hasText: /Match .*episodes/ })
+      .first()
+    await group.locator('summary').click()
+    await group.locator('.action-row').first().click()
+    await p.page.getByText('File options', { exact: true }).click()
     await p.confirm('Ignore video')
     await p.goto('settings/quality')
     await p.page.getByLabel('TV episode file size').selectOption('small')
@@ -294,23 +317,29 @@ export const scenarios = {
     // The review names the download it will replace. Let the automatic choice start first.
     await p.see('Downloading')
     await p.button('Choose release')
-    await p.confirm('Download release', p.page.locator('.list > div').filter({ hasText: '720p' }).first())
+    const release = p.page.locator('.inspector').filter({ hasText: '720p' }).first()
+    await release.locator('summary').click()
+    await p.confirm('Download release', release)
     await p.see('Download requested.')
     await p.goto('activity')
     await p.loc('tab', 'Downloads').click()
-    await p.see(/Copperwing.*720p/)
+    const download = p.page.locator('.inspector').filter({ hasText: 'Copperwing' })
+    await download.filter({ hasText: '720p' }).locator('summary').click()
     await p.confirm('Try next release')
     await eventually('replacement', async () => {
       const { now } = await p.api('downloads')
       return now.length === 1 && !now[0].name.includes('720p')
     })
-    await p.confirm('Cancel download')
+    await download.filter({ hasNotText: '720p' }).locator('summary').waitFor()
+    if (!(await download.evaluate((el) => el.open))) await download.locator('summary').click()
+    await p.confirm('Cancel download', download)
     await p.see('No active downloads')
   },
   'evening-by-hand': async (p, mock) => {
     await p.signIn()
     await p.goto('activity')
     await p.loc('tab', 'Untracked').click()
+    await p.page.locator('.inspector > summary').filter({ hasText: 'Marrow & Tin' }).click()
     await p.button('Import file')
     await present(p, 'Marrow & Tin')
     const { services } = await told(mock)
@@ -388,8 +417,10 @@ export const scenarios = {
     await p.loc('button', /^Summer Parade/).click()
     await p.see('In Lidarr')
     await p.shoot('music-imported')
+    await inspectMusic(p, 'Red Umbrellas')
     await p.button('Request Red Umbrellas')
     await p.button('Wanted')
+    await inspectMusic(p, 'Red Umbrellas')
     await p.loc('button', 'Skip Red Umbrellas').waitFor()
     await p.button('Upcoming')
     await p.see('Pale Sun')
@@ -458,9 +489,13 @@ export const scenarios = {
     await p.button('Search MusicBrainz')
     await p.see('Finch Avenue')
     await p.shoot('music-search')
+    await inspectMusic(p, 'Finch Avenue')
     await p.button('Follow')
     await p.see('Evening Papers')
+    assert.equal(await p.loc('button', 'Request Evening Papers').count(), 0)
+    await inspectMusic(p, 'First Frost')
     await p.loc('button', 'Skip First Frost').waitFor()
+    await inspectMusic(p, 'Evening Papers')
     await p.button('Request Evening Papers')
     await p.loc('button', 'Skip Evening Papers').waitFor()
     await p.button('Show all artists')
@@ -468,7 +503,10 @@ export const scenarios = {
     await p.loc('combobox', 'Search for').selectOption('album')
     await p.fill('Album name', 'Red Umbrellas')
     await p.button('Search MusicBrainz')
+    await inspectMusic(p, 'Red Umbrellas')
     await p.button('Request album')
+    await p.loc('dialog', 'Add music').waitFor({ state: 'hidden' })
+    await inspectMusic(p, 'Red Umbrellas')
     await p.loc('button', 'Skip Red Umbrellas').waitFor()
     await p.button('Show all artists')
     await p.see('Finch Avenue')
@@ -481,6 +519,7 @@ export const scenarios = {
     await p.button('Wanted')
     await p.see('Evening Papers')
     await p.see('Red Umbrellas')
+    await inspectMusic(p, 'Red Umbrellas')
     await p.button('Skip Red Umbrellas')
     await p.page.getByText('Red Umbrellas', { exact: true }).waitFor({ state: 'hidden' })
     await p.fill('Filter your collection', 'Finch')
@@ -511,43 +550,58 @@ export const scenarios = {
     await p.loc('combobox', 'Search for').selectOption('song')
     await p.fill('Song title', 'High Street')
     await p.button('Search MusicBrainz')
-    await p.loc('button', 'Request High Street by Summer Parade').waitFor()
-    await p.loc('button', 'Request High Street (Live) by Summer Parade').waitFor()
+    await p.see('High Street')
+    await p.see('High Street (Live)')
+    assert.equal(await p.loc('button', 'Request High Street by Summer Parade').count(), 0)
     await p.shoot('music-song-search')
+    await inspectMusic(p, 'High Street (Live)')
+    assert.equal(await p.loc('button', 'Request High Street by Summer Parade').count(), 0)
     await p.button('Request High Street (Live) by Summer Parade')
+    await p.loc('dialog', 'Add music').waitFor({ state: 'hidden' })
+    await inspectMusic(p, 'High Street (Live)')
     await p.loc('button', 'Stop tracking High Street (Live)').waitFor()
     await p.button('Add music')
     await p.loc('combobox', 'Search for').selectOption('album')
     await p.fill('Album name', 'Red Umbrellas')
     await p.button('Search MusicBrainz')
+    await inspectMusic(p, 'Red Umbrellas')
     await p.button('Tracks on Red Umbrellas')
-    await p.loc('checkbox', '1. High Street').check()
-    await p.loc('checkbox', '2. Bus Stop').check()
+    await p.loc('checkbox', /^1\. High Street/).check()
+    await p.loc('checkbox', /^2\. Bus Stop/).check()
     await p.shoot('music-tracks')
     await p.button('Request 2 songs')
-    await p.loc('button', 'Stop tracking Bus Stop').waitFor()
-    await p.loc('button', 'Stop tracking High Street').waitFor()
-    await p.loc('button', 'Request Red Umbrellas').waitFor()
+    await p.see('Bus Stop')
+    await p.see('High Street')
+    await p.see('Red Umbrellas')
     await p.shoot('music-songs')
+    await inspectMusic(p, 'High Street')
+    await p.loc('button', 'Stop tracking High Street').waitFor()
+    await inspectMusic(p, 'Red Umbrellas')
+    await p.loc('button', 'Request Red Umbrellas').waitFor()
+    await inspectMusic(p, 'Bus Stop')
     await p.button('Stop tracking Bus Stop')
     await p.loc('button', 'Request Bus Stop').waitFor()
     await p.fill('Filter your collection', 'Umbrellas')
     await p.loc('button', 'Request Bus Stop').waitFor({ state: 'hidden' })
+    await inspectMusic(p, 'Red Umbrellas')
     await p.button('Tracks on Red Umbrellas')
-    const first = p.loc('checkbox', '1. High Street')
+    const first = p.loc('checkbox', /^1\. High Street/)
     await first.waitFor()
     assert.ok((await first.isChecked()) && (await first.isDisabled()))
-    await p.loc('checkbox', '2. Bus Stop').check()
+    await p.loc('checkbox', /^2\. Bus Stop/).check()
     await p.page.setViewportSize({ width: 390, height: 844 })
     await p.page.emulateMedia({ colorScheme: 'dark' })
     await p.shoot('music-tracks-phone')
     await p.button('Request 1 song')
+    await p.loc('dialog', 'Choose songs').waitFor({ state: 'hidden' })
+    await inspectMusic(p, 'Bus Stop')
     await p.loc('button', 'Stop tracking Bus Stop').waitFor()
     await p.button('Songs')
-    await p.loc('button', 'Request Red Umbrellas').waitFor({ state: 'hidden' })
+    await p.page.getByText('Red Umbrellas', { exact: true }).waitFor({ state: 'hidden' })
     await p.shoot('music-songs-phone', { fullPage: true })
     await p.fill('Filter your collection', 'live')
-    await p.loc('button', 'Stop tracking High Street').waitFor({ state: 'hidden' })
+    await p.page.getByText('High Street', { exact: true }).waitFor({ state: 'hidden' })
+    await inspectMusic(p, 'High Street (Live)')
     await p.loc('button', 'Stop tracking High Street (Live)').waitFor()
     assert.equal((await p.api('music')).songs.length, 3)
   },
@@ -583,7 +637,7 @@ export const scenarios = {
     const { services } = await told(mock)
     await connect(p, 'newznab', services.newznab2)
     const sources = p.section('Search sites')
-    await p.button('Move up', sources)
+    await p.button(/^Move .* up$/, sources)
     await eventually(
       'site order',
       async () =>
@@ -625,6 +679,7 @@ export const scenarios = {
     await p.button('Subtitles')
     await p.confirm('Remove subtitles')
     await p.page.getByRole('combobox', { name: 'Language' }).selectOption('de')
+    await p.page.locator('.inspector').filter({ hasText: 'Use subtitles' }).first().locator('summary').click()
     await p.confirm('Use subtitles')
     await p.see('Subtitles requested.')
     await saveLanguages(p, 'en, nl')
@@ -639,16 +694,14 @@ export const scenarios = {
       { ...services.news, plain: true },
       { extra: { ...services.news2, plain: true, reserve: true } },
     )
-    await p.button('Move up', p.section('Downloaders'))
+    await p.button(/^Move .* up$/, p.section('Downloaders'))
     await told(mock, 'sab', { seconds: 1 })
     await present(p, 'Copperwing')
-    await p.button(
-      /^Edit /,
-      p.page
-        .locator('.row')
-        .filter({ hasText: 'SABnzbd', has: p.page.getByText('Edit', { exact: true }) })
-        .last(),
-    )
+    await p.page
+      .getByRole('button', { name: /^Edit / })
+      .filter({ hasText: 'SABnzbd' })
+      .last()
+      .click()
     await p.confirm('Disconnect')
     await p.page.getByRole('dialog').waitFor({ state: 'hidden' })
     await p.add('Two Moons over Kessel')

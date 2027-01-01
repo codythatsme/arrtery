@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useRead, useWrite, useAction, sendWith } from '../api/client'
 import type { Requester } from '../api/schema'
 import {
+  Avatar,
   Button,
   Section,
   Stack,
@@ -21,6 +22,8 @@ import {
   Modal,
   Meter,
 } from '../design'
+import { Actions, Facts, Inspector, ItemHeading } from '../design/inspector'
+import { KeyRound } from '../design/icons'
 import { Credit, External } from '../design/layout'
 import { AppearanceSettings } from './appearance'
 import { count } from '../format'
@@ -110,26 +113,33 @@ export function Keys() {
         {(d) => (
           <List>
             {d.keys.toReversed().map((k) => (
-              <Row key={k.id} spread>
-                <Stack gap="xs">
-                  {client === k.id && (
-                    <Notice tone="success">{k.name} connected. Revoke this key to disconnect it.</Notice>
-                  )}
-                  <Text strong>
-                    {k.name}
-                    {k.music_only && ' · #' + k.id}
-                  </Text>
-                  <Muted>
-                    {k.music_only ? 'Music only' : k.read_only ? 'Read only' : 'Full access'} ·{' '}
-                    {k.used ? 'Last used ' + date(k.used) : 'Never used'}
-                  </Muted>
-                </Stack>
-                <ReviewButton
-                  label="Revoke key"
-                  detail={'Apps using “' + k.name + '” will permanently lose access.'}
-                  run={(prompt) => remove.mutateAsync(k.id, prompt)}
-                />
-              </Row>
+              <Inspector
+                key={k.id}
+                open={client === k.id}
+                summary={
+                  <ItemHeading
+                    name={k.name}
+                    detail={
+                      k.music_only ? 'Music only · #' + k.id : k.read_only ? 'Read only' : 'Full access'
+                    }
+                    status={k.used ? 'Used ' + date(k.used) : 'Never used'}
+                  />
+                }
+              >
+                {client === k.id && (
+                  <Notice tone="success">{k.name} connected. Revoke this key to disconnect it.</Notice>
+                )}
+                <Facts items={[['Created', date(k.made)]]} />
+                <Actions>
+                  <ReviewButton
+                    label="Revoke key"
+                    variant="row"
+                    icon={KeyRound}
+                    detail={'Apps using “' + k.name + '” will permanently lose access.'}
+                    run={(prompt) => remove.mutateAsync(k.id, prompt)}
+                  />
+                </Actions>
+              </Inspector>
             ))}
           </List>
         )}
@@ -158,51 +168,66 @@ export function People() {
 function Person({ p, people }: { p: Requester; people: Requester[] }) {
   const [other, set] = useState('')
   const save = useWrite('PUT requesters/:id', { id: p.id })
+  const requireApproval = useWrite('PUT requesters/:id', { id: p.id })
+  const pending = save.isPending || requireApproval.isPending
   return (
-    <Stack>
-      <Row spread>
-        <Text strong>
-          {p.name} · {p.through}
-        </Text>
-        <Muted>{count(p.asked, 'request')}</Muted>
-      </Row>
+    <Inspector
+      summary={
+        <ItemHeading
+          art={<Avatar name={p.name} />}
+          name={p.name}
+          detail={p.through + ' · ' + count(p.asked, 'request')}
+          status={p.approve === 'ask' ? 'Approval required' : 'Auto-approved'}
+        />
+      }
+    >
       <Row>
         {p.approve === 'ask' ? (
           <ReviewButton
             label="Always approve"
+            disabled={pending}
             danger={false}
-            detail="Approve pending and future requests from this person automatically."
+            detail={'Approve pending and future requests from ' + p.name + ' automatically.'}
             run={(prompt) => save.mutateAsync({ approve: 'always' }, prompt)}
           />
         ) : (
-          <Button onClick={() => save.mutate({ approve: 'ask' })}>Require approval</Button>
+          <Button
+            busy={requireApproval.isPending}
+            disabled={save.isPending}
+            onClick={() => requireApproval.mutate({ approve: 'ask' })}
+          >
+            Require approval
+          </Button>
         )}
-        {people.length > 1 && (
-          <>
-            <Select
-              compact
-              label="Merge with"
-              options={[
-                ['', 'Merge with'],
-                ...people
-                  .filter((x) => x.id !== p.id)
-                  .map((x) => [String(x.id), x.name + ' · ' + x.through] as const),
-              ]}
-              value={other}
-              onValue={set}
-            />
-            {other && (
+      </Row>
+      {people.length > 1 && (
+        <>
+          <Select
+            label="Merge with"
+            options={[
+              ['', 'Choose a person'],
+              ...people
+                .filter((x) => x.id !== p.id)
+                .map((x) => [String(x.id), x.name + ' · ' + x.through] as const),
+            ]}
+            value={other}
+            disabled={pending}
+            onValue={set}
+          />
+          {other && (
+            <Row>
               <ReviewButton
                 label="Merge people"
+                disabled={pending}
                 detail="Combine both histories and remove this entry. This cannot be undone."
                 run={(prompt) => save.mutateAsync({ same_as: Number(other) }, prompt)}
               />
-            )}
-          </>
-        )}
-      </Row>
-      <ErrorNote error={save.error} />
-    </Stack>
+            </Row>
+          )}
+        </>
+      )}
+      <ErrorNote error={requireApproval.error} />
+    </Inspector>
   )
 }
 export function About() {

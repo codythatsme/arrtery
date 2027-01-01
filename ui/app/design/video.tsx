@@ -11,14 +11,32 @@ import {
   MonitorPlay,
 } from 'lucide-react'
 import { Avatar, Disclosure, IconButton, Modal, Row, Stack } from './index'
+import { Actions, FileName, Inspector } from './inspector'
 import './video.css'
 
-export function VideoChoice({ children, actions }: { children: ReactNode; actions: ReactNode }) {
+export function VideoChoice({
+  children,
+  name,
+  actions,
+  showName,
+}: {
+  children: ReactNode
+  name: string
+  actions: ReactNode
+  showName?: boolean
+}) {
+  const summary = (
+    <Stack as="span" gap="xs">
+      {children}
+      {showName && <FileName name={name} />}
+    </Stack>
+  )
+  if (showName && !actions) return summary
   return (
-    <div className="video-choice">
-      <Stack gap="xs">{children}</Stack>
-      {actions}
-    </div>
+    <Inspector summary={summary}>
+      {!showName && <FileName name={name} />}
+      {actions && <Actions>{actions}</Actions>}
+    </Inspector>
   )
 }
 

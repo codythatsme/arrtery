@@ -14,6 +14,7 @@ import {
   Text,
 } from '../design'
 import { listenForReviews, type Decision, type Prompt } from '../api/review'
+import { ActionRow, Facts } from '../design/inspector'
 import { count } from '../format'
 import { sources } from './import-review'
 
@@ -58,7 +59,7 @@ export function ReviewButton({
   disabled,
   run,
 }: Prompt & {
-  variant?: 'primary' | 'outline' | 'link'
+  variant?: 'primary' | 'outline' | 'link' | 'row' | 'ghost'
   icon?: ComponentProps<typeof IconButton>['icon']
   disabled?: boolean
   run: (prompt: Prompt) => Promise<unknown>
@@ -90,7 +91,11 @@ export function ReviewButton({
   }
   return (
     <>
-      {icon ? (
+      {variant === 'row' ? (
+        <ActionRow {...control} icon={icon}>
+          {label}
+        </ActionRow>
+      ) : icon ? (
         <IconButton {...control} icon={icon} label={label} />
       ) : (
         <Button {...control} variant={variant ?? (danger ? 'danger' : 'outline')}>
@@ -160,19 +165,40 @@ function FolderEffect({
   )
 }
 
-function Detail({ name, value }: { name: string; value: unknown }) {
-  if (Array.isArray(value) && value.length > 5)
-    return (
-      <Disclosure title={label(name) + ' (' + value.length + ')'}>
-        {value.map((x, i) => (
-          <Muted key={i}>{describe(x)}</Muted>
-        ))}
-      </Disclosure>
-    )
+function EffectDetails({ details }: { details: Record<string, unknown> }) {
+  const fields: [string, string][] = []
+  const lists: [string, unknown[]][] = []
+  for (const [name, value] of Object.entries(details)) {
+    if (Array.isArray(value) && (value.length > 5 || value.some((item) => typeof item === 'object'))) {
+      lists.push([label(name), value])
+    } else fields.push([label(name), describe(value)])
+  }
   return (
-    <Muted>
-      {label(name)} · {describe(value)}
-    </Muted>
+    <>
+      {!!fields.length && <Facts items={fields} />}
+      {lists.map(([title, items]) => (
+        <Disclosure key={title} title={title} value={items.length}>
+          {items.map((item, i) => (
+            <Muted key={i}>{describe(item)}</Muted>
+          ))}
+        </Disclosure>
+      ))}
+    </>
+  )
+}
+
+function MonitoringEffect({ details }: { details: Record<string, unknown> }) {
+  const target = details.to
+  const mode = target && typeof target === 'object' && 'monitor' in target ? target.monitor : undefined
+  const outcome =
+    mode === 'none' ? 'Off' : mode === 'new' ? 'New episodes' : mode === 'all' ? 'All' : undefined
+  return (
+    <Stack gap="sm">
+      {details.replaces_import === true && <Notice>This replaces the imported monitoring choices.</Notice>}
+      <Disclosure title="Monitoring details" value={outcome}>
+        <EffectDetails details={details} />
+      </Disclosure>
+    </Stack>
   )
 }
 
@@ -192,8 +218,7 @@ function ImportEffect({ effect }: { effect: Record<string, unknown> }) {
   return (
     <Stack gap="sm">
       <Disclosure title={app || 'Import'} value={summary.join(' · ')} open={open} onOpenChange={show}>
-        {open &&
-          Object.entries(effect).map(([name, value]) => <Detail key={name} name={name} value={value} />)}
+        {open && <EffectDetails details={effect} />}
       </Disclosure>
       {!!effect.local && <Muted>{describe(effect.local)}</Muted>}
       {!!size('held') && <Muted>New downloads paused for {count(size('held'), 'title')}.</Muted>}
@@ -271,16 +296,18 @@ export function ReviewContent({
           <FolderEffect key={i} effect={details} changes={report.changes} />
         ) : kind === 'import' ? (
           <ImportEffect key={i} effect={details} />
+        ) : kind === 'monitor' ? (
+          <MonitoringEffect key={i} details={details} />
         ) : kind === 'remove_tag' && Array.isArray(details.affected_titles) ? (
           details.affected_titles.length > 0 && (
-            <Detail key={i} name="affected_titles" value={details.affected_titles} />
+            <Disclosure key={i} title="Affected title IDs" value={details.affected_titles.length}>
+              <Muted>{describe(details.affected_titles)}</Muted>
+            </Disclosure>
           )
         ) : (
-          <Stack gap="xs" key={i}>
+          <Stack gap="sm" key={i}>
             <Text strong>{typeof said === 'string' ? said : label(kind)}</Text>
-            {Object.entries(details).map(([name, value]) => (
-              <Detail key={name} name={name} value={value} />
-            ))}
+            <EffectDetails details={details} />
           </Stack>
         ),
       )}

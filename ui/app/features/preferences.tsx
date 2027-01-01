@@ -1,9 +1,9 @@
 import { ReviewButton } from './reviews'
 import { count } from '../format'
 import { useState } from 'react'
-import { Folder, ArrowUp } from '../design/icons'
+import { Folder, ArrowUp, ArrowRightLeft, Plus } from '../design/icons'
 import { useRead, useWrite, useSettingsDraft, useDebounced, useAction, send } from '../api/client'
-import type { Folders, Quality, Languages, Advanced, Address, Backups, DryRun } from '../api/schema'
+import type { Folders, Quality, Languages, Advanced, Address, Backups, Browse, DryRun } from '../api/schema'
 import {
   Row,
   Stack,
@@ -20,50 +20,89 @@ import {
   Data,
   ErrorNote,
   List,
+  Grid,
+  IconButton,
   ChoiceBox,
   Disclosure,
 } from '../design'
+import { Actions, ActionRow, ItemHeading } from '../design/inspector'
 import { date, bytes } from './media'
 import { QualityPicker, splitWords, languageName } from './choices'
 
-export function Browse({ path, onChoose }: { path: string; onChoose: (path: string) => void }) {
+export function FolderField({
+  label,
+  value,
+  onValue,
+  placeholder,
+  hint,
+}: {
+  label: string
+  value: string
+  onValue: (path: string) => void
+  placeholder?: string
+  hint?: string
+}) {
+  return (
+    <Grid kind="field-action">
+      <Field label={label} value={value} onValue={onValue} placeholder={placeholder} hint={hint} />
+      <FolderPicker path={value} onChoose={onValue} label={'Browse ' + label.toLowerCase()} />
+    </Grid>
+  )
+}
+
+function FolderPicker({
+  path,
+  onChoose,
+  label,
+}: {
+  path: string
+  onChoose: (path: string) => void
+  label: string
+}) {
   const [open, set] = useState(false),
     [dir, go] = useState(path),
     [name, change] = useState('')
   const q = useRead('browse', { path: dir }, open)
-  const make = useWrite('POST browse', {}, () => change(''))
+  const make = useWrite('POST browse', {}, (d: Browse) => {
+    const made = d.folders.find((f) => f.name === name.trim())
+    if (made) go(made.path)
+    change('')
+  })
   return (
     <Modal
       title="Choose folder"
       open={open}
       onOpenChange={(v) => {
         set(v)
-        if (v) go(path)
+        if (v) {
+          make.reset()
+          change('')
+          go(path)
+        }
       }}
-      trigger={
-        <Button>
-          <Folder />
-          Browse
-        </Button>
-      }
+      trigger={<IconButton label={label} icon={Folder} />}
     >
       <Row>
-        <Button onClick={() => go('')}>Start folder</Button>
-        <Button onClick={() => go('/')}>Root</Button>
+        <Button variant="ghost" disabled={make.isPending} onClick={() => go('')}>
+          Start folder
+        </Button>
+        <Button variant="ghost" disabled={make.isPending} onClick={() => go('/')}>
+          Root
+        </Button>
+        {q.data?.up && (
+          <Button variant="ghost" disabled={make.isPending} onClick={() => go(q.data!.up!)}>
+            <ArrowUp /> Go up
+          </Button>
+        )}
       </Row>
       <Data query={q}>
         {(d) => (
           <Stack>
             <Text strong>{d.path}</Text>
             <Row>
-              {d.up && (
-                <Button onClick={() => go(d.up!)}>
-                  <ArrowUp />
-                  Go up
-                </Button>
-              )}
               <Button
                 variant="primary"
+                disabled={make.isPending}
                 onClick={() => {
                   onChoose(d.path)
                   set(false)
@@ -72,24 +111,34 @@ export function Browse({ path, onChoose }: { path: string; onChoose: (path: stri
                 Use this folder
               </Button>
             </Row>
-            <List>
-              {d.folders.map((f) => (
-                <Row key={f.path}>
-                  <Button variant="link" onClick={() => go(f.path)}>
-                    <Folder />
+            {d.folders.length ? (
+              <Actions>
+                {d.folders.map((f) => (
+                  <ActionRow key={f.path} icon={Folder} disabled={make.isPending} onClick={() => go(f.path)}>
                     {f.name}
-                  </Button>
-                </Row>
-              ))}
-            </List>
-            <Form
-              action="Create folder"
-              error={make.error}
-              pending={make.isPending}
-              submit={() => make.mutate({ path: d.path, names: [name] })}
-            >
-              <Field label="New folder name" required value={name} onValue={change} />
-            </Form>
+                  </ActionRow>
+                ))}
+              </Actions>
+            ) : (
+              <Muted>No subfolders</Muted>
+            )}
+            <Disclosure title="New folder" icon={Plus}>
+              <Form
+                action="Create folder"
+                error={make.error}
+                pending={make.isPending}
+                disabled={!name.trim()}
+                submit={() => make.mutate({ path: d.path, names: [name.trim()] })}
+              >
+                <Field
+                  label="New folder name"
+                  required
+                  value={name}
+                  onValue={change}
+                  disabled={make.isPending}
+                />
+              </Form>
+            </Disclosure>
           </Stack>
         )}
       </Data>
@@ -179,14 +228,13 @@ function Paths({ d }: { d: Folders }) {
         const f = d[k]
         return (
           <Stack key={k} gap="sm">
-            <Field
+            <FolderField
               label={k === 'tv' ? 'TV shows folder' : 'Films folder'}
               value={paths[k]}
               onValue={apply}
               placeholder={k === 'tv' ? '/media/tv' : '/media/films'}
             />
             <Row>
-              <Browse path={paths[k]} onChoose={apply} />
               {f && (
                 <Muted>
                   {count(f.videos, 'video')}
@@ -202,11 +250,12 @@ function Paths({ d }: { d: Folders }) {
       <ErrorNote error={unread.error} />
       <Row>
         <Button
+          variant="ghost"
           onClick={() => {
             change({ paths: { tv: paths.films, films: paths.tv } })
           }}
         >
-          Swap folders
+          <ArrowRightLeft /> Swap folders
         </Button>
       </Row>
       {changed && (
@@ -271,9 +320,12 @@ function QualityFields({ d }: { d: Quality }) {
     >
       <QualityPicker label="Film" value={films} onChange={(films) => change({ films })} choices={d.choices} />
       <QualityPicker label="TV episode" value={tv} onChange={(tv) => change({ tv })} choices={d.choices} />
-      <Section title="Exclude releases">
+      <Disclosure
+        title="Exclude releases"
+        value={Object.values(exclude).filter(Boolean).length + ' selected'}
+      >
         <Exclusions exclude={exclude} onChange={(exclude) => change({ exclude })} />
-      </Section>
+      </Disclosure>
       {held > 0 && (
         <ChoiceBox
           label={'Permanently resume ' + held + ' titles paused for custom format scores'}
@@ -455,15 +507,12 @@ export function BackupForm({ d }: { d: Backups }) {
         error={save.error}
         submit={() => save.mutate({ folder: folder || null, keep: Number(keep) })}
       >
-        <Field
+        <FolderField
           label="Backup folder"
           hint="Leave blank to use the default folder."
           value={folder}
           onValue={(folder) => change({ folder })}
         />
-        <Row>
-          <Browse path={folder} onChoose={(folder) => change({ folder })} />
-        </Row>
         <Field
           label="Daily backups to keep"
           type="number"
@@ -487,12 +536,7 @@ export function BackupForm({ d }: { d: Backups }) {
         <Muted>Next backup · {date(d.next)}</Muted>
         <List>
           {d.backups.map((b) => (
-            <Row key={b.name} spread>
-              <Text>{b.name}</Text>
-              <Muted>
-                {date(b.at)} · {bytes(b.bytes)}
-              </Muted>
-            </Row>
+            <ItemHeading key={b.name} name={b.name} detail={date(b.at)} status={bytes(b.bytes)} />
           ))}
         </List>
       </Section>

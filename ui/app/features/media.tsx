@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
 import { Link, Badge, Muted, Poster, Stack, Text } from '../design'
 import { CoverTitle } from '../design/layout'
-import type { Status, TitleRef } from '../api/schema'
+import { Facts } from '../design/inspector'
+import { languageName } from './choices'
+import type { Status, TitleRef, Play, Playback } from '../api/schema'
 
 export const bytes = (n: number | null) => {
   if (n == null) return 'Unknown size'
@@ -36,6 +38,24 @@ export function StatusTag({ status }: { status: Status }) {
     >
       {statuses[status]}
     </Badge>
+  )
+}
+export function PlaybackFacts({ play: p }: { play: Play | Playback }) {
+  const methods = { direct: 'Direct', remuxed: 'Remuxed', converted: 'Converted' }
+  return (
+    <Facts
+      items={[
+        'began' in p && !!p.title.id && ['Title', <TitleLink item={p.title} />],
+        !('began' in p) && !!p.unit_title && ['Episode', p.unit_title],
+        !!p.player && ['Player', p.player],
+        ['Network', [p.away ? 'Remote' : 'Local', p.address].filter(Boolean).join(' · ')],
+        !!p.video && ['Video', methods[p.video]],
+        !!p.sound && ['Audio', methods[p.sound]],
+        !!p.why && ['Reason', p.why],
+        p.kbps > 0 && ['Bitrate', p.kbps.toLocaleString() + ' kbps'],
+        !!p.captions && ['Subtitles', languageName(p.captions)],
+      ]}
+    />
   )
 }
 export function TitleLink({ item, children }: { item: TitleRef; children?: ReactNode }) {

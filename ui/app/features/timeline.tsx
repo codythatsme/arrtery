@@ -20,6 +20,7 @@ import {
   Stack,
   Text,
 } from '../design'
+import { Facts } from '../design/inspector'
 import { CallTiming, TimelineDay, TimelineEntry, TimelineTools } from '../design/timeline'
 import { activityQuery, bounds, elapsed, filters, type Filters, type ActivityTarget } from './activity-filter'
 import { date } from './media'
@@ -349,69 +350,80 @@ function EventDetails({ event: e, related }: { event: HistoryEvent; related: Cha
   return (
     <Stack>
       <Disclosure title="Event details" open={!e.trace && !e.title && !e.job ? true : undefined}>
-        <Row>
-          <Button asChild size="sm" variant="link">
-            <Link to="/activity" search={{ event: e.id }}>
-              Event #{e.id}
-            </Link>
-          </Button>
-          <Text>{date(e.at)}</Text>
-          <Button size="sm" variant="link" onClick={() => related({ action: e.action })}>
-            {e.action}
-          </Button>
-          {e.title && (
-            <Button variant="link" size="sm" onClick={() => related({ title: e.title! })}>
-              Title activity · #{e.title}
-            </Button>
-          )}
-          {e.trace && e.trace !== e.job && (
-            <Button variant="link" size="sm" onClick={() => related({ trace: e.trace })}>
-              Trace · {e.trace}
-            </Button>
-          )}
-          {!e.historical && e.action.startsWith('download.') && (
-            <Button variant="link" size="sm" asChild>
-              <Link to="/activity" search={{ view: 'downloads' }}>
-                View downloads
-              </Link>
-            </Button>
-          )}
-        </Row>
+        <Facts
+          items={[
+            [
+              'Event',
+              <Link to="/activity" search={{ event: e.id }}>
+                #{e.id}
+              </Link>,
+            ],
+            ['Time', date(e.at)],
+            [
+              'Action',
+              <Button variant="link" onClick={() => related({ action: e.action })}>
+                {e.action}
+              </Button>,
+            ],
+            !!e.title && [
+              'Title activity',
+              <Button variant="link" onClick={() => related({ title: e.title! })}>
+                #{e.title}
+              </Button>,
+            ],
+            !!e.job &&
+              !e.historical && [
+                'Job',
+                <Button variant="link" onClick={() => related({ job: e.job })}>
+                  {e.job}
+                </Button>,
+              ],
+            !!e.trace &&
+              e.trace !== e.job && [
+                'Trace',
+                <Button variant="link" onClick={() => related({ trace: e.trace })}>
+                  {e.trace}
+                </Button>,
+              ],
+          ]}
+        />
         {e.historical && <Muted>Imported record only. No actions or alerts were triggered.</Muted>}
       </Disclosure>
       {e.trace.startsWith('run:') && <Calls event={e} related={related} />}
       <Row>
         {e.title && (
-          <Button size="sm" asChild>
+          <Button size="sm" variant="ghost" asChild>
             <Link to="/title/$id" params={{ id: String(e.title) }}>
               Open title
             </Link>
           </Button>
         )}
-        {e.job && !e.historical && (
-          <Button size="sm" onClick={() => related({ job: e.job })}>
-            Job · {e.job}
+        {!e.historical && e.action.startsWith('download.') && (
+          <Button size="sm" variant="ghost" asChild>
+            <Link to="/activity" search={{ view: 'downloads' }}>
+              View downloads
+            </Link>
           </Button>
         )}
         {e.action === 'question.raised' && (
-          <Button size="sm" asChild>
+          <Button size="sm" variant="ghost" asChild>
             <Link to="/questions">Review questions</Link>
           </Button>
         )}
         {e.action === 'request.created' && e.outcome === 'pending' && (
-          <Button size="sm" asChild>
+          <Button size="sm" variant="ghost" asChild>
             <Link to="/requests">Review requests</Link>
           </Button>
         )}
         {e.action === 'upgrade.suggested' && (
-          <Button size="sm" asChild>
+          <Button size="sm" variant="ghost" asChild>
             <Link to="/activity" search={{ view: 'upgrades' }}>
               Review upgrades
             </Link>
           </Button>
         )}
         {!e.historical && e.outcome === 'failure' && (
-          <Button size="sm" asChild>
+          <Button size="sm" variant="ghost" asChild>
             <Link to="/health">Check health</Link>
           </Button>
         )}
@@ -426,21 +438,29 @@ function Calls({ event: e, related }: { event: HistoryEvent; related: Change }) 
       {({ trace: t }) =>
         t && t.id === e.trace ? (
           <Stack gap="sm">
-            <Row>
-              <Button asChild variant="link" size="sm">
-                <Link to="/settings/connection/$id" params={{ id: String(t.connection) }}>
-                  Connection #{t.connection}
-                </Link>
-              </Button>
-              <Text>Attempt {t.attempt}</Text>
-              {t.cause && <Badge tone="danger">{t.cause}</Badge>}
-              {t.previous && (
-                <Button variant="link" size="sm" onClick={() => related({ trace: t.previous })}>
-                  Previous attempt
-                </Button>
-              )}
-              {t.retry_at && <Muted>Retry after {date(t.retry_at)}</Muted>}
-            </Row>
+            <Facts
+              items={[
+                [
+                  'Connection',
+                  <Link to="/settings/connection/$id" params={{ id: String(t.connection) }}>
+                    #{t.connection}
+                  </Link>,
+                ],
+                [
+                  'Attempt',
+                  <Row>
+                    <Text>{t.attempt}</Text>
+                    {t.cause && <Badge tone="danger">{t.cause}</Badge>}
+                    {t.previous && (
+                      <Button variant="link" size="sm" onClick={() => related({ trace: t.previous })}>
+                        Previous attempt
+                      </Button>
+                    )}
+                  </Row>,
+                ],
+                !!t.retry_at && ['Retry after', date(t.retry_at)],
+              ]}
+            />
             {t.calls.length ? (
               <Muted>HTTP calls · start offset and duration</Muted>
             ) : (

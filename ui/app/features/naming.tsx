@@ -1,6 +1,19 @@
 import { useRead, useSettingsDraft } from '../api/client'
 import type { FileNaming } from '../api/schema'
-import { Button, Data, Form, Grid, Muted, PathExample, Row, Select, Stack, TabSet, Toggle } from '../design'
+import {
+  Button,
+  Data,
+  Disclosure,
+  Form,
+  Grid,
+  Muted,
+  PathExample,
+  Row,
+  Select,
+  Stack,
+  TabSet,
+  Toggle,
+} from '../design'
 import { defaults, episodePath, filmPath } from './naming-examples'
 
 const separators = [
@@ -30,10 +43,18 @@ export function Examples({ films, series }: Partial<FileNaming>) {
       {series && (
         <>
           <PathExample label="Episode example" path={episodePath(series, 'episode')} />
-          <PathExample label="Two episodes" path={episodePath(series, 'double')} />
-          <PathExample label="Special" path={episodePath(series, 'special')} />
+          <OtherExamples series={series} />
         </>
       )}
+    </Stack>
+  )
+}
+
+function OtherExamples({ series }: { series: FileNaming['series'] }) {
+  return (
+    <Stack gap="sm">
+      <PathExample label="Two episodes" path={episodePath(series, 'double')} />
+      <PathExample label="Special" path={episodePath(series, 'special')} />
     </Stack>
   )
 }
@@ -111,13 +132,6 @@ function Fields({ initial }: { initial: FileNaming }) {
                 />
               </Grid>
               <FolderHint format={s.folder} />
-              {s.season !== 'none' && (
-                <Toggle
-                  label="Put season 0 in Specials"
-                  checked={s.specials}
-                  onChange={(specials) => series({ specials })}
-                />
-              )}
               <Grid>
                 <Select
                   label="Start episode names with"
@@ -135,15 +149,6 @@ function Fields({ initial }: { initial: FileNaming }) {
                   options={separators}
                   onValue={(separator) => series({ separator })}
                 />
-                <Select
-                  label="Multiple episodes"
-                  value={s.multi}
-                  options={[
-                    ['range', 'S01E02-E03'],
-                    ['repeat', 'S01E02E03'],
-                  ]}
-                  onValue={(multi) => series({ multi })}
-                />
               </Grid>
               <Toggle
                 label="Include episode titles"
@@ -155,7 +160,26 @@ function Fields({ initial }: { initial: FileNaming }) {
                 checked={s.resolution}
                 onChange={(resolution) => series({ resolution })}
               />
-              <Examples series={s} />
+              <PathExample label="Episode example" path={episodePath(s, 'episode')} />
+              <Disclosure title="Multiple episodes and specials">
+                <Select
+                  label="Multiple episodes"
+                  value={s.multi}
+                  options={[
+                    ['range', 'S01E02-E03'],
+                    ['repeat', 'S01E02E03'],
+                  ]}
+                  onValue={(multi) => series({ multi })}
+                />
+                {s.season !== 'none' && (
+                  <Toggle
+                    label="Put season 0 in Specials"
+                    checked={s.specials}
+                    onChange={(specials) => series({ specials })}
+                  />
+                )}
+                <OtherExamples series={s} />
+              </Disclosure>
               <Row>
                 <Button variant="link" onClick={() => update({ series: defaults.series })}>
                   Reset TV names

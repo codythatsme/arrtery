@@ -28,12 +28,14 @@ export function TimelineEntry({
   const [open, toggle] = useState(initial)
   const id = useId()
   const time = new Date(at * 1000)
+  const [action, ...details] = label.split(' · ')
   return (
     <div className="timeline-entry">
       <button aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => toggle(!open)}>
         <time dateTime={time.toISOString()}>{time.toLocaleTimeString(undefined, { hour12: false })}</time>
         <span className="timeline-summary">
-          <span className="strong">{label}</span>
+          <span className="strong">{action}</span>
+          {!!details.length && <span className="timeline-detail">{details.join(' · ')}</span>}
           {meta && <span className="muted">{meta}</span>}
         </span>
         {outcome}

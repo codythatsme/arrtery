@@ -118,8 +118,12 @@ function get<K extends Read>(key: K, params?: Values, signal?: AbortSignal) {
 export function send<K extends Write>(key: K, body: Body<K>, ...[params]: ArgumentsFor<K>) {
   return write(key, body, params)
 }
+// A presenter places a server-required review inside an open dialog. A named
+// prompt also requests confirmation when the server has no additional effects.
+type ReviewTarget = Prompt | NonNullable<Prompt['present']>
+
 export function sendWith<K extends Write>(
-  prompt: Prompt | undefined,
+  prompt: ReviewTarget | undefined,
   key: K,
   body: Body<K>,
   ...[params]: ArgumentsFor<K>
@@ -137,7 +141,7 @@ async function write<K extends Write>(
   key: K,
   body: Body<K>,
   params?: Values,
-  prompt?: Prompt,
+  prompt?: ReviewTarget,
   stamp?: string,
 ) {
   const [method, path] = key.split(' ')
@@ -161,7 +165,9 @@ async function write<K extends Write>(
       input: publicInput(key, value),
     }
     const report = (await request(Impact, '/api/reviews', 'POST', proposal, undefined, headers)) as Impact
-    if (report.review || prompt) await consent(report, prompt ?? promptFor(key))
+    if (typeof prompt === 'function') {
+      if (report.review) await consent(report, { ...promptFor(key), present: prompt })
+    } else if (report.review || prompt) await consent(report, prompt ?? promptFor(key))
     if (report.review) headers['X-Arrtery-Review'] = report.review.id
   }
   return request(spec.result, url(path!, params), method, value, undefined, headers) as Promise<Result<K>>
@@ -206,17 +212,18 @@ export function usePages<K extends 'titles' | 'news' | 'plays' | 'blocklist'>(
   })
 }
 type Action<T, V> = Omit<UseMutationResult<T, Error, V>, 'mutate' | 'mutateAsync' | 'variables'> & {
-  mutate: (value: V, prompt?: Prompt) => void
-  mutateAsync: (value: V, prompt?: Prompt) => Promise<T>
+  directError: Error | null
+  mutate: (value: V, prompt?: ReviewTarget) => void
+  mutateAsync: (value: V, prompt?: ReviewTarget) => Promise<T>
 }
 export function useAction<T, V = void>(
-  work: (value: V, prompt?: Prompt) => Promise<T>,
+  work: (value: V, prompt?: ReviewTarget) => Promise<T>,
   success?: (result: T) => void,
   refresh = true,
 ) {
   const client = useQueryClient()
   const action = useMutation({
-    mutationFn: ({ value, prompt }: { value: V; prompt?: Prompt }) => work(value, prompt),
+    mutationFn: ({ value, prompt }: { value: V; prompt?: ReviewTarget }) => work(value, prompt),
     onSuccess: (result) => {
       success?.(result)
       if (refresh) void client.invalidateQueries()
@@ -224,8 +231,11 @@ export function useAction<T, V = void>(
   })
   return {
     ...action,
-    mutate: (value: V, prompt?: Prompt) => action.mutate({ value, prompt }),
-    mutateAsync: (value: V, prompt?: Prompt) => action.mutateAsync({ value, prompt }),
+    // Review controls display their own failures. A sibling form only needs
+    // errors from its direct submissions.
+    directError: action.variables?.prompt ? null : action.error,
+    mutate: (value: V, prompt?: ReviewTarget) => action.mutate({ value, prompt }),
+    mutateAsync: (value: V, prompt?: ReviewTarget) => action.mutateAsync({ value, prompt }),
   }
 }
 export function useWrite<K extends Write>(

@@ -7,6 +7,7 @@ import type { Part, Connection, Role, Settings, Passed } from '../api/schema'
 import type { Body } from '../api/contract'
 import {
   Alternative,
+  IconButton,
   Disclosure,
   Panel,
   Section,
@@ -26,6 +27,8 @@ import {
   Form,
   Badge,
 } from '../design'
+import { Plus, ArrowUp } from '../design/icons'
+import { Actions, ActionRow } from '../design/inspector'
 import { Credit, External } from '../design/layout'
 import { bytes } from './media'
 import { NotificationEvents, usualEvents } from './notification-events'
@@ -38,6 +41,43 @@ export const roles: Record<Role, string> = {
   notifier: 'Notifications',
   catalogue: 'Catalogues',
 }
+const addLabels: Record<Role, string> = {
+  media_server: 'Add media server',
+  source: 'Add search site',
+  downloader: 'Add downloader',
+  subtitles: 'Add subtitle provider',
+  requests: 'Add watchlist',
+  notifier: 'Add destination',
+  catalogue: 'Add catalogue',
+}
+
+function AddConnection({ parts, add }: { parts: Part[]; add: (part: Part) => void }) {
+  if (!parts.length) return null
+  const first = parts[0]!
+  if (parts.length === 1)
+    return (
+      <ActionRow icon={Plus} disabled={!!first.not_yet} onClick={() => add(first)}>
+        {first.role === 'notifier' ? addLabels.notifier : 'Add ' + first.name}
+      </ActionRow>
+    )
+  return (
+    <Disclosure title={addLabels[first.role]} icon={Plus}>
+      <Actions>
+        {parts.map((part) => (
+          <ActionRow
+            key={part.id}
+            aria-label={'Add ' + part.name}
+            disabled={!!part.not_yet}
+            onClick={() => add(part)}
+          >
+            {part.name}
+          </ActionRow>
+        ))}
+      </Actions>
+    </Disclosure>
+  )
+}
+
 export function Connections({ role }: { role?: Role }) {
   const parts = useRead('parts'),
     current = useRead('connections'),
@@ -78,30 +118,28 @@ export function Connections({ role }: { role?: Role }) {
                               <Row>
                                 <Grow>
                                   {part ? (
-                                    <Button
-                                      variant="row"
+                                    <ActionRow
                                       aria-label={'Edit ' + c.name}
                                       onClick={() => set({ part, connection: c })}
                                     >
                                       {description}
-                                      <Muted>Edit</Muted>
-                                    </Button>
+                                    </ActionRow>
                                   ) : (
                                     description
                                   )}
                                 </Grow>
                                 {index > 0 && (
-                                  <Button
-                                    size="sm"
+                                  <IconButton
+                                    label={'Move ' + c.name + ' up'}
+                                    icon={ArrowUp}
+                                    disabled={order.isPending}
                                     onClick={() => {
                                       const ids = list.map((i) => i.id)
                                       ids.splice(index, 1)
                                       ids.splice(index - 1, 0, c.id)
                                       order.mutate({ ids })
                                     }}
-                                  >
-                                    Move up
-                                  </Button>
+                                  />
                                 )}
                               </Row>
                               {c.problem && <Notice>{c.problem.said}</Notice>}
@@ -112,18 +150,12 @@ export function Connections({ role }: { role?: Role }) {
                             </Stack>
                           )
                         })}
-                        <Row>
-                          {available
-                            .filter((p) => key !== 'catalogue' || !list.some((c) => c.part === p.id))
-                            .map((part) => (
-                              <Button key={part.id} disabled={!!part.not_yet} onClick={() => set({ part })}>
-                                Add{' '}
-                                {part.role === 'notifier' && available.length === 1
-                                  ? 'destination'
-                                  : part.name}
-                              </Button>
-                            ))}
-                        </Row>
+                        <AddConnection
+                          parts={available.filter(
+                            (p) => key !== 'catalogue' || !list.some((c) => c.part === p.id),
+                          )}
+                          add={(part) => set({ part })}
+                        />
                         {available.map((p) =>
                           p.not_yet ? (
                             <Muted key={p.id}>{p.not_yet}</Muted>
@@ -370,8 +402,9 @@ export function ConnectionForm({
     return part.settings
       .filter((f) => {
         if (i && !f.each) return false
-        const optional = !f.needed && !['name', 'password'].includes(f.key) && part.role !== 'catalogue'
-        return !setup || optional === more
+        const optional =
+          !notifier && !f.needed && !['name', 'password'].includes(f.key) && part.role !== 'catalogue'
+        return optional === more
       })
       .map((f) => {
         const k = f.key + (i ? '.' + (i + 1) : ''),
@@ -460,22 +493,30 @@ export function ConnectionForm({
   const controls = showFields && (
     <>
       {!setup && displayName}
-      {Array.from({ length: count }, (_, i) => (
-        <Stack key={i}>
-          {part.several && (
-            <Text strong>
-              {part.several} {i + 1}
-            </Text>
-          )}
-          {inputs(i)}
-          {setup && (
-            <Disclosure title={part.several ? 'Server options' : 'More options'}>
-              {!i && displayName}
-              {inputs(i, true)}
-            </Disclosure>
-          )}
-        </Stack>
-      ))}
+      {Array.from({ length: count }, (_, i) => {
+        const more = inputs(i, true)
+        const label = part.several
+          ? 'Server options'
+          : !setup && part.role === 'source'
+            ? 'Search limits'
+            : 'More options'
+        return (
+          <Stack key={i}>
+            {part.several && (
+              <Text strong>
+                {part.several} {i + 1}
+              </Text>
+            )}
+            {inputs(i)}
+            {((setup && !i) || more.length > 0) && (
+              <Disclosure title={label}>
+                {setup && !i && displayName}
+                {more}
+              </Disclosure>
+            )}
+          </Stack>
+        )
+      })}
       {part.several && (
         <Row>
           <Button
@@ -523,7 +564,8 @@ export function ConnectionForm({
       {!setup && (
         <Row>
           <Button
-            disabled={testBlocked}
+            variant={test.data?.test ? 'ghost' : 'primary'}
+            disabled={testBlocked || save.isPending}
             busy={test.isPending}
             onClick={() => test.mutate({ ...body, id: c?.id })}
           >
@@ -553,7 +595,8 @@ export function ConnectionForm({
       {c && (
         <Row>
           <ReviewButton
-            variant="link"
+            variant="ghost"
+            disabled={test.isPending || save.isPending}
             label={part.role === 'catalogue' ? 'Reset catalogue' : 'Disconnect'}
             detail="Remove saved connection settings and credentials. This cannot be undone."
             run={(prompt) => remove.mutateAsync(c.id, prompt)}
@@ -623,8 +666,8 @@ export function ConnectionForm({
       <Form
         error={save.error}
         pending={save.isPending}
-        action={c ? 'Save connection' : 'Connect'}
-        disabled={blocked}
+        action={test.data?.test ? (c ? 'Save connection' : 'Connect') : null}
+        disabled={blocked || test.isPending}
         submit={submit}
       >
         {controls}

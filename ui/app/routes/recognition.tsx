@@ -19,8 +19,11 @@ import {
   Empty,
   Modal,
   Poster,
-  Grow,
+  Disclosure,
+  List,
 } from '../design'
+import { Actions, ActionRow, FileName, ItemHeading } from '../design/inspector'
+import { CircleSlash, Folder, FolderX, Search } from '../design/icons'
 import { count, duration } from '../format'
 import { TitleLink, TitleRow } from '../features/media'
 import { SearchTitles } from '../features/search'
@@ -111,48 +114,62 @@ function Identify({ u }: { u: Unclear }) {
   return (
     <Panel>
       <Section title={u.name}>
-        <Muted>{u.path}</Muted>
-        <Text>{u.said}</Text>
-        {u.files.map((f) => (
-          <Muted key={f}>{f}</Muted>
-        ))}
-        {u.guesses.map((g, i) => (
-          <Row key={i} nowrap>
-            <Poster size="sm" item={g} />
-            <Grow>
-              <Text strong>
-                {g.title} · {g.year}
-              </Text>
-            </Grow>
-            <Button disabled={choice.isPending} onClick={() => choice.mutate(g)}>
-              Match
+        <Muted>{u.said}</Muted>
+        <Actions>
+          {u.guesses.map((g, i) => (
+            <Button key={i} variant="row" disabled={choice.isPending} onClick={() => choice.mutate(g)}>
+              <ItemHeading art={<Poster size="sm" item={g} />} name={g.title} detail={g.year} />
+              <Text>Match</Text>
             </Button>
-          </Row>
-        ))}
-        <Row>
-          <Modal title="Find a match" trigger={<Button>Search catalogues</Button>}>
+          ))}
+          <Modal
+            title="Find a match"
+            trigger={
+              <ActionRow icon={Search} disabled={choice.isPending}>
+                Search catalogues
+              </ActionRow>
+            }
+          >
             <SearchTitles
               mode="match"
+              pending={choice.isPending}
               kind={u.kind}
               match={(g) => choice.mutate(g)}
-              pending={choice.isPending}
             />
-            <ErrorNote error={choice.error} />
+            <ErrorNote error={choice.directError} />
           </Modal>
-          <ReviewButton
-            label="Ignore"
-            detail="Stop trying to identify this item."
-            run={(prompt) => choice.mutateAsync({ never: true }, prompt)}
-          />
-          {u.folder && (
-            <ReviewButton
-              label="Ignore folder"
-              detail={'Stop checking everything in ' + u.folder + ', including future files.'}
-              run={(prompt) => choice.mutateAsync({ never: true, folder: true }, prompt)}
-            />
-          )}
-        </Row>
-        <ErrorNote error={choice.error} />
+          <Disclosure title="Files and folders" icon={Folder} value={count(u.videos, 'video')}>
+            <Text>{u.path}</Text>
+            <List>
+              {u.files.map((f) => (
+                <Stack key={f}>
+                  <FileName name={f} />
+                </Stack>
+              ))}
+            </List>
+            <Actions>
+              <ReviewButton
+                label="Ignore"
+                variant="row"
+                icon={CircleSlash}
+                disabled={choice.isPending}
+                detail="Stop trying to identify this item."
+                run={(prompt) => choice.mutateAsync({ never: true }, prompt)}
+              />
+              {u.folder && (
+                <ReviewButton
+                  label="Ignore folder"
+                  variant="row"
+                  icon={FolderX}
+                  disabled={choice.isPending}
+                  detail={'Stop checking everything in ' + u.folder + ', including future files.'}
+                  run={(prompt) => choice.mutateAsync({ never: true, folder: true }, prompt)}
+                />
+              )}
+            </Actions>
+          </Disclosure>
+        </Actions>
+        <ErrorNote error={choice.directError} />
       </Section>
     </Panel>
   )
