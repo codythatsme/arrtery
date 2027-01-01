@@ -53,7 +53,11 @@ pub fn song_states(items: Vec<arrtery.Recording>) -> Vec<SongState> needs { nati
             coalesce(t.artist, (SELECT id FROM music_artist WHERE mbid = c.performer),
                 (SELECT min(id) FROM music_artist WHERE words = c.words HAVING count(*) = 1 AND max(mbid) IS NULL)) AS artist,
             coalesce(t.version, c.version) AS version FROM choices c LEFT JOIN music_song t ON t.mbid = c.mbid
-    ) SELECT s.mbid, s.wanted, ${song_here()} AS here FROM candidates s")?
+    ), resolved AS (
+        SELECT c.mbid, c.id, c.wanted, c.artist, CASE WHEN EXISTS(SELECT 1 FROM candidates r
+            WHERE r.artist = c.artist AND r.version = c.version AND r.mbid <> c.mbid) THEN '' ELSE c.version END AS version
+        FROM candidates c
+    ) SELECT s.mbid, s.wanted, ${song_here()} AS here FROM resolved s")?
 }
 
 /// Resolve the entire selection before waking the seeker. It can then reuse a single album download.

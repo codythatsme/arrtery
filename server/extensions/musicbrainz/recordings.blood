@@ -17,13 +17,15 @@ priv fn song_of(n: std.json.DocNode, kind: str = "") -> Option<arrtery.Song> {
         released: arrtery.music_date(arrtery.text(n, "first-release-date")) })
 }
 
-priv struct Appearance { priv album: arrtery.Album, priv artist: Option<arrtery.Artist> }
+priv struct Appearance { priv album: arrtery.Album, priv artist: Option<arrtery.Artist>, priv single: bool }
 priv fn appearance(g: std.json.DocNode) -> Option<Appearance> {
-    .Some(Appearance { album: record(g)?, artist: singer(g) })
+    let single = !(label(g, "primary-type") is "Album" | "EP")
+    .Some(Appearance { album: record(g, false, true)?, artist: singer(g), single })
 }
 
 /// Prefer an original studio release over a later collection. Catalogue order can vary across queries.
 priv fn by_release(a: Appearance, b: Appearance) -> Ordering {
+    if a.single != b.single { return if a.single { .Greater } else { .Less } }
     let studio = a.album.kind is "Album" | "EP"
     let other = b.album.kind is "Album" | "EP"
     if studio != other { return if studio { .Less } else { .Greater } }
@@ -52,8 +54,10 @@ priv fn recording(n: std.json.DocNode) -> Option<arrtery.Recording> {
     }
     if groups.is_empty() { return .Some(arrtery.Recording { artist, song: song_of(n)? }) }
     groups.sort_by({ (a: Appearance, b: Appearance) -> Ordering => by_release(a, b) })
+    let song = song_of(n, groups[0].album.kind)?
+    if groups[0].single { return .Some(arrtery.Recording { artist, song }) }
     let album_artist = album_credit(groups[0].artist, artist)
-    .Some(arrtery.Recording { artist, song: song_of(n, groups[0].album.kind)?, album: .Some(groups[0].album.clone()), album_artist })
+    .Some(arrtery.Recording { artist, song, album: .Some(groups[0].album.clone()), album_artist })
 }
 
 /// Show one official edition, keeping disc numbers and the order printed on that edition.

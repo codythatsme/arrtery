@@ -80,6 +80,8 @@ test "a catalogue page recognises local files before any songs or artists are ad
         let other = arrtery.Recording { artist: BAND, song: BUS, album: .Some(RECORD) }
         let first = song_states([r.clone(), other.clone()])?
         assert first.len() == 2 && first.any({ s => s.mbid == HIGH.mbid && s.here && !s.wanted })
+        let alt = arrtery.Recording { song: arrtery.Song { mbid: BUS.mbid.clone(), ..HIGH }, ..r.clone() }
+        assert !song_states([r.clone(), alt])?.any({ s => s.here })
         assert first.any({ s => s.mbid == BUS.mbid && !s.here && !s.wanted })
         assert music_page("", "songs", 0, 0, now)?.total == 0
         let _ = add_songs([other.clone()], now)?
@@ -124,7 +126,9 @@ test "one song job holds the album and other songs until filing ends and stoppin
         assert identified.len() == 3 && identified[2].mbid == extra.mbid
         assert request_song(identified[2].id, false)?
         assert songs_for_filing(id, job, now, [extra.mbid.clone()])?.len() == 2
-        save_song_file(targets[1], "Summer Parade/Red Umbrellas (2020)/02 - Bus Stop.flac", 102)?
+        let path = "Summer Parade/Red Umbrellas (2020)/02 - Bus Stop.flac"
+        save_song_file(targets[1], path, 102, "1/2/102/4/5")?
+        music_scanned("/music", "disk", music_files()?, [core.Entry { path, bytes: 102, stamp: "1/2/102/6/7" }], now)?
         assert requested_songs(now)? == 1 && requested_albums(now)? == 1
         assert core.cancel(job, now, true)?
         assert !music_page("", "songs", artist, 0, now)?.songs[1].wanted
