@@ -67,12 +67,16 @@ function Shell({ state, children, logout }: { state: ServerState; children: Reac
             count: downloads.data && downloads.data.now.length + downloads.data.music.length,
           },
           { to: '/requests', label: 'Requests', icon: 'requests', count: requests.data?.requests.length },
-          {
-            to: '/questions',
-            label: 'Questions',
-            icon: 'questions',
-            count: questions.data?.questions.length,
-          },
+          ...(questions.data?.questions.length
+            ? [
+                {
+                  to: '/review',
+                  label: 'Needs review',
+                  icon: 'review',
+                  count: questions.data.questions.length,
+                } as const,
+              ]
+            : []),
           { to: '/recognition', label: 'Recognition', icon: 'recognition', count: scan.data?.titles },
         ],
         System: [

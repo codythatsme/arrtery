@@ -1,6 +1,7 @@
 import { Fragment, useId, useState, type ComponentProps, type ReactNode } from 'react'
-import { ArrowRight, ChevronDown, ChevronRight, type LucideIcon } from 'lucide-react'
+import { ArrowRight, ChevronRight, Pencil, type LucideIcon } from 'lucide-react'
 import { Button } from './index'
+import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from './accordion'
 import './inspector.css'
 
 type Content = { children: ReactNode }
@@ -46,16 +47,39 @@ export function ItemHeading({
   )
 }
 
-// Keep the summary a single keyboard target. Links and commands belong in the open row.
-export function Inspector({ summary, children, open }: Content & { summary: ReactNode; open?: boolean }) {
+type InspectorProps = Content & { summary: ReactNode }
+
+export function Inspector({ open = false, ...row }: InspectorProps & { open?: boolean }) {
   return (
-    <details className="inspector" open={open}>
-      <summary>
-        <span>{summary}</span>
-        <ChevronDown aria-hidden />
-      </summary>
-      <div className="inspector-body">{children}</div>
-    </details>
+    <Accordion
+      type="single"
+      collapsible
+      key={String(open)}
+      defaultValue={open ? 'row' : undefined}
+      className="inspector"
+    >
+      <InspectorItem value="row" {...row} />
+    </Accordion>
+  )
+}
+
+export function InspectorList({ children }: Content) {
+  return (
+    <Accordion type="multiple" className="inspector-list">
+      {children}
+    </Accordion>
+  )
+}
+
+export function InspectorItem({ summary, children, value }: InspectorProps & { value?: string }) {
+  const id = useId()
+  return (
+    <AccordionItem value={value ?? id}>
+      <AccordionTrigger>
+        <span className="grow">{summary}</span>
+      </AccordionTrigger>
+      <AccordionContent className="stack">{children}</AccordionContent>
+    </AccordionItem>
   )
 }
 
@@ -109,6 +133,27 @@ export function Comparison({ before, after }: { before: [string, string]; after:
 
 export function TitleOverview({ children }: Content) {
   return <div className="title-overview">{children}</div>
+}
+
+export function TitleSettings({ children }: Content) {
+  return <div className="title-settings">{children}</div>
+}
+
+export function TitleValue({
+  label,
+  value,
+  ...props
+}: ComponentProps<'button'> & { label: string; value: string }) {
+  const id = useId()
+  return (
+    <div className="title-value">
+      <span>{label}</span>
+      <button type="button" aria-describedby={id} {...props}>
+        <span id={id}>{value}</span>
+        <Pencil aria-hidden />
+      </button>
+    </div>
+  )
 }
 
 export function Synopsis({ text }: { text: string }) {

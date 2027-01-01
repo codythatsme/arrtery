@@ -24,11 +24,11 @@ async function eventually(label, test, timeout = 60000) {
 }
 async function inspectMusic(p, name) {
   const row = p.page
-    .locator('summary')
+    .locator('[data-slot=accordion-trigger]')
     .filter({ has: p.page.getByText(name, { exact: true }) })
     .first()
   await row.waitFor()
-  if (!(await row.evaluate((el) => el.parentElement.open))) await row.click()
+  if ((await row.getAttribute('aria-expanded')) === 'false') await row.click()
 }
 async function present(p, title) {
   await eventually(
@@ -54,11 +54,13 @@ async function connect(p, id, values, { edit = false, extra } = {}) {
       .last()
       .click()
   else {
-    if (!onboarding) {
-      const add = p.page
-        .locator('details')
-        .filter({ has: p.page.getByLabel('Add ' + part.name, { exact: true }) })
-      if ((await add.count()) && !(await add.evaluate((el) => el.open))) await add.locator('summary').click()
+    if (!onboarding && !(await p.loc('button', 'Add ' + part.name).isVisible())) {
+      const add = {
+        source: 'Add search site',
+        downloader: 'Add downloader',
+        subtitles: 'Add subtitle provider',
+      }
+      await p.button(add[part.role])
     }
     await p.button('Add ' + part.name)
   }
@@ -72,7 +74,6 @@ async function connect(p, id, values, { edit = false, extra } = {}) {
       const label =
         onboarding && field.key === 'name' && /^(user )?name$/i.test(field.label) ? 'Username' : field.label
       const input = dialog.getByLabel(label, { exact: true }).nth(index)
-      await input.waitFor({ state: 'attached' })
       if (!(await input.isVisible()))
         await dialog
           .getByText(part.several ? 'Server options' : 'More options', { exact: true })
@@ -98,7 +99,7 @@ async function requests(p, custom) {
   await p.see('imke.osei')
   await p.goto('requests')
   const film = p.page.locator('.inspector').filter({ hasText: 'Grandmother Versus the Moon' })
-  await film.locator('summary').click()
+  await film.locator('[data-slot=accordion-trigger]').click()
   if (custom) {
     await film.getByLabel('Custom quality').check()
     await film.getByLabel('Resolution').selectOption('4k')
@@ -111,8 +112,8 @@ async function requests(p, custom) {
     await p.goto('settings/people')
     const person = p.page
       .locator('.inspector')
-      .filter({ has: p.page.locator('summary').filter({ hasText: 'imke.osei' }) })
-    await person.locator('summary').click()
+      .filter({ has: p.page.locator('[data-slot=accordion-trigger]').filter({ hasText: 'imke.osei' }) })
+    await person.locator('[data-slot=accordion-trigger]').click()
     await p.confirm('Always approve', person)
     await p.see('Require approval')
     await p.goto('watching')
@@ -271,11 +272,8 @@ export const scenarios = {
       await panel.waitFor({ state: 'hidden' })
     }
     await p.loc('link', /Kettle & Co/).click()
-    const group = p.page
-      .locator('.inspector')
-      .filter({ hasText: /Match .*episodes/ })
-      .first()
-    await group.locator('summary').click()
+    await p.button(/Match .*episodes/)
+    const group = p.page.getByRole('region', { name: /Match .*episodes/ }).first()
     await group.locator('.action-row').first().click()
     await p.page.getByText('File options', { exact: true }).click()
     await p.confirm('Ignore video')
@@ -305,10 +303,10 @@ export const scenarios = {
   evening: async (p) => {
     await p.signIn()
     await p.add('Slow Thunder', '2013')
-    await p.goto('questions')
+    await p.goto('review')
     await p.fill('Archive password', 'tide 42')
     await p.button('Unlock download')
-    await p.see('No unanswered questions')
+    await p.see('Nothing needs review')
     await present(p, 'Slow Thunder')
   },
   'evening-choosing': async (p) => {
@@ -317,21 +315,25 @@ export const scenarios = {
     // The review names the download it will replace. Let the automatic choice start first.
     await p.see('Downloading')
     await p.button('Choose release')
-    const release = p.page.locator('.inspector').filter({ hasText: '720p' }).first()
-    await release.locator('summary').click()
+    await p.button(/720p/)
+    const release = p.page.getByRole('region', { name: /720p/ }).first()
     await p.confirm('Download release', release)
     await p.see('Download requested.')
     await p.goto('activity')
     await p.loc('tab', 'Downloads').click()
     const download = p.page.locator('.inspector').filter({ hasText: 'Copperwing' })
-    await download.filter({ hasText: '720p' }).locator('summary').click()
+    const trigger = p.loc('button', /Copperwing/, download)
+    await trigger.click()
+    await download.getByText(/720p/).waitFor()
     await p.confirm('Try next release')
     await eventually('replacement', async () => {
       const { now } = await p.api('downloads')
       return now.length === 1 && !now[0].name.includes('720p')
     })
-    await download.filter({ hasNotText: '720p' }).locator('summary').waitFor()
-    if (!(await download.evaluate((el) => el.open))) await download.locator('summary').click()
+    await trigger.waitFor()
+    if ((await trigger.getAttribute('aria-expanded')) === 'false') await trigger.click()
+    await download.getByText('Release', { exact: true }).waitFor()
+    await download.getByText(/720p/).waitFor({ state: 'hidden' })
     await p.confirm('Cancel download', download)
     await p.see('No active downloads')
   },
@@ -339,7 +341,7 @@ export const scenarios = {
     await p.signIn()
     await p.goto('activity')
     await p.loc('tab', 'Untracked').click()
-    await p.page.locator('.inspector > summary').filter({ hasText: 'Marrow & Tin' }).click()
+    await p.button(/Marrow & Tin/)
     await p.button('Import file')
     await present(p, 'Marrow & Tin')
     const { services } = await told(mock)
@@ -350,10 +352,10 @@ export const scenarios = {
         new URLSearchParams({ mode: 'queue', name: 'delete', value: 'all', output: 'json', apikey: sab.key }),
     )
     assert.ok(res.ok)
-    await p.goto('questions')
+    await p.goto('review')
     await p.see('Download again', 60000)
     await p.button('Download again')
-    await p.see('No unanswered questions')
+    await p.see('Nothing needs review')
   },
   keyless: async (p, mock) => {
     await p.signIn()
@@ -611,8 +613,15 @@ export const scenarios = {
     await p.button('Film and TV catalogues')
     await configureFilms(p, mock)
     await p.button('Done')
-    await p.page.getByText('More options', { exact: true }).click()
-    await p.button('Swap folders')
+    const folders = await p.api('folders')
+    for (const [name, path] of [
+      ['Films', folders.tv.path],
+      ['TV shows', folders.films.path],
+    ]) {
+      await p.button('Choose ' + name + ' folder')
+      await p.fill('Folder path', path)
+      await p.button('Use folder')
+    }
     await p.see(/forget matches/)
     await p.button('Continue')
     await p.button('Change library folders')
@@ -679,7 +688,7 @@ export const scenarios = {
     await p.button('Subtitles')
     await p.confirm('Remove subtitles')
     await p.page.getByRole('combobox', { name: 'Language' }).selectOption('de')
-    await p.page.locator('.inspector').filter({ hasText: 'Use subtitles' }).first().locator('summary').click()
+    await p.page.locator('[role=dialog] .inspector-list [data-slot=accordion-trigger]').first().click()
     await p.confirm('Use subtitles')
     await p.see('Subtitles requested.')
     await saveLanguages(p, 'en, nl')
@@ -726,7 +735,7 @@ export const scenarios = {
     await p.button('Approve')
     await p.see('No pending requests')
     await p.add('Harbour Nine', '2025')
-    await p.goto('questions')
+    await p.goto('review')
     await p.page.locator('section.panel .row button').first().click()
     await p.button('Apply answer')
     await present(p, 'Harbour Nine')

@@ -1,7 +1,7 @@
 import { ReviewButton } from './reviews'
 import { count } from '../format'
 import { useState } from 'react'
-import { Folder, ArrowUp, ArrowRightLeft, Plus } from '../design/icons'
+import { Folder, ArrowUp, Plus } from '../design/icons'
 import { useRead, useWrite, useSettingsDraft, useDebounced, useAction, send } from '../api/client'
 import type { Folders, Quality, Languages, Advanced, Address, Backups, Browse, DryRun } from '../api/schema'
 import {
@@ -155,7 +155,17 @@ export function useFolderDraft(d: Folders) {
   const unread = useAction((k: Root) =>
     send('POST questions/:id', { go_on: !d[k]?.unread?.go_on }, { id: 'b' + k }),
   )
-  return { ...draft, unread }
+  function folderInput(paths: Record<Root, string>, odd: string[]) {
+    const { anew, sure } = draft.value
+    const unchanged = (k: Root) => paths[k].trim() === d[k]?.path
+    return {
+      tv: paths.tv.trim() || null,
+      films: paths.films.trim() || null,
+      anew: anew.filter((k) => unchanged(k) && !d[k]?.there),
+      sure: sure.filter((k) => unchanged(k) && d[k]?.there && odd.includes(k)),
+    }
+  }
+  return { ...draft, unread, folderInput }
 }
 export function FolderOptions({
   folder: f,
@@ -163,10 +173,10 @@ export function FolderOptions({
   draft,
   odd,
 }: {
-  folder: Folders[Root]
+  folder: NonNullable<Folders[Root]>
   kind: Root
   draft: ReturnType<typeof useFolderDraft>
-  odd?: boolean
+  odd: boolean
 }) {
   const {
     value: { anew, sure },
@@ -175,8 +185,8 @@ export function FolderOptions({
   } = draft
   return (
     <>
-      {f?.said && <Notice>{f.said}</Notice>}
-      {f?.unread && (
+      {f.said && <Notice>{f.said}</Notice>}
+      {f.unread && (
         <Notice>
           {f.unread.said}
           <Button onClick={() => unread.mutate(k)}>
@@ -184,32 +194,40 @@ export function FolderOptions({
           </Button>
         </Notice>
       )}
-      {f && !f.there && (
+      {!f.there && (
         <ChoiceBox
           label="This disk was replaced. Accept its current contents."
           checked={anew.includes(k)}
           onChange={(v) => change({ anew: v ? [...anew, k] : anew.filter((x) => x !== k) })}
         />
       )}
-      <Disclosure title="Folder detection" open={odd || undefined}>
-        <ChoiceBox
-          label="Trust this folder type even if detection disagrees"
-          checked={sure.includes(k)}
-          onChange={(v) => change({ sure: v ? [...sure, k] : sure.filter((x) => x !== k) })}
-        />
-      </Disclosure>
+      {odd && f.there && (
+        <Notice>
+          <Stack gap="sm">
+            {k === 'films'
+              ? 'These files look like TV episodes. Choose a different folder or confirm that they’re films.'
+              : 'These files look like films. Choose a different folder or confirm that they’re TV episodes.'}
+            <ChoiceBox
+              label={k === 'films' ? 'Scan this folder as films' : 'Scan this folder as TV shows'}
+              checked={sure.includes(k)}
+              onChange={(v) => change({ sure: v ? [...sure, k] : sure.filter((x) => x !== k) })}
+            />
+          </Stack>
+        </Notice>
+      )}
     </>
   )
 }
 function Paths({ d }: { d: Folders }) {
   const draft = useFolderDraft(d)
+  const odd = useRead('recognition').data?.odd ?? []
   const {
-    value: { paths, anew, sure },
+    value: { paths },
     change,
     save,
     unread,
   } = draft
-  const changed = (['tv', 'films'] as const).some((k) => d[k] && paths[k] !== d[k].path)
+  const changed = (['tv', 'films'] as const).some((k) => d[k] && paths[k].trim() !== d[k].path)
   return (
     <Form
       action="Save folders"
@@ -217,9 +235,7 @@ function Paths({ d }: { d: Folders }) {
       saved={save.isSuccess}
       discard={save.discard}
       error={save.error}
-      submit={() =>
-        save.mutate({ tv: paths.tv.trim() || null, films: paths.films.trim() || null, anew, sure })
-      }
+      submit={() => save.mutate(draft.folderInput(paths, odd))}
     >
       {(['films', 'tv'] as const).map((k) => {
         const apply = (p: string) => {
@@ -234,30 +250,20 @@ function Paths({ d }: { d: Folders }) {
               onValue={apply}
               placeholder={k === 'tv' ? '/media/tv' : '/media/films'}
             />
-            <Row>
-              {f && (
+            {f && paths[k].trim() === f.path && (
+              <>
                 <Muted>
                   {count(f.videos, 'video')}
                   {f.counting ? ' · Scanning' : ''}
                   {f.free_bytes != null && ' · ' + bytes(f.free_bytes) + ' free'}
                 </Muted>
-              )}
-            </Row>
-            <FolderOptions folder={f} kind={k} draft={draft} />
+                <FolderOptions folder={f} kind={k} draft={draft} odd={odd.includes(k)} />
+              </>
+            )}
           </Stack>
         )
       })}
       <ErrorNote error={unread.error} />
-      <Row>
-        <Button
-          variant="ghost"
-          onClick={() => {
-            change({ paths: { tv: paths.films, films: paths.tv } })
-          }}
-        >
-          <ArrowRightLeft /> Swap folders
-        </Button>
-      </Row>
       {changed && (
         <Notice>
           Saving will forget matches for files missing from the new folders. This cannot be undone.

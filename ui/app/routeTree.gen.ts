@@ -16,9 +16,9 @@ import { Route as DesignSystemRouteImport } from './routes/design-system'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as LibraryRouteImport } from './routes/library'
 import { Route as MusicRouteImport } from './routes/music'
-import { Route as QuestionsRouteImport } from './routes/questions'
 import { Route as RecognitionRouteImport } from './routes/recognition'
 import { Route as RequestsRouteImport } from './routes/requests'
+import { Route as ReviewRouteImport } from './routes/review'
 import { Route as WatchingRouteImport } from './routes/watching'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
 import { Route as SettingsSectionRouteImport } from './routes/settings.$section'
@@ -61,11 +61,6 @@ const MusicRoute = MusicRouteImport.update({
   path: '/music',
   getParentRoute: () => rootRouteImport,
 } as any)
-const QuestionsRoute = QuestionsRouteImport.update({
-  id: '/questions',
-  path: '/questions',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const RecognitionRoute = RecognitionRouteImport.update({
   id: '/recognition',
   path: '/recognition',
@@ -74,6 +69,11 @@ const RecognitionRoute = RecognitionRouteImport.update({
 const RequestsRoute = RequestsRouteImport.update({
   id: '/requests',
   path: '/requests',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ReviewRoute = ReviewRouteImport.update({
+  id: '/review',
+  path: '/review',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WatchingRoute = WatchingRouteImport.update({
@@ -115,9 +115,9 @@ export interface FileRoutesByFullPath {
   '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
   '/music': typeof MusicRoute
-  '/questions': typeof QuestionsRoute
   '/recognition': typeof RecognitionRoute
   '/requests': typeof RequestsRoute
+  '/review': typeof ReviewRoute
   '/watching': typeof WatchingRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/title/$id': typeof TitleIdRoute
@@ -133,9 +133,9 @@ export interface FileRoutesByTo {
   '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
   '/music': typeof MusicRoute
-  '/questions': typeof QuestionsRoute
   '/recognition': typeof RecognitionRoute
   '/requests': typeof RequestsRoute
+  '/review': typeof ReviewRoute
   '/watching': typeof WatchingRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/title/$id': typeof TitleIdRoute
@@ -152,9 +152,9 @@ export interface FileRoutesById {
   '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
   '/music': typeof MusicRoute
-  '/questions': typeof QuestionsRoute
   '/recognition': typeof RecognitionRoute
   '/requests': typeof RequestsRoute
+  '/review': typeof ReviewRoute
   '/watching': typeof WatchingRoute
   '/settings/$section': typeof SettingsSectionRoute
   '/title/$id': typeof TitleIdRoute
@@ -172,9 +172,9 @@ export interface FileRouteTypes {
     | '/health'
     | '/library'
     | '/music'
-    | '/questions'
     | '/recognition'
     | '/requests'
+    | '/review'
     | '/watching'
     | '/settings/$section'
     | '/title/$id'
@@ -190,9 +190,9 @@ export interface FileRouteTypes {
     | '/health'
     | '/library'
     | '/music'
-    | '/questions'
     | '/recognition'
     | '/requests'
+    | '/review'
     | '/watching'
     | '/settings/$section'
     | '/title/$id'
@@ -208,9 +208,9 @@ export interface FileRouteTypes {
     | '/health'
     | '/library'
     | '/music'
-    | '/questions'
     | '/recognition'
     | '/requests'
+    | '/review'
     | '/watching'
     | '/settings/$section'
     | '/title/$id'
@@ -227,9 +227,9 @@ export interface RootRouteChildren {
   HealthRoute: typeof HealthRoute
   LibraryRoute: typeof LibraryRoute
   MusicRoute: typeof MusicRoute
-  QuestionsRoute: typeof QuestionsRoute
   RecognitionRoute: typeof RecognitionRoute
   RequestsRoute: typeof RequestsRoute
+  ReviewRoute: typeof ReviewRoute
   WatchingRoute: typeof WatchingRoute
   SettingsSectionRoute: typeof SettingsSectionRoute
   TitleIdRoute: typeof TitleIdRoute
@@ -289,13 +289,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MusicRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/questions': {
-      id: '/questions'
-      path: '/questions'
-      fullPath: '/questions'
-      preLoaderRoute: typeof QuestionsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/recognition': {
       id: '/recognition'
       path: '/recognition'
@@ -308,6 +301,13 @@ declare module '@tanstack/react-router' {
       path: '/requests'
       fullPath: '/requests'
       preLoaderRoute: typeof RequestsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/review': {
+      id: '/review'
+      path: '/review'
+      fullPath: '/review'
+      preLoaderRoute: typeof ReviewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/watching': {
@@ -363,9 +363,9 @@ const rootRouteChildren: RootRouteChildren = {
   HealthRoute: HealthRoute,
   LibraryRoute: LibraryRoute,
   MusicRoute: MusicRoute,
-  QuestionsRoute: QuestionsRoute,
   RecognitionRoute: RecognitionRoute,
   RequestsRoute: RequestsRoute,
+  ReviewRoute: ReviewRoute,
   WatchingRoute: WatchingRoute,
   SettingsSectionRoute: SettingsSectionRoute,
   TitleIdRoute: TitleIdRoute,

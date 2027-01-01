@@ -64,7 +64,10 @@ function Recognition() {
                 {d.odd.map((x) => (
                   <Notice key={x}>
                     <Link to="/settings/$section" params={{ section: 'folders' }}>
-                      Check the folder type for {x}
+                      {x === 'films'
+                        ? 'The films folder looks like it contains TV episodes'
+                        : 'The TV shows folder looks like it contains films'}{' '}
+                      · Review folder
                     </Link>
                   </Notice>
                 ))}

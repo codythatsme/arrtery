@@ -14,7 +14,6 @@ import {
   Button,
   Data,
   Select,
-  List,
   Toggle,
   Disclosure,
   InlineWarning,
@@ -23,7 +22,7 @@ import {
   Notice,
   Badge,
 } from '../design'
-import { Actions, ActionRow, FileName, Inspector, ItemHeading } from '../design/inspector'
+import { Actions, ActionRow, FileName, InspectorItem, InspectorList, ItemHeading } from '../design/inspector'
 import { EpisodeInspector, SeasonList, SeasonPanel } from '../design/seasons'
 import { VideoChoice, VideoInspector } from '../design/video'
 import {
@@ -75,7 +74,14 @@ function Offers({ id }: { id: number }) {
         return (
           <Stack>
             {d.looking && <Muted>Checking sources…</Muted>}
-            {d.problem && <Notice>{d.problem.said}</Notice>}
+            {d.problem &&
+              (d.problem.cause === 'offline' && d.problem.until ? (
+                <Muted>
+                  {d.problem.said} · Retry after {date(d.problem.until)}
+                </Muted>
+              ) : (
+                <Notice>{d.problem.said}</Notice>
+              ))}
             {!d.looking && !d.problem && !d.offers.length && <Empty title="No releases found" />}
             {(d.offers.length > 5 || filter) && (
               <Field label="Filter releases" type="search" value={filter} onValue={search} />
@@ -83,7 +89,7 @@ function Offers({ id }: { id: number }) {
             {term && !d.looking && !d.problem && d.offers.length > 0 && !visible.length && (
               <Empty title="No matching releases" />
             )}
-            <List>
+            <InspectorList>
               {visible.map((o) => (
                 <VideoChoice
                   key={o.id}
@@ -116,7 +122,7 @@ function Offers({ id }: { id: number }) {
                   {o.verdict !== 'coming' && o.verdict !== 'here' && o.said && <Muted>{o.said}</Muted>}
                 </VideoChoice>
               ))}
-            </List>
+            </InspectorList>
             {take.isSuccess && <Notice tone="success">Download requested.</Notice>}
           </Stack>
         )
@@ -171,7 +177,7 @@ function Subtitles({ id }: { id: number }) {
           {d.problem && <Notice>{d.problem.said}</Notice>}
           {take.isSuccess && <Notice tone="success">Subtitles requested.</Notice>}
           {!d.found.length && !d.problem && !d.looking && <Empty title="No subtitles found" />}
-          <List>
+          <InspectorList>
             {d.found.map((x) => (
               <VideoChoice
                 key={x.id}
@@ -202,7 +208,7 @@ function Subtitles({ id }: { id: number }) {
                 </Row>
               </VideoChoice>
             ))}
-          </List>
+          </InspectorList>
         </Stack>
       )}
     </Data>
@@ -441,81 +447,83 @@ export function Matches({ t }: { t: TitleDetail }) {
   const episodes = names(t)
   return (
     <Panel>
-      {t.unsure.map((group) => (
-        <Inspector
-          key={group.season ?? group.videos[0]?.name ?? group.said}
-          summary={
-            <ItemHeading
-              name={group.season ? 'Match season ' + group.season + ' episodes' : 'Match episodes'}
-              detail={group.said}
-              status={count(group.videos.length, 'video')}
-            />
-          }
-        >
-          {group.videos.every((v) => v.likely.length) && (
-            <Row>
-              <Button
-                busy={match.isPending}
-                onClick={() =>
-                  match.mutate({
-                    all: group.videos.map((v) => ({ name: v.name, units: v.likely.map((u) => u.unit) })),
-                  })
-                }
-              >
-                Accept all suggested matches
-              </Button>
-            </Row>
-          )}
-          <Actions>
-            {group.videos.map((v) => (
-              <UnitsPicker
-                key={v.name}
-                action="Match episodes"
-                initial={v.likely.map((l) => l.unit)}
-                items={episodes}
-                disabled={match.isPending}
-                onSave={(units, present) => match.mutateAsync({ name: v.name, units }, present)}
-                trigger={
-                  <ActionRow disabled={match.isPending} onClick={() => match.reset()}>
-                    <Stack as="span" gap="xs">
-                      <FileName name={v.name.split(/[/\\]/).at(-1)!} />
-                      {v.said && v.said !== group.said && <Muted>{v.said}</Muted>}
-                      {v.likely.map((l) => (
-                        <Muted key={l.unit}>
-                          Suggested · {l.label} {l.title}
-                        </Muted>
-                      ))}
-                    </Stack>
-                  </ActionRow>
-                }
-              >
-                <FileName name={v.name} />
-                <ErrorNote error={match.directError} />
-                <Disclosure title="File options">
-                  <Actions>
-                    {v.name.includes('/') && (
-                      <ActionRow
+      <InspectorList>
+        {t.unsure.map((group) => (
+          <InspectorItem
+            key={group.season ?? group.videos[0]?.name ?? group.said}
+            summary={
+              <ItemHeading
+                name={group.season ? 'Match season ' + group.season + ' episodes' : 'Match episodes'}
+                detail={group.said}
+                status={count(group.videos.length, 'video')}
+              />
+            }
+          >
+            {group.videos.every((v) => v.likely.length) && (
+              <Row>
+                <Button
+                  busy={match.isPending}
+                  onClick={() =>
+                    match.mutate({
+                      all: group.videos.map((v) => ({ name: v.name, units: v.likely.map((u) => u.unit) })),
+                    })
+                  }
+                >
+                  Accept all suggested matches
+                </Button>
+              </Row>
+            )}
+            <Actions>
+              {group.videos.map((v) => (
+                <UnitsPicker
+                  key={v.name}
+                  action="Match episodes"
+                  initial={v.likely.map((l) => l.unit)}
+                  items={episodes}
+                  disabled={match.isPending}
+                  onSave={(units, present) => match.mutateAsync({ name: v.name, units }, present)}
+                  trigger={
+                    <ActionRow disabled={match.isPending} onClick={() => match.reset()}>
+                      <Stack as="span" gap="xs">
+                        <FileName name={v.name.split(/[/\\]/).at(-1)!} />
+                        {v.said && v.said !== group.said && <Muted>{v.said}</Muted>}
+                        {v.likely.map((l) => (
+                          <Muted key={l.unit}>
+                            Suggested · {l.label} {l.title}
+                          </Muted>
+                        ))}
+                      </Stack>
+                    </ActionRow>
+                  }
+                >
+                  <FileName name={v.name} />
+                  <ErrorNote error={match.directError} />
+                  <Disclosure title="File options">
+                    <Actions>
+                      {v.name.includes('/') && (
+                        <ActionRow
+                          disabled={match.isPending}
+                          onClick={() => match.mutate({ name: v.name, unlisted: true })}
+                        >
+                          Mark unlisted
+                        </ActionRow>
+                      )}
+                      <ReviewButton
+                        icon={CircleSlash}
+                        variant="row"
+                        label="Ignore video"
                         disabled={match.isPending}
-                        onClick={() => match.mutate({ name: v.name, unlisted: true })}
-                      >
-                        Mark unlisted
-                      </ActionRow>
-                    )}
-                    <ReviewButton
-                      icon={CircleSlash}
-                      variant="row"
-                      label="Ignore video"
-                      disabled={match.isPending}
-                      detail="This video will no longer be matched."
-                      run={(prompt) => match.mutateAsync({ name: v.name, never: true }, prompt)}
-                    />
-                  </Actions>
-                </Disclosure>
-              </UnitsPicker>
-            ))}
-          </Actions>
-        </Inspector>
-      ))}
+                        detail="This video will no longer be matched."
+                        run={(prompt) => match.mutateAsync({ name: v.name, never: true }, prompt)}
+                      />
+                    </Actions>
+                  </Disclosure>
+                </UnitsPicker>
+              ))}
+            </Actions>
+          </InspectorItem>
+        ))}
+      </InspectorList>
       <ErrorNote error={match.directError} />
     </Panel>
   )

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiFailure, useDebounced, useRead, useWrite } from '../api/client'
 import type { Browse, DryRun, Folder, Folders, MusicSettings } from '../api/schema'
-import { Button, Data, Disclosure, ErrorNote, Field, Muted, Notice, Row, Stack, Toggle } from '../design'
+import { Button, Data, ErrorNote, Field, Muted, Notice, Row, Stack, Toggle } from '../design'
 import { ArrowUp, Folder as FolderIcon } from '../design/icons'
 import { SetupCard, SetupList, SetupModes, SetupRow } from '../design/setup'
 import { count } from '../format'
@@ -143,14 +143,16 @@ function ChooseFolder({
             </>
           )}
         </Data>
-        {folder && folder.path === shown && (
-          <Muted>
-            {count(folder.videos, 'video')}
-            {folder.counting && ' · Scanning'}
-            {folder.free_bytes != null && ' · ' + bytes(folder.free_bytes) + ' free'}
-          </Muted>
+        {folder && folder.path === shown.trim() && (
+          <>
+            <Muted>
+              {count(folder.videos, 'video')}
+              {folder.counting && ' · Scanning'}
+              {folder.free_bytes != null && ' · ' + bytes(folder.free_bytes) + ' free'}
+            </Muted>
+            {kind !== 'music' && <FolderOptions kind={kind} folder={folder} draft={draft} odd={odd} />}
+          </>
         )}
-        {kind !== 'music' && <FolderOptions kind={kind} folder={folder} draft={draft} odd={odd} />}
         <ErrorNote error={draft.unread.error} />
       </Stack>
     </SetupCard>
@@ -211,7 +213,6 @@ export function FolderSetup({
   const replacing = roots.some((k) => d[k] && path(k) !== d[k].path)
   const dirty = roots.some((k) => path(k) !== (d[k]?.path ?? '')) || !!anew.length || !!sure.length
   const showKey = !!path('films') && needsFilmKey
-  const canSwap = any && !roots.some(planFor)
   const catalogue = (
     <SetupRow
       label="Film and TV catalogues"
@@ -287,12 +288,7 @@ export function FolderSetup({
     try {
       if (needsDryRun) await dryRun.mutateAsync({ only: true })
       if (dirty) {
-        const saved = await save.mutateAsync({
-          tv: path('tv') || null,
-          films: path('films') || null,
-          anew,
-          sure,
-        })
+        const saved = await save.mutateAsync(draft.folderInput({ tv: path('tv'), films: path('films') }, odd))
         for (const plan of plans) {
           const kind = requiredFolder(plan)
           const local = kind && kind !== 'music' && saved[kind]?.path
@@ -341,46 +337,29 @@ export function FolderSetup({
           change={setMode}
         />
         {mode === 'manual' ? (
-          <>
-            <SetupList>
-              {roots.map((kind) => {
-                const problem =
-                  failed === kind
-                    ? error?.message
-                    : path(kind) === d[kind]?.path
-                      ? folderProblem(d[kind], dry) ||
-                        (odd.includes(kind) && !sure.includes(kind) ? 'Check the folder type' : undefined)
-                      : undefined
-                return (
-                  <SetupRow
-                    key={kind}
-                    label={titles[kind]}
-                    name={'Choose ' + titles[kind] + ' folder'}
-                    detail={problem || path(kind) || 'Choose a folder'}
-                    art={kind}
-                    problem={!!problem}
-                    onClick={() => setEditing(kind)}
-                  />
-                )
-              })}
-            </SetupList>
-            {(canSwap || !showKey) && (
-              <Disclosure title="More options">
-                {canSwap && (
-                  <Row>
-                    <Button
-                      onClick={() =>
-                        change({ paths: { tv: paths.films, films: paths.tv }, sure: [], anew: [] })
-                      }
-                    >
-                      Swap folders
-                    </Button>
-                  </Row>
-                )}
-                {!showKey && catalogue}
-              </Disclosure>
-            )}
-          </>
+          <SetupList>
+            {roots.map((kind) => {
+              const problem =
+                failed === kind
+                  ? error?.message
+                  : path(kind) === d[kind]?.path
+                    ? folderProblem(d[kind], dry) ||
+                      (odd.includes(kind) && !sure.includes(kind) ? 'Check the folder type' : undefined)
+                    : undefined
+              return (
+                <SetupRow
+                  key={kind}
+                  label={titles[kind]}
+                  name={'Choose ' + titles[kind] + ' folder'}
+                  detail={problem || path(kind) || 'Choose a folder'}
+                  art={kind}
+                  problem={!!problem}
+                  onClick={() => setEditing(kind)}
+                />
+              )
+            })}
+            {!showKey && catalogue}
+          </SetupList>
         ) : (
           <SetupList>
             {(Object.keys(sources) as SourceApp[])

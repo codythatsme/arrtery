@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import { inferFullPath } from '@tanstack/router-generator'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import { shaders } from './cli/shaders.ts'
 
 // Public GET routes for the static shell. The only variable segments in our
@@ -17,6 +18,7 @@ function pagePath(path: string) {
 export default defineConfig({
   plugins: [
     shaders(),
+    tailwindcss(),
     tanstackStart({
       srcDirectory: 'app',
       spa: { enabled: true, prerender: { outputPath: '/index.html' } },

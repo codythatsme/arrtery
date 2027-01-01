@@ -160,7 +160,7 @@ function FolderEffect({
         <Muted>{describe(effect.path)}</Muted>
       )}
       {replaced === true && <Muted>Accept the contents of the replacement disk.</Muted>}
-      {trust_type === true && <Muted>Use this folder even if another media type is detected.</Muted>}
+      {trust_type === true && <Muted>Scan this folder as {root === 'tv' ? 'TV shows' : 'films'}.</Muted>}
     </Stack>
   )
 }
@@ -203,7 +203,6 @@ function MonitoringEffect({ details }: { details: Record<string, unknown> }) {
 }
 
 function ImportEffect({ effect }: { effect: Record<string, unknown> }) {
-  const [open, show] = useState(false)
   const app = Object.entries(sources).find(([id]) => id === effect.app)?.[1]
   const size = (key: string) => (Array.isArray(effect[key]) ? effect[key].length : 0)
   const summary = [
@@ -217,8 +216,8 @@ function ImportEffect({ effect }: { effect: Record<string, unknown> }) {
   ].filter(Boolean)
   return (
     <Stack gap="sm">
-      <Disclosure title={app || 'Import'} value={summary.join(' · ')} open={open} onOpenChange={show}>
-        {open && <EffectDetails details={effect} />}
+      <Disclosure title={app || 'Import'} value={summary.join(' · ')}>
+        <EffectDetails details={effect} />
       </Disclosure>
       {!!effect.local && <Muted>{describe(effect.local)}</Muted>}
       {!!size('held') && <Muted>New downloads paused for {count(size('held'), 'title')}.</Muted>}

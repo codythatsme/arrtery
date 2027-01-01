@@ -188,8 +188,8 @@ function Transfer({ x }: { x: Download }) {
       {x.question && (
         <Row>
           <Button asChild variant="link">
-            <Link to="/questions" search={{ question: x.question }}>
-              Answer question
+            <Link to="/review" search={{ question: x.question }}>
+              Review download
             </Link>
           </Button>
         </Row>

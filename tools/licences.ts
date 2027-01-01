@@ -62,6 +62,9 @@ export function text() {
     ['Argon2', read('server/native/digest/vendor/LICENSE.argon2')],
     ['BLAKE2sp', read('server/native/digest/vendor/LICENSE.blake2')],
     ['MiniZip', read('server/native/digest/vendor/LICENSE.zlib')],
+    ['Tailwind CSS', read('ui/node_modules/tailwindcss/LICENSE')],
+    ['tw-animate-css', read('ui/node_modules/tw-animate-css/LICENSE')],
+    ['shadcn/ui Accordion', read('ui/app/design/LICENSE.shadcn')],
     ['Inter, the typeface of the app', read('ui/node_modules/@fontsource-variable/inter/LICENSE')],
     ...gathered(packages()).map(([body, names]) => ['In the app: ' + names.join('\n            '), body]),
   ]

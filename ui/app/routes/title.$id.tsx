@@ -22,22 +22,13 @@ import {
   Field,
   Form,
   Toggle,
+  Select,
   ErrorNote,
   List,
   Empty,
 } from '../design'
-import { ActionRow, Actions, Synopsis, TitleOverview } from '../design/inspector'
-import {
-  Activity,
-  ArrowLeft,
-  Captions,
-  MonitorPlay,
-  Search,
-  CircleStop,
-  Folder,
-  Trash2,
-  Archive,
-} from '../design/icons'
+import { Actions, Synopsis, TitleOverview, TitleSettings, TitleValue } from '../design/inspector'
+import { Activity, ArrowLeft, Folder, Trash2, Archive } from '../design/icons'
 import { count, duration, resolution } from '../format'
 import { bytes, kindName, StatusTag } from '../features/media'
 import { OptionalQuality, splitWords, languageName, sizeNames } from '../features/choices'
@@ -56,20 +47,6 @@ function Title() {
 function Details({ t }: { t: TitleDetail }) {
   const navigate = useNavigate(),
     id = t.id
-  const monitoringAll =
-    t.monitor === 'all' &&
-    !t.seasons.some((s) => s.number !== 0 && s.units.some((u) => u.listed && !u.monitored))
-  const monitoring =
-    t.monitor === 'none'
-      ? 'Off'
-      : t.kind === 'film'
-        ? 'On'
-        : monitoringAll
-          ? 'All episodes'
-          : t.monitor === 'new'
-            ? 'New episodes'
-            : 'Selected episodes'
-  const monitor = useWrite('POST titles/:id/monitor', { id })
   const only = useRead('state').data?.dry_run
   const plan = useRead('cleanup').data?.libraries.find((p) => p.root === (t.kind === 'film' ? 'films' : 'tv'))
   const remove = useAction(
@@ -106,24 +83,23 @@ function Details({ t }: { t: TitleDetail }) {
       <TitleOverview>
         <Poster item={t} />
         <Stack gap="sm">
-          {t.status === 'suspect' && t.said ? (
-            <Notice>{t.said}</Notice>
-          ) : t.kind === 'show' && t.said ? (
-            <Text strong>{t.said}</Text>
+          {t.kind === 'film' ? (
+            t.status === 'suspect' && t.said ? (
+              <Notice>{t.said}</Notice>
+            ) : (
+              <Row>
+                <StatusTag status={t.status} />
+                {t.said && <Muted>{t.said}</Muted>}
+              </Row>
+            )
+          ) : t.status === 'suspect' ? (
+            <Notice>Some episode files are unavailable. Check the affected episodes below.</Notice>
           ) : (
-            <Row>
-              <StatusTag status={t.status} />
-              {t.said && <Muted>{t.said}</Muted>}
-            </Row>
+            !t.seasons.length && <Muted>No episodes yet</Muted>
           )}
           <Synopsis text={t.about} />
           {!!t.asked_by.length && <Muted>Requested by {t.asked_by.join(', ')}</Muted>}
           {t.quality.hold && <Notice>{t.quality.hold}</Notice>}
-          {t.quality.upgrade_until && <Text>Upgrade until · {t.quality.upgrade_until}</Text>}
-          {t.quality.excluded_format && <Text>Excluded releases · {t.quality.excluded_format}</Text>}
-          {!!t.quality.allowed.length && (
-            <Text>Allowed qualities · {t.quality.allowed.map(resolution).join(', ')}</Text>
-          )}
           {!!t.pending_imports.length &&
             (t.kind === 'film' ? (
               <Notice>Waiting for a release date. Arrtery checks the catalogue automatically.</Notice>
@@ -141,53 +117,11 @@ function Details({ t }: { t: TitleDetail }) {
               </Disclosure>
             ))}
         </Stack>
-        <Actions>
-          <Disclosure title="Monitoring" icon={Search} value={monitoring}>
-            <Actions>
-              {!monitoringAll && (
-                <ActionRow
-                  direct
-                  disabled={monitor.isPending}
-                  onClick={() => monitor.mutate({ monitor: 'all' })}
-                >
-                  {t.kind === 'film' ? 'Monitor film' : 'Monitor all episodes'}
-                </ActionRow>
-              )}
-              {t.kind === 'show' && t.monitor !== 'new' && (
-                <ActionRow
-                  direct
-                  disabled={monitor.isPending}
-                  onClick={() => monitor.mutate({ monitor: 'new' })}
-                >
-                  Monitor new episodes
-                </ActionRow>
-              )}
-              {t.status === 'not_out' && t.kind === 'film' && (
-                <ActionRow
-                  direct
-                  disabled={monitor.isPending}
-                  onClick={() => monitor.mutate({ monitor: 'all', early: true })}
-                >
-                  Search before release
-                </ActionRow>
-              )}
-              {t.monitor !== 'none' && (
-                <ReviewButton
-                  label="Stop monitoring"
-                  variant="row"
-                  disabled={monitor.isPending}
-                  icon={CircleStop}
-                  danger={false}
-                  detail={`Stop searching for “${t.title}”. Files stay in your library. Downloads in progress may still finish.`}
-                  run={(prompt) => monitor.mutateAsync({ monitor: 'none' }, prompt)}
-                />
-              )}
-            </Actions>
-          </Disclosure>
-          <ErrorNote error={monitor.directError} />
+        <TitleSettings>
+          <Monitoring t={t} />
           <Preferences t={t} />
           <TitleTags title={t} />
-        </Actions>
+        </TitleSettings>
       </TitleOverview>
       <Matches t={t} />
       {t.unit && (
@@ -260,6 +194,62 @@ function Details({ t }: { t: TitleDetail }) {
     </Page>
   )
 }
+
+function Monitoring({ t }: { t: TitleDetail }) {
+  const save = useWrite('POST titles/:id/monitor', { id: t.id })
+  const all =
+    t.monitor === 'all' &&
+    !t.seasons.some((s) => s.number !== 0 && s.units.some((u) => u.listed && !u.monitored))
+  const mode = all ? 'all' : t.monitor === 'none' || t.monitor === 'new' ? t.monitor : 'selected'
+  function change(monitor: 'all' | 'new' | 'none' | 'selected') {
+    if (monitor === 'selected') return
+    save.mutate(
+      { monitor },
+      monitor === 'none'
+        ? {
+            label: 'Stop monitoring',
+            detail: `Stop searching for “${t.title}”. Files stay in your library. Downloads in progress may still finish.`,
+            danger: false,
+          }
+        : undefined,
+    )
+  }
+  return (
+    <>
+      {t.kind === 'show' ? (
+        <Select
+          label="Monitoring"
+          value={mode}
+          onValue={change}
+          disabled={save.isPending}
+          options={[
+            ...(mode === 'selected' ? [['selected', 'Selected episodes'] as const] : []),
+            ['all', 'All episodes'],
+            ['new', 'New episodes'],
+            ['none', 'Off'],
+          ]}
+        />
+      ) : (
+        <Toggle
+          label="Monitor film"
+          checked={t.monitor !== 'none'}
+          disabled={save.isPending}
+          onChange={(on) => change(on ? 'all' : 'none')}
+        />
+      )}
+      {t.kind === 'film' && t.status === 'not_out' && (
+        <Button
+          variant="link"
+          disabled={save.isPending}
+          onClick={() => save.mutate({ monitor: 'all', early: true })}
+        >
+          Search before release
+        </Button>
+      )}
+      <ErrorNote error={save.error} />
+    </>
+  )
+}
 function Preferences({ t }: { t: TitleDetail }) {
   const [open, show] = useState(false),
     [subs, showSubs] = useState(false)
@@ -275,13 +265,11 @@ function Preferences({ t }: { t: TitleDetail }) {
         open={open}
         onOpenChange={show}
         trigger={
-          <ActionRow
+          <TitleValue
+            label="Quality"
             aria-label="Change quality"
-            icon={MonitorPlay}
             value={resolution(t.quality.resolution) + ' · ' + sizeNames[t.quality.size]}
-          >
-            Quality
-          </ActionRow>
+          />
         }
       >
         <EditQuality t={t} done={() => show(false)} />
@@ -290,11 +278,7 @@ function Preferences({ t }: { t: TitleDetail }) {
         title="Subtitle languages"
         open={subs}
         onOpenChange={showSubs}
-        trigger={
-          <ActionRow aria-label="Change subtitle languages" icon={Captions} value={summary}>
-            Subtitles
-          </ActionRow>
-        }
+        trigger={<TitleValue label="Subtitles" aria-label="Change subtitle languages" value={summary} />}
       >
         <EditLanguages t={t} done={() => showSubs(false)} />
       </Modal>
@@ -308,6 +292,8 @@ function EditQuality({ t, done }: PreferenceEditor) {
   const quality = useDraft(t, 'PUT titles/:id/quality', { id: t.id }, done)
   return (
     <Form pending={quality.isPending} error={quality.error} submit={() => quality.mutate({ own: choice })}>
+      {t.quality.upgrade_until && <Text>Upgrade until · {t.quality.upgrade_until}</Text>}
+      {t.quality.excluded_format && <Text>Excluded releases · {t.quality.excluded_format}</Text>}
       <OptionalQuality kind={t.kind} value={choice} onChange={choose} />
       {(t.quality.hold || !!t.quality.allowed.length) && (
         <Notice>Saving replaces imported quality rules.</Notice>

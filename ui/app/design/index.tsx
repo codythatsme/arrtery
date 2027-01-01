@@ -22,6 +22,7 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { clsx } from 'clsx'
 import { Check, ChevronDown, CircleAlert, Clapperboard, LoaderCircle, X, type LucideIcon } from 'lucide-react'
 import mark from '../../../assets/icon.svg?url'
+import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from './accordion'
 import { createLink } from '@tanstack/react-router'
 
 function Anchor(props: ComponentProps<'a'>) {
@@ -737,29 +738,32 @@ export function Disclosure({
   icon: Icon,
   value,
   children,
-  open,
-  onOpenChange,
+  open = false,
 }: Content & {
   title: ReactNode
   icon?: LucideIcon
   value?: ReactNode
   open?: boolean
-  onOpenChange?: (open: boolean) => void
 }) {
   return (
-    <details
+    <Accordion
+      key={String(open)}
+      type="single"
+      collapsible
+      defaultValue={open ? 'row' : undefined}
       className="disclosure"
-      open={open}
-      onToggle={onOpenChange ? (e) => onOpenChange(e.currentTarget.open) : undefined}
     >
-      <summary>
-        {Icon && <Icon aria-hidden />}
-        <span>{title}</span>
-        {value && <span className="disclosure-value">{value}</span>}
-        <ChevronDown aria-hidden />
-      </summary>
-      <Stack>{children}</Stack>
-    </details>
+      <AccordionItem value="row">
+        <AccordionTrigger>
+          <span className="disclosure-label">
+            {Icon && <Icon aria-hidden />}
+            <span>{title}</span>
+            {value != null && <span className="disclosure-value">{value}</span>}
+          </span>
+        </AccordionTrigger>
+        <AccordionContent className="stack">{children}</AccordionContent>
+      </AccordionItem>
+    </Accordion>
   )
 }
 export function More({
