@@ -6,7 +6,7 @@ This experiment measures the cost of keeping empty media managers running on one
 
 Use Linux x86-64 with cgroup v2, rootless Podman, Node 22.18+, curl and nsenter. The collector uses only Node's built-in modules. The first run pulls seven images by digest. Each round starts eight containers without network access, host folders, published ports or health checks. Each gets its own cgroup and a fresh configuration. Expect about 18 minutes for five rounds once the images are local.
 
-To reproduce the build, check out `e41b397b05200a01ad993d6dbee370cb4450944e`. The build requires Python 3.11+, Node.js 22.18+ and Clang 16+. Run these commands from the repository root.
+To reproduce the build, check out commit `e41b397b05200a01ad993d6dbee370cb4450944e`. The build requires Python 3.11+, Node.js 22.18+ and Clang 16+. Run these commands from the repository root.
 
 ```sh
 ./dev setup
