@@ -147,7 +147,7 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
     }
     const add = async (title, year) => {
       await goto('add')
-      await fill('Search films', title)
+      await loc('searchbox', 'Search films and shows').fill(title)
       const link = page.getByRole('link').filter({ hasText: title })
       await (year ? link.filter({ hasText: year }) : link).first().click()
       await button('Add to library')
@@ -415,6 +415,23 @@ async function reviewDesign({ page, goto, shoot, button, see, loc, confirm }, pr
   await dialog.waitFor({ state: 'hidden' })
   await goto('design-system')
   await see(/Brand and startup/)
+  const busy = page.locator('.buttons button[aria-busy="true"]')
+  assert.ok(await busy.count())
+  assert.ok(
+    await busy.evaluateAll((buttons) =>
+      buttons.every((button) => {
+        const style = getComputedStyle(button)
+        const spinner = getComputedStyle(button.querySelector('.spin'))
+        return (
+          style.opacity === '1' &&
+          style.color === 'rgba(0, 0, 0, 0)' &&
+          spinner.color !== style.backgroundColor &&
+          spinner.color !== style.color
+        )
+      }),
+    ),
+    'Busy buttons show a spinner instead of overlapping the label',
+  )
   await shoot(prefix + '-design-system', { fullPage: true })
   await page.getByLabel('Jump to section').selectOption({ label: '10 · Setup steps' })
   const sample = page.locator('.setup-example')
@@ -565,6 +582,403 @@ async function sheets({ page, context, goto, loc, button, shoot }) {
   await dialog.waitFor({ state: 'hidden' })
 }
 
+async function library({ page, loc, goto, button, see, shoot }) {
+  await page.clock.install()
+  await page.setViewportSize({ width: 320, height: 640 })
+  await goto('library')
+  const title = loc('searchbox', 'Filter by title')
+  const type = loc('combobox', 'Type')
+  const status = loc('combobox', 'Status')
+  const sort = loc('combobox', 'Sort by')
+  const toggle = loc('button', 'Filter & sort')
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  assert.equal(await status.count(), 0)
+  await toggle.click()
+  await sort.selectOption('added')
+  await status.selectOption('suspect')
+  await see('1 title · 1 with files')
+  for (const width of [320, 390, 680, 801, 1041, 1152, 1280]) {
+    await page.setViewportSize({ width, height: 680 })
+    for (const control of [status, sort]) {
+      const room = await control.evaluate((select) => {
+        const style = getComputedStyle(select)
+        const context = document.createElement('canvas').getContext('2d')
+        context.font = style.font
+        const text = context.measureText(select.selectedOptions[0].text).width
+        return select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - text
+      })
+      assert.ok(room >= -1, 'Selected option clipped at ' + width + 'px')
+    }
+  }
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  for (const width of [320, 801]) {
+    await page.setViewportSize({ width, height: 844 })
+    await see('File unavailable · Recently added first')
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
+  await page.setViewportSize(phone)
+  await toggle.click()
+  await see('File unavailable · Recently added first')
+  await button('Clear filters')
+  await title.and(page.locator(':focus')).waitFor()
+  await toggle.click()
+  assert.equal(await sort.inputValue(), 'added')
+  assert.equal(await status.inputValue(), '')
+  await type.selectOption('show')
+  await loc('link', /The Night Gardeners/).waitFor()
+  await toggle.click()
+  await see('TV shows · Recently added first')
+  await shoot('phone-library-filtered')
+
+  // Back should return to this visit, including a deep scroll position.
+  const card = loc('link', /Paper Harbour/)
+  await card.scrollIntoViewIfNeeded()
+  const before = await page.evaluate(() => scrollY)
+  assert.ok(before > 0)
+  await card.click()
+  await loc('heading', 'Paper Harbour').waitFor()
+  await page.goBack()
+  await see('TV shows · Recently added first')
+  await page.waitForFunction((y) => Math.abs(scrollY - y) < 2, before)
+  await button('Clear filters')
+  await title.fill('Moth Department')
+  await see('No matching titles')
+  await button('Search catalogues')
+  const dialog = loc('dialog', 'Search catalogues')
+  assert.equal(await dialog.getByRole('searchbox').inputValue(), 'Moth Department')
+  await loc('link', /The Moth Department/, dialog).click()
+  await see('Add to library')
+  // The results cache can expire while someone reads about a show.
+  await page.clock.fastForward(6 * 60 * 1000)
+  await page.goBack()
+  await see('No matching titles')
+  assert.equal(await title.inputValue(), 'Moth Department')
+  assert.equal(new URL(page.url()).search, '')
+
+  await page.route('**/api/titles?words=zzz*', (route) => route.abort(), { times: 1 })
+  await title.fill('zzz')
+  await loc('button', 'Try again').waitFor()
+  await button('Clear filters')
+  await loc('link', /The Lantern Keepers/).waitFor()
+  assert.equal(await title.inputValue(), '')
+  await goto('library')
+  await toggle.click()
+  assert.equal(await sort.inputValue(), '')
+
+  await page.route('**/api/titles?after=*', (route) => route.abort(), { times: 1 })
+  await button('Load more')
+  await see(/Cannot reach arrtery/)
+  await loc('link', /Salt and Satellites/).waitFor()
+  const retry = page.waitForResponse('**/api/titles?after=*')
+  await button('Try again')
+  assert.ok((await retry).ok())
+  await page.getByRole('alert').waitFor({ state: 'hidden' })
+
+  // On Back, wait for the saved tag instead of showing unrelated titles.
+  const tags = loc('combobox', 'Tags')
+  await tags.selectOption({ label: 'Weekend' })
+  await see('1 title · 1 with files')
+  await loc('link', /The Lantern Keepers/).click()
+  await loc('heading', 'The Lantern Keepers').waitFor()
+  await page.clock.fastForward(6 * 60 * 1000)
+  await page.route('**/api/tags', (route) => route.abort(), { times: 1 })
+  await page.goBack()
+  await see(/Couldn’t load tags/)
+  assert.equal(await loc('link', /Salt and Satellites/).count(), 0)
+  assert.ok(await loc('button', 'Clear filters').isEnabled())
+  await button('Retry tags')
+  await see('1 title · 1 with files')
+  assert.equal(await tags.inputValue(), '1')
+}
+
+async function titleSearch({ page, context, base, goto, loc, see, button, section, shoot, api, signIn }) {
+  await goto('library')
+  await page.keyboard.press('Control+k')
+  const dialog = loc('dialog', 'Search')
+  const input = dialog.getByRole('searchbox')
+  await dialog.getByText('Recently added').waitFor()
+  const fieldTop = (await input.boundingBox()).y
+  await input.fill('moth')
+  const local = loc('link', /Moth Season.*Film.*2026.*Wanted/, dialog)
+  const external = loc('link', /Moth Department.*TV show.*2025.*Add/, dialog)
+  await external.waitFor()
+  await local.waitFor()
+  assert.equal(await dialog.getByRole('link', { name: /Moth Season/ }).count(), 1)
+  assert.equal((await input.boundingBox()).y, fieldTop)
+  await page.keyboard.press('ArrowDown')
+  await local.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('ArrowDown')
+  await external.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('ArrowUp')
+  await local.and(page.locator(':focus')).waitFor()
+  await page.keyboard.press('ArrowUp')
+  await input.and(page.locator(':focus')).waitFor()
+
+  const sample = await api('titles')
+  let attempts = 0
+  await page.route('**/api/titles?words=pages*', (route) => {
+    const more = new URL(route.request().url()).searchParams.get('after') === 'more'
+    if (more && ++attempts === 1) return route.abort()
+    return route.fulfill({
+      json: {
+        ...sample,
+        total: 8,
+        next: more ? null : 'more',
+        titles: more ? sample.titles.slice(7, 8) : sample.titles.slice(0, 7),
+      },
+    })
+  })
+  await input.fill('pages')
+  await dialog.getByText('7 results loaded').waitFor()
+  await loc('button', 'Show more library matches', dialog).press('Enter')
+  await dialog.getByRole('link').nth(6).and(page.locator(':focus')).waitFor()
+  await button('Load more', dialog)
+  await dialog.getByText(/Cannot reach arrtery/).waitFor()
+  await button('Try again', dialog)
+  await dialog.getByText('8 results loaded').waitFor()
+  assert.equal(attempts, 2)
+
+  await page.setViewportSize({ width: 320, height: 568 })
+  await input.fill('letters')
+  await loc('link', /The Unreasonably Long/, dialog).waitFor()
+  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await shoot('phone-long-titles')
+
+  // Enlarged text must leave enough room to read and focus a complete result.
+  await page.setViewportSize({ width: 568, height: 320 })
+  await page.evaluate(() => (document.documentElement.style.fontSize = '150%'))
+  await page.keyboard.press('ArrowDown')
+  const first = dialog.getByRole('link').first()
+  await first.and(page.locator(':focus')).waitFor()
+  assert.ok(
+    await first.evaluate((el) => {
+      const box = el.getBoundingClientRect()
+      return (
+        box.top >= document.querySelector('.dialog-head').getBoundingClientRect().bottom &&
+        box.bottom <= innerHeight
+      )
+    }),
+  )
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  const long = loc('link', /The Unreasonably Long/, dialog)
+  await long.focus()
+  assert.ok((await long.boundingBox()).height < 500)
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
+  await input.focus()
+
+  // A library error must not turn into a false empty state when the catalogue answers first.
+  await page.route('**/api/titles?words=zzz', (route) => route.abort(), { times: 1 })
+  await input.fill('zzz')
+  await dialog.getByText(/Library search failed/).waitFor()
+  assert.equal(await dialog.getByText('No matches', { exact: true }).count(), 0)
+  await button('Try again', dialog)
+  await dialog.getByText('No matches', { exact: true }).last().waitFor()
+  await page.keyboard.press('Escape')
+
+  // A failed poll keeps the previous reply in the cache. Stop announcing that search as in progress.
+  await goto('add')
+  let polls = 0
+  await page.route(
+    '**/api/find?words=Salt',
+    (route) =>
+      ++polls === 1 ? route.fulfill({ json: { looking: true, found: [], problem: null } }) : route.abort(),
+    { times: 2 },
+  )
+  const add = loc('searchbox', 'Search films and shows')
+  await add.fill('Salt')
+  await see('Searching catalogues…')
+  await see(/Catalogue search failed/)
+  assert.equal(await page.getByText('Searching catalogues…').count(), 0)
+  await button('Try again')
+  await loc('link', /Salt and Satellites/).click()
+  await loc('heading', 'Salt and Satellites').waitFor()
+  await page.goBack()
+  assert.equal(await add.inputValue(), 'Salt')
+  await page.route(
+    '**/api/find?words=Moth',
+    (route) =>
+      route.fulfill({
+        json: { looking: false, found: [], problem: { cause: 'offline', said: 'Try later.', until: null } },
+      }),
+    { times: 1 },
+  )
+  await add.fill('Moth')
+  await button('Try again')
+  await loc('button', 'Retrying…').waitFor()
+  await loc('link', /The Moth Department/).waitFor()
+  await add.fill('鯨'.repeat(67))
+  await see('Shorten the title to search catalogues.')
+  assert.equal(await add.getAttribute('aria-invalid'), 'true')
+  assert.equal(await loc('link', /Salt and Satellites/).count(), 0)
+
+  // Signing out in another tab invalidates state without a local logout or a failed request.
+  await context.request.delete(base + 'api/session', { headers: { 'X-Arrtery': '1' } })
+  await context.request.post(base + 'dev/changed', { data: ['state'] })
+  await signIn()
+  assert.equal(await add.inputValue(), '')
+
+  await goto('activity?view=untracked')
+  await page.route('**/api/find?*', (route) => route.abort())
+  await button('Match manually', section(/Low.Tide.Radio/))
+  const match = loc('dialog', 'Match download')
+  await match.getByText(/Catalogue search failed/).waitFor()
+  await match.getByRole('searchbox').fill('Tide')
+  await button(/Low Tide Radio.*Select/, match)
+  await loc('button', 'Import episodes', match).waitFor()
+  await button('Change title', match)
+  await match.getByRole('searchbox').and(page.locator(':focus')).waitFor()
+  assert.equal(await match.getByRole('searchbox').inputValue(), 'Tide')
+  assert.equal(await loc('button', 'Import episodes', match).count(), 0)
+  await page.keyboard.press('Escape')
+  await match.waitFor({ state: 'hidden' })
+  await button('Match manually', section(/Low.Tide.Radio/))
+  assert.equal(await match.getByRole('searchbox').inputValue(), 'Low Tide Radio')
+  await match.getByRole('searchbox').fill('Salt')
+  await button(/Salt and Satellites.*Select/, match)
+  const pending = Promise.withResolvers()
+  await page.route('**/api/untracked-downloads/*', async (route) => {
+    await pending.promise
+    await route.fulfill({ status: 409, json: { error: { code: 'failed', said: 'Import failed.' } } })
+  })
+  const started = page.waitForRequest('**/api/untracked-downloads/*')
+  await button('Import film', match)
+  await started
+  await page.keyboard.press('Escape')
+  await match.waitFor({ state: 'hidden' })
+  pending.resolve()
+  await section(/Low.Tide.Radio/)
+    .getByText('Import failed.')
+    .waitFor()
+}
+
+async function titleActions({ page, goto, loc, see, button }) {
+  // A provider can identify a show before it has published any seasons.
+  await page.route('**/api/find/show/*', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), seasons: [] } })
+  })
+  await goto('find/show/tvmaze%3A900044')
+  const monitor = loc('combobox', 'Monitor')
+  await monitor.waitFor()
+  assert.equal(await monitor.getByRole('option', { name: 'One season' }).count(), 0)
+  await monitor.selectOption('new')
+  assert.ok(await loc('button', 'Add to library').isEnabled())
+
+  await goto('title/12')
+  await page.route('**/api/reviews', (route) => {
+    const proposal = route.request().postDataJSON()
+    if (proposal.operation !== 'POST titles/:id/monitor') return route.continue()
+    return route.fulfill({
+      json: {
+        review: { id: 'example-review', expires_in_s: 300 },
+        effects: [
+          {
+            kind: 'monitor',
+            from: 'all',
+            title: 12,
+            to: proposal.input,
+            replaces_import: false,
+            affected_requests: [1, 2],
+            asked_by: ['Sam'],
+          },
+        ],
+        changes: [],
+        deferred: [],
+      },
+    })
+  })
+  for (const [action, title] of [
+    ['Stop monitoring', 'Stop monitoring?'],
+    ['Monitor new episodes', 'Change monitoring?'],
+  ]) {
+    await button(action)
+    const dialog = loc('dialog', title)
+    await dialog.getByText(/declines pending and approved requests from Sam/).waitFor()
+    await button('Cancel', dialog)
+    await dialog.waitFor({ state: 'hidden' })
+  }
+  await page.locator('summary').filter({ hasText: 'Remove title' }).click()
+  for (const [files, label, outcome] of [
+    ['bin', 'Move videos to bin', 'Moved to the bin'],
+    ['delete', 'Delete videos permanently', 'Permanently deleted'],
+  ]) {
+    await page.route(
+      '**/api/titles/12?files=' + files + '*',
+      (route) =>
+        route.fulfill({
+          status: 409,
+          json: {
+            error: {
+              code: 'partial',
+              said: 'One video was removed from the library folder.',
+              details: { title: 12, videos: [34], subtitles: [], removed_title: false },
+            },
+          },
+        }),
+      { times: 1 },
+    )
+    await button(label)
+    const dialog = loc('dialog', label + '?')
+    await dialog.getByText(/The Lantern Keepers.*Separate subtitle files stay in place/).waitFor()
+    await button(label, dialog)
+    await see(new RegExp(outcome + ' · video 34'))
+  }
+}
+
+async function navigation({ page, goto, loc, see, button }) {
+  const focused = (target) => target.and(page.locator(':focus')).waitFor()
+  const main = page.getByRole('main')
+  await see('Recently added')
+  await page.keyboard.press('Tab')
+  await focused(loc('link', 'Skip to content'))
+  await page.keyboard.press('Enter')
+  await focused(main)
+  await page.keyboard.press('Tab')
+  assert.ok(await main.locator(':focus').count())
+  const next = loc('button', 'Next titles')
+  const previous = loc('button', 'Previous titles')
+  assert.equal(await next.count(), 0)
+  await page.setViewportSize({ width: 940, height: 900 })
+  await next.click()
+  await next.and(page.locator('[aria-disabled="true"]')).waitFor()
+  const last = loc('link', /The Lantern Keepers.*Season 2, episode 4/)
+  assert.ok(await last.evaluate((a) => a.getBoundingClientRect().right <= innerWidth))
+  await previous.focus()
+  await page.keyboard.press('Enter')
+  await previous.and(page.locator('[aria-disabled="true"]')).waitFor()
+  await page.setViewportSize(desktop)
+  await next.waitFor({ state: 'hidden' })
+  await goto('library')
+  const field = loc('searchbox', 'Filter by title')
+  await field.focus()
+  await page.keyboard.press('Control+k')
+  const search = loc('dialog', 'Search').getByRole('searchbox')
+  await focused(search)
+  await page.keyboard.press('Escape')
+  await focused(field)
+  await page.keyboard.press('Control+k')
+  await search.fill('Salt')
+  await loc('link', /Salt and Satellites/, loc('dialog', 'Search')).click()
+  await loc('heading', 'Salt and Satellites').waitFor()
+  await focused(main)
+  await loc('link', 'Add title').click()
+  await focused(loc('searchbox', 'Search films and shows'))
+  await page.setViewportSize(phone)
+  await button('Open menu')
+  await loc('link', 'Library').click()
+  await focused(main)
+  await field.waitFor()
+  await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  for (const width of [320, 801]) {
+    await page.setViewportSize({ width, height: 844 })
+    const banner = page.getByRole('banner')
+    assert.ok(await banner.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    assert.ok((await loc('button', 'Search films and shows', banner).boundingBox()).width >= 44)
+  }
+}
+
 async function examples({ page, goto, button, loc, see, fill, confirm, section, add, base, context }) {
   await see('Recently added')
   const film = loc('link', /Salt and Satellites/)
@@ -594,7 +1008,7 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await page.reload()
   await loc('button', 'Use light theme').waitFor()
   await page.keyboard.press('Control+k')
-  await fill('Search films', 'moth')
+  await loc('searchbox', 'Search films and shows').fill('moth')
   await loc('link', /Moth Department/).click()
   await see('Add to library')
   // The search finished before its first reply arrived. No more change events will follow.
@@ -1562,6 +1976,10 @@ async function basic({ loc }) {
 }
 const examplesOnly = {
   examples,
+  navigation,
+  titleSearch,
+  titleActions,
+  library,
   tags,
   introduction,
   setup,
@@ -1584,6 +2002,10 @@ try {
       ? args
       : [
           'examples',
+          'navigation',
+          'titleSearch',
+          'titleActions',
+          'library',
           'tags',
           'introduction',
           'setup',

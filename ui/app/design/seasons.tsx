@@ -131,7 +131,8 @@ export function SeasonPanel({
               aria-describedby={warning}
             >
               <p id={warning}>
-                Stopping will cancel pending downloads for {name}. Your files will stay in the library.
+                Stop searching for the current episodes of {name}. Files stay in your library. Downloads in
+                progress may still finish.
               </p>
               {review || (
                 <Row>

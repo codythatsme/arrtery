@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { useRead, useWrite } from '../api/client'
 import { Kind, type Asked, type FoundWhole, type Choice } from '../api/schema'
 import { Data, Page, Stack, Grid, Poster, Text, Form, Select, ChoiceBox, Empty, Panel } from '../design'
-import { duration } from '../format'
+import { count, duration } from '../format'
 import { kindName, TitleLink } from '../features/media'
 import { OptionalQuality } from '../features/choices'
 export const Route = createFileRoute('/find/$kind/$key')({ component: Find })
@@ -20,9 +20,10 @@ function Find() {
 function Add({ d }: { d: FoundWhole }) {
   const navigate = useNavigate()
   const [monitor, set] = useState<'all' | 'new' | 'none' | 'season'>('all'),
-    [season, select] = useState(String(d.seasons[0]?.number ?? 1)),
+    [season, select] = useState(String(d.seasons[0]?.number ?? '')),
     [quality, choose] = useState<Choice | null>(null),
     [early, toggle] = useState(false)
+  const missingSeason = monitor === 'season' && !d.seasons.some((s) => String(s.number) === season)
   const save = useWrite(
     'POST titles',
     {},
@@ -44,6 +45,7 @@ function Add({ d }: { d: FoundWhole }) {
             <Panel>
               <Form
                 action="Add to library"
+                disabled={missingSeason}
                 pending={save.isPending}
                 error={save.error}
                 submit={() =>
@@ -70,7 +72,7 @@ function Add({ d }: { d: FoundWhole }) {
                       : [
                           ['all', 'All episodes'],
                           ['new', 'New episodes'],
-                          ['season', 'One season'],
+                          ...(d.seasons.length || missingSeason ? [['season', 'One season'] as const] : []),
                           ['none', 'Add without downloading'],
                         ]
                   }
@@ -80,12 +82,19 @@ function Add({ d }: { d: FoundWhole }) {
                     label="Season"
                     value={season}
                     onValue={select}
-                    options={d.seasons.map((s) => [
-                      String(s.number),
-                      'Season ' + s.number + ' · ' + s.units + ' episodes',
-                    ])}
+                    options={[
+                      ...(missingSeason ? [['', 'Choose a season'] as const] : []),
+                      ...d.seasons.map(
+                        (s) =>
+                          [
+                            String(s.number),
+                            'Season ' + s.number + ' · ' + count(s.units, 'episode'),
+                          ] as const,
+                      ),
+                    ]}
                   />
                 )}
+                {missingSeason && <Text>That season is unavailable. Choose another monitoring option.</Text>}
                 {d.kind === 'film' && monitor === 'all' && (
                   <ChoiceBox label="Search before home release" checked={early} onChange={toggle} />
                 )}

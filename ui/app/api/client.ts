@@ -33,12 +33,15 @@ function revision(value: unknown) {
 }
 
 export function makeClient() {
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: { staleTime: 15000, retry: false, structuralSharing: false },
       mutations: { retry: false, gcTime: 0 },
     },
   })
+  // Only small form values live for the signed-in session. Results still expire normally.
+  client.setQueryDefaults(['visit'], { gcTime: Infinity })
+  return client
 }
 type Values = NonNullable<Parameters<typeof url>[1]>
 export class ApiFailure extends Error {
@@ -87,7 +90,9 @@ async function request(
         const removed = [...details.videos.map((id) => 'video ' + id), ...details.subtitles]
         const names = removed.slice(0, 5).join(', ')
         const rest = removed.length > 5 ? ' and ' + (removed.length - 5) + ' more' : ''
-        throw new ApiFailure(names ? said + ' Deleted ' + names + rest + '.' : said, code)
+        const bin = new URLSearchParams(path.split('?')[1]).get('files') === 'bin'
+        const action = bin ? 'Moved to the bin' : 'Permanently deleted'
+        throw new ApiFailure(names ? said + ' ' + action + ' · ' + names + rest + '.' : said, code)
       }
       if (code === 'signed_out') window.dispatchEvent(new Event('signed-out'))
       throw new ApiFailure(said, code, problem.data.error.field)
@@ -185,8 +190,13 @@ export function useLatestActivity(params: Params<'history'>) {
     gcTime: 60000,
   })
 }
-export function usePages<K extends 'titles' | 'news' | 'plays' | 'blocklist'>(key: K, params?: Params<K>) {
+export function usePages<K extends 'titles' | 'news' | 'plays' | 'blocklist'>(
+  key: K,
+  params?: Params<K>,
+  enabled = true,
+) {
   return useInfiniteQuery({
+    enabled,
     queryKey: [key, params, 'pages'],
     queryFn: ({ signal, pageParam }) => get(key, { ...params, after: pageParam }, signal),
     initialPageParam: null as string | null,
@@ -309,6 +319,10 @@ export function useDraft<K extends keyof typeof forms>(
 export function useDebounced(value: string) {
   const [current, set] = useState(value)
   useEffect(() => {
+    if (!value.trim()) {
+      set('')
+      return
+    }
     const timer = setTimeout(() => set(value), 230)
     return () => clearTimeout(timer)
   }, [value])
@@ -318,12 +332,17 @@ export function useEvents(signedIn: boolean) {
   const client = useQueryClient()
   const [offline, setOffline] = useState(false)
   useEffect(() => {
+    const clearSession = () => client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'state' })
     const end = () => {
-      client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'state' })
+      clearSession()
       void client.invalidateQueries({ queryKey: ['state'] })
     }
     window.addEventListener('signed-out', end)
-    if (!signedIn) return () => window.removeEventListener('signed-out', end)
+    if (!signedIn) {
+      // Another tab can end the session through a state change alone.
+      clearSession()
+      return () => window.removeEventListener('signed-out', end)
+    }
     const source = new EventSource('/api/events')
     let dropped = false
     source.onopen = () => {
@@ -351,6 +370,7 @@ export function useEvents(signedIn: boolean) {
         const [resource, id] = topic.split(':')
         const keys: Record<string, Read[]> = {
           title: ['titles/:id'],
+          titles: ['titles', 'find', 'find/:kind/:key'],
           tags: ['tags', 'titles', 'titles/:id'],
           subtitles: ['units/:id/subtitles'],
           offers: ['units/:id/offers'],

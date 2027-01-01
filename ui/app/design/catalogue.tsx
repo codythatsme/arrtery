@@ -489,7 +489,7 @@ function Media() {
     <>
       <Grid>
         <div className="sample-shelf">
-          <Shelf>
+          <Shelf title="Posters">
             {subjects.map((subject, i) => (
               <Stack key={subject} gap="sm">
                 <Poster
@@ -533,7 +533,12 @@ function Media() {
             ))}
           </List>
           <More
-            query={{ hasNextPage: !more, isFetchingNextPage: false, fetchNextPage: () => expand(true) }}
+            query={{
+              hasNextPage: !more,
+              isFetching: false,
+              isFetchingNextPage: false,
+              fetchNextPage: () => expand(true),
+            }}
           />
         </Stack>
       </Grid>

@@ -2,7 +2,7 @@ import { ReviewButton } from '../features/reviews'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useRead, useWrite, useAction, sendWith } from '../api/client'
-import type { UntrackedDownload, Download, Found } from '../api/schema'
+import type { UntrackedDownload, Download } from '../api/schema'
 import {
   Link,
   Page,
@@ -25,7 +25,9 @@ import {
   ErrorNote,
 } from '../design'
 import { duration, resolution } from '../format'
-import { date, bytes, TitleLink, TitleRow, SearchTitles } from '../features/media'
+import { date, bytes, TitleLink, TitleRow } from '../features/media'
+import { SearchTitles } from '../features/search'
+import type { SearchHit } from '../features/search-results'
 import { UnitsPicker } from '../features/choices'
 import { names } from '../features/units'
 import { Timeline } from '../features/timeline'
@@ -177,10 +179,11 @@ function Untracked() {
     </Data>
   )
 }
+function useDownloadAction(id: UntrackedDownload['id']) {
+  return useWrite('POST untracked-downloads/:id', { id })
+}
 function UntrackedItem({ x }: { x: UntrackedDownload }) {
-  const [found, set] = useState<Found | null>(null)
-  const title = useRead('titles/:id', { id: found?.id ?? 0 }, !!found?.id)
-  const save = useWrite('POST untracked-downloads/:id', { id: x.id })
+  const save = useDownloadAction(x.id)
   return (
     <Panel>
       <Stack>
@@ -190,36 +193,23 @@ function UntrackedItem({ x }: { x: UntrackedDownload }) {
         </Muted>
         {x.title && <TitleLink item={x.title} />}
         <Row>
-          {x.can_file && <Button onClick={() => save.mutate({ do: 'file' })}>Import file</Button>}
-          <Modal title="Match download" trigger={<Button>Match manually</Button>}>
-            <SearchTitles initial={x.guess ?? x.title?.title} choose={set} />
-            {found && !found.id && <Notice>Add this title to the library first.</Notice>}
-            {found?.id && (
-              <Data query={title}>
-                {(t) => (
-                  <Row>
-                    <Text strong>{t.title}</Text>
-                    {t.unit ? (
-                      <Button onClick={() => save.mutate({ do: 'file', units: [t.unit!.id] })}>
-                        Import film
-                      </Button>
-                    ) : (
-                      <UnitsPicker
-                        key={t.id}
-                        inline
-                        action="Import episodes"
-                        items={names(t)}
-                        onSave={(units) => save.mutateAsync({ do: 'file', units })}
-                      />
-                    )}
-                  </Row>
-                )}
-              </Data>
-            )}
-            <ErrorNote error={save.error} />
+          {x.can_file && (
+            <Button disabled={save.isPending} onClick={() => save.mutate({ do: 'file' })}>
+              Import file
+            </Button>
+          )}
+          <Modal
+            title="Match download"
+            trigger={<Button disabled={save.isPending}>Match manually</Button>}
+            onOpenChange={(open) => {
+              if (open) save.reset()
+            }}
+          >
+            <MatchDownload x={x} save={save} />
           </Modal>
           <ReviewButton
             label="Ignore download"
+            disabled={save.isPending}
             detail="Leave this download in its folder and remove it from this list."
             run={(prompt) => save.mutateAsync({ do: 'forget' }, prompt)}
           />
@@ -227,6 +217,50 @@ function UntrackedItem({ x }: { x: UntrackedDownload }) {
         <ErrorNote error={save.error} />
       </Stack>
     </Panel>
+  )
+}
+function MatchDownload({ x, save }: { x: UntrackedDownload; save: ReturnType<typeof useDownloadAction> }) {
+  const draft = useState(x.guess ?? x.title?.title ?? '')
+  const [found, set] = useState<SearchHit | null>(null)
+  const title = useRead('titles/:id', { id: found?.id ?? 0 }, !!found?.id)
+  if (!found?.id) return <SearchTitles mode="import" draft={draft} select={set} />
+  return (
+    <Stack>
+      <Row spread>
+        <Text strong>{found.title}</Text>
+        <Button
+          autoFocus
+          size="sm"
+          disabled={save.isPending}
+          onClick={() => {
+            save.reset()
+            set(null)
+          }}
+        >
+          Change title
+        </Button>
+      </Row>
+      <Data query={title}>
+        {(t) =>
+          t.unit ? (
+            <Stack>
+              <Button busy={save.isPending} onClick={() => save.mutate({ do: 'file', units: [t.unit!.id] })}>
+                Import film
+              </Button>
+              <ErrorNote error={save.error} />
+            </Stack>
+          ) : (
+            <UnitsPicker
+              key={t.id}
+              inline
+              action="Import episodes"
+              items={names(t)}
+              onSave={(units) => save.mutateAsync({ do: 'file', units })}
+            />
+          )
+        }
+      </Data>
+    </Stack>
   )
 }
 function Suggestions() {

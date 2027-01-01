@@ -293,7 +293,8 @@ function EpisodeMonitoring({ title, u }: { title: number; u: Unit }) {
   const { decision, present, finish } = useReview()
   const trigger = useRef<HTMLButtonElement>(null)
   const label = 'Stop monitoring episode'
-  const detail = 'Stopping cancels pending downloads for this episode. Your files will stay in the library.'
+  const detail =
+    'Stop searching for this episode. Files stay in your library. Downloads in progress may still finish.'
   function change(enabled: boolean) {
     if (enabled) return monitor.mutate({ monitor: 'unit', unit: u.id })
     void monitor

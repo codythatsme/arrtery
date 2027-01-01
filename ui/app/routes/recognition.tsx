@@ -22,7 +22,8 @@ import {
   Grow,
 } from '../design'
 import { count, duration } from '../format'
-import { TitleLink, SearchTitles, TitleRow } from '../features/media'
+import { TitleLink, TitleRow } from '../features/media'
+import { SearchTitles } from '../features/search'
 export const Route = createFileRoute('/recognition')({ component: Recognition })
 function Recognition() {
   const query = useRead('recognition'),
@@ -130,7 +131,12 @@ function Identify({ u }: { u: Unclear }) {
         ))}
         <Row>
           <Modal title="Find a match" trigger={<Button>Search catalogues</Button>}>
-            <SearchTitles local={false} kind={u.kind} choose={(g) => choice.mutate(g)} />
+            <SearchTitles
+              mode="match"
+              kind={u.kind}
+              match={(g) => choice.mutate(g)}
+              pending={choice.isPending}
+            />
             <ErrorNote error={choice.error} />
           </Modal>
           <ReviewButton
