@@ -401,8 +401,8 @@ pub fn forget_downloader(downloader: ConnectionId, now: u64) -> () needs { Downl
     let said = if all.len() == 1 { "{it}: stopped, downloader disconnected" } else { "${all.len()} downloads stopped, downloader disconnected" }
     for i in 0..all.len() {
         let _ = change(all[i].id, if i == 0 { .Some((.LetGo, said.clone())) } else { .None }, now) { mut o =>
-            // A music job waiting only for cleanup already has its outcome, including Try next.
-            if o.music.is_some() && o.stage is .Leaving { how } { o.stage = .Closed { how } }
+            // Try next stays rejected. A stopped request can reclaim its copy if explicitly requested again.
+            if o.music.is_some() && o.stage is .Leaving { how } && how != .Stopped { o.stage = .Closed { how } }
             else {
                 o.stage = .Closed { how: .Unplaced }
                 o.ended = now
