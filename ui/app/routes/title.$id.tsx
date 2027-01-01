@@ -119,9 +119,27 @@ function Details({ t }: { t: TitleDetail }) {
           <Synopsis text={t.about} />
           {!!t.asked_by.length && <Muted>Requested by {t.asked_by.join(', ')}</Muted>}
           {t.quality.hold && <Notice>{t.quality.hold}</Notice>}
+          {t.quality.upgrade_until && <Text>Upgrade until · {t.quality.upgrade_until}</Text>}
+          {t.quality.excluded_format && <Text>Excluded releases · {t.quality.excluded_format}</Text>}
           {!!t.quality.allowed.length && (
-            <Text>Allowed resolutions · {t.quality.allowed.map(resolution).join(', ')}</Text>
+            <Text>Allowed qualities · {t.quality.allowed.map(resolution).join(', ')}</Text>
           )}
+          {!!t.pending_imports.length &&
+            (t.kind === 'film' ? (
+              <Notice>Waiting for a release date. Arrtery checks the catalogue automatically.</Notice>
+            ) : (
+              <Disclosure title={count(t.pending_imports.length, 'imported episode') + ' awaiting a match'}>
+                <Stack gap="sm">
+                  <Muted>
+                    Arrtery checks again when the catalogue updates. These Sonarr episodes stay on hold until
+                    the episode and air date are confirmed.
+                  </Muted>
+                  {t.pending_imports.map(({ label, day, reason }, i) => (
+                    <Text key={i}>{[label, day, reason].filter(Boolean).join(' · ')}</Text>
+                  ))}
+                </Stack>
+              </Disclosure>
+            ))}
         </Stack>
         <Actions>
           <Disclosure title="Monitoring" icon={Search} value={monitoring}>

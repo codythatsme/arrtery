@@ -1,0 +1,104 @@
+namespace tests
+
+test "a site that recovers after an empty search is checked without repeating the other search" { provide { TestEnv.Set } {
+    library()
+    posts_of("copperwing", "{sites: []}")
+    start_fetching(Household { sites: "newznab torznab", grabbers: "sabnzbd qbittorrent" })
+    let _ = settled()
+    let site = id_of("newznab")
+    let other = id_of("torznab")
+    let _ = expect_eventually("both feeds", 20) { => db_number(sql"SELECT count(DISTINCT job) FROM event WHERE action='source.feed' AND outcome='success'") >= 2 }
+    trouble("newznab", "how: refuse")
+    advance_clock("6h")
+    let _ = expect_eventually("the first site to be offline", 20) { => problem_of(site) }
+    let _ = new_post("copperwing", "Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-AGAIN", "{group: AGAIN, sites: [newznab], bytes: 5500000000, posted: '2025-12-01'}")
+    let id = ask_for("copperwing")
+    let _ = expect_eventually("the other site to find nothing", 20) { => said_with(id, "No releases found") }
+    let before = db_number(sql"SELECT count(*) FROM event WHERE action='source.search' AND title=$id AND said LIKE ${"%connection #$other %"}")
+    assert before > 0 && begun() == 0
+    no_trouble()
+    advance_clock("5s")
+    let _ = put("/api/connections/$site", form_of("newznab", "{}").encode())
+    let _ = ready_within(id, "", 20)
+    assert db_number(sql"SELECT count(*) FROM event WHERE action='source.search' AND title=$id AND said LIKE ${"%connection #$other %"}") == before
+    assert begun() == 1
+} }
+
+test "Plex approval finds an older upload and recovers from bad copies under a six call hourly limit" { provide { TestEnv.Set } {
+    fetching_with(Household {site_settings: "{search_mode: requests, hourly_limit: 6, daily_limit: 96}"})
+    let _ = settled()
+    let _ = connect("plex", "{}")
+    let _ = expect_eventually("initial feed", 12) { => db_number(sql"SELECT count(*) FROM event WHERE action='source.feed' AND outcome='success'") == 1 }
+    posts_of("copperwing", "{sites: []}")
+    for i in 0..8 {
+        let bad = if i == 7 { "" } else if i == 1 { ", trouble: damaged" } else { ", trouble: dead" }
+        let _ = new_post("copperwing", "Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-G$i", "{group: G$i, bytes: ${5900000000 - i * 100000000}, posted: '2026-06-01'$bad}")
+    }
+    add_to_watchlist("imke", "copperwing")
+    let _ = lists()
+    let asked = waiting(["imke.osei: Copperwing"])[0]
+    let id = asked.num("title/id")
+    let _ = expect_eventually("catalogue before approval", 15) { => !one(id).is_null("about") }
+    assert db_number(sql"SELECT count(*) FROM event WHERE action IN ('source.fetch','source.search')") == 0
+    let _ = post("/api/requests/${asked.num("id")}", "{do: approve}")
+    let _ = expect_eventually("the first download after approval", 20) { => begun() > 0 }
+    assert db_number(sql"SELECT count(*) FROM event WHERE action='source.search' AND outcome='success'") > 0
+    let quota = "connections/[id=${id_of("newznab")}]/traffic/hourly_used"
+    for hour in 0..5 {
+        let _ = expect_eventually("the limit or the good copy", 40) { => get("/api/health").num(quota) == 6 || begun() == 8 }
+        if begun() == 8 { break }
+        assert on_disk(films()).is_empty()
+        advance_clock("65m")
+    }
+    let _ = ready_within(id, "", 30)
+    finished_downloads()
+    assert begun() == 8 && on_disk(films()).len() == 1
+    assert db_number(sql"SELECT max(at)-min(at) FROM event WHERE action='source.fetch' AND outcome='success'") >= 3600
+    assert db_texts(sql"SELECT post FROM download ORDER BY id DESC LIMIT 1")[0].contains("-G7")
+    nothing_left_behind()
+} }
+
+test "a cached release waits for Plex approval and downloads once without a second post" { provide { TestEnv.Set } {
+    fetching_with(Household {site_settings: "{search_mode: feed, hourly_limit: 6, daily_limit: 96}"})
+    let _ = settled()
+    let _ = connect("plex", "{}")
+    let _ = expect_eventually("first feed", 12) { => db_number(sql"SELECT count(*) FROM event WHERE action='source.feed' AND outcome='success'") == 1 }
+    add_to_watchlist("imke", "copperwing")
+    let _ = lists()
+    let asked = waiting(["imke.osei: Copperwing"])[0]
+    let id = asked.num("title/id")
+    let _ = expect_eventually("catalogue details for a request awaiting approval", 15) { => !one(id).is_null("about") }
+    assert one(id).text("status") == "unwanted"
+    advance_clock("5m")
+    let _ = new_post("copperwing", "Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-BEFOREYES", "{group: BEFOREYES, bytes: 5300000000}")
+    advance_clock("4h")
+    let _ = expect_eventually("feed while awaiting approval", 15) { => db_number(sql"SELECT count(*) FROM event WHERE action='source.feed' AND outcome='success'") == 2 }
+    assert_never("a fetch before approval", 2) { => db_number(sql"SELECT count(*) FROM event WHERE action='source.fetch'") > 0 }
+    let _ = post("/api/requests/${asked.num("id")}", "{do: approve}")
+    assert one(id).text("status") == "wanted"
+    let _ = ready_within(id, "", 20)
+    assert db_number(sql"SELECT count(*) FROM event WHERE action='source.search'") == 0
+    assert db_texts(sql"SELECT post FROM download")[0].contains("-BEFOREYES")
+    assert Usenet.given().len() == 1
+} }
+
+test "a cached release can be proposed once the first scan finishes" { provide { TestEnv.Set } {
+    fetching_with(Household {site_settings: "{search_mode: feed, hourly_limit: 6, daily_limit: 96}"})
+    let _ = expect_eventually("first poll", 15) { => db_number(sql"SELECT count(*) FROM event WHERE action='source.feed' AND outcome='success'") > 0 }
+    let _ = put("/api/dry-run", "{only: true}")
+    let id = ask_for("copperwing")
+    let _ = expect_eventually("catalogue", 15) { => !one(id).is_null("about") }
+    advance_clock("5m")
+    let _ = new_post("copperwing", "Copperwing.2025.1080p.WEB-DL.DDP5.1.H.264-NEWPOST", "{group: NEWPOST, bytes: 5300000000}")
+    advance_clock("4h")
+    let _ = settled()
+    let _ = expect_eventually("the second poll", 12) { => db_number(sql"SELECT count(*) FROM event WHERE action='source.feed' AND outcome='success'") > 1 }
+    let poll = db_number(sql"SELECT max(id) FROM event WHERE action='source.feed'")
+    let scan = db_number(sql"SELECT min(id) FROM event WHERE action='scan.completed'")
+    assert poll < scan
+    let _ = expect_eventually("the first scan releases the cached proposal", 15) { =>
+        db_number(sql"SELECT count(*) FROM search_record WHERE would > 0 AND said LIKE '%NEWPOST%'") == 1
+    }
+    assert db_number(sql"SELECT count(*) FROM event WHERE action IN ('source.fetch','source.search')") == 0
+    assert db_number(sql"SELECT count(*) FROM download") == 0
+} }

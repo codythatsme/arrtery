@@ -12,6 +12,7 @@ namespace core
     pub until: u64 = 0                        // when it will, if nothing better comes. 0: never
     pub turn: bool = false                    // something good was found, and waits for room in the line
     pub would: u64 = 0                        // while arrtery only looks: how large the copy is that it would have ordered. 0: none
+    pub would_source: Option<ConnectionId> = .None
 }
 /// Whether that is settled. Nobody looks for it again then, as nobody does for what is on its way, until something is to be worked out
 /// anew: the owner likes something else, or arrtery may do more.
@@ -92,6 +93,7 @@ pub fn SearchWindow.left(w: SearchWindow, u: arrtery.Urgency) -> u64 {
 
 @derive(Eq, Show) pub struct SearchBudget {
     pub source: ConnectionId
+    pub requests_only: bool = false
     pub per_day: u64 = 0                      // 0: the site has not said
     pub used: u64 = 0                         // since the day began
     pub renews: u64 = 0                       // when the next day begins
@@ -107,7 +109,21 @@ pub fn SearchBudget.left(b: SearchBudget, u: arrtery.Urgency, now: u64) -> u64 {
 }
 
 /// One unit that is wanted and not on its way.
-pub struct SearchTarget { pub title: Title, pub unit: Unit, pub search_record: SearchRecord, pub since: u64, pub failed_at: u64 = 0, pub urgency: arrtery.Urgency }
+pub struct SearchTarget {
+    pub title: Title, pub unit: Unit, pub search_record: SearchRecord
+    pub since: u64, pub failed_at: u64 = 0, pub urgency: arrtery.Urgency
+    pub personal: bool = false
+    pub only: Vec<ConnectionId> = []            // between regular retries, ask only sites that could not answer before
+}
+
+priv fn SearchTarget.allows(q: SearchTarget, b: SearchBudget) -> bool {
+    (!b.requests_only || q.personal) && (q.only.is_empty() || q.only.contains(b.source))
+}
+
+/// A search that found nothing while a site was down did not check that site.
+pub fn SearchRecord.missed(h: SearchRecord, available_since: u64) -> bool {
+    h.looked != 0 && h.looked < available_since && h.found == 0 && h.asks == 0 && h.said.is_empty() && h.until == 0 && !h.turn && h.would == 0
+}
 
 /// One question to put to some sources.
 pub struct Search { pub title: TitleId, pub units: Vec<UnitId>, pub urgency: arrtery.Urgency, pub queries: Vec<arrtery.Query>, pub sources: Vec<ConnectionId> }
@@ -122,9 +138,12 @@ priv const SEASON_AT: u64 = 3
 /// What to look for now: at most `most` searches, what matters most first, inside every source's budget.
 pub fn plan_seek(all: Vec<SearchTarget>, budgets: Vec<SearchBudget>, most: u64, now: u64) -> Plan {
     let p = Plan {}
+    let separate = budgets.any({ b => b.requests_only })
+    let backfill = budgets.any({ b => !b.requests_only })
     let due: Vec<(u64, u64)> = []                  // which one, and when it was due
     for i in 0..all.len() {
-        let at = all[i].search_record.due(all[i].since, all[i].failed_at, all[i].unit.retry_group())
+        if !backfill && !all[i].personal { continue }
+        let at = if all[i].only.is_empty() { all[i].search_record.due(all[i].since, all[i].failed_at, all[i].unit.retry_group()) } else { all[i].search_record.looked }
         if at <= now { due.push((i, at)) } else { p.next = sooner(p.next, at) }
     }
     due.sort_by({ (a: (u64, u64), b: (u64, u64)) -> Ordering => {
@@ -142,7 +161,10 @@ pub fn plan_seek(all: Vec<SearchTarget>, budgets: Vec<SearchBudget>, most: u64, 
         }
         let q = all[d.0]
         let mates: Vec<u64> = []
-        for e in due { if !done.contains(e.0) && together(q, all[e.0]) { mates.push(e.0) } }
+        for e in due {
+            if separate && q.personal != all[e.0].personal { continue }
+            if !done.contains(e.0) && together(q, all[e.0]) { mates.push(e.0) }
+        }
         let whole = q.unit.season().is_some() && mates.len() >= SEASON_AT
         if !whole { mates = [d.0] }
         done.append_cloned(mates)
@@ -151,6 +173,7 @@ pub fn plan_seek(all: Vec<SearchTarget>, budgets: Vec<SearchBudget>, most: u64, 
         if whole { for i in mates { for x in queries_for(q.title, all[i].unit, true) { if !queries.any({ o => o.want == x.want }) { queries.push(x.clone()) } } } }
         let sources: Vec<ConnectionId> = []
         for b in mut left {
+            if !q.allows(b) { continue }
             if b.left(q.urgency, now) < queries.len() { continue }
             sources.push(b.source)
             b.used = if b.renews <= now { queries.len() } else { std.u64.saturating_add(b.used, queries.len()) }
@@ -161,7 +184,7 @@ pub fn plan_seek(all: Vec<SearchTarget>, budgets: Vec<SearchBudget>, most: u64, 
         if sources.is_empty() {
             // Nobody can be asked now. It stays due, and somebody will say so.
             for b in budgets {
-                if !b.well { continue }
+                if !b.well || !q.allows(b) { continue }
                 if b.renews > now { p.next = sooner(p.next, b.renews) }
                 if b.opens > now { p.next = sooner(p.next, b.opens) }
             }
@@ -171,7 +194,7 @@ pub fn plan_seek(all: Vec<SearchTarget>, budgets: Vec<SearchBudget>, most: u64, 
     }
     p
 }
-priv fn together(a: SearchTarget, b: SearchTarget) -> bool { a.title.id == b.title.id && a.unit.season() == b.unit.season() }
+priv fn together(a: SearchTarget, b: SearchTarget) -> bool { a.title.id == b.title.id && a.unit.season() == b.unit.season() && a.only == b.only }
 priv fn sooner(a: Option<u64>, b: u64) -> Option<u64> {
     if a is .Some(x) && x <= b { a } else { .Some(b) }
 }

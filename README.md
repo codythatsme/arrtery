@@ -37,6 +37,13 @@ For a headless server, see `arrtery service install --help` or use the [Docker C
 
 To try arrtery alongside another library manager, turn on **Dry run** during setup. arrtery searches your indexers and logs what it would download without changing your media.
 
+### Moving from Sonarr, Radarr or Prowlarr
+
+- To keep previously rejected downloads out, choose **More to preview → Preview blocked releases** for each library. In **Blocked releases**, clear the filter and select all to include the whole folder. A filtered selection includes matches on every page.
+- **Monitor upcoming releases** follows the imported monitoring choices. Older gaps are opt-in. Choose all monitored gaps in the folder or use **Review titles** to pick individual titles.
+- Review any paused titles under **Quality**. Supported profiles keep their quality groups, upgrade target and standalone release exclusions. Automatic upgrades remain a separate setting.
+- **Feed and requests** watches new releases and searches for approved personal requests, including older watchlist additions. Imported gaps wait for a new release. Choose **Feed and searches** to search the backlog too.
+
 ## Music
 
 Turn on **Enable music tracking** when choosing folders in setup, or later under **Settings → Music tracking**. Music gets its own sidebar entry. You can track releases without choosing a folder.

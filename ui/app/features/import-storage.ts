@@ -1,15 +1,15 @@
 import { z } from 'zod'
-import { application, importChoice, type ImportChoice } from '../api/contract.ts'
+import { application, importChoice, importSite, type ImportChoice } from '../api/contract.ts'
 
 const storageKey = 'arrtery.imports'
-// Re-fetch the previews. Never persist source settings or connection overrides.
+// Retain site limits on reload. Never persist credentials or address and folder overrides.
 const saved = z
   .array(
     z.object({
       app: application,
       choice: importChoice
         .omit({ links: true })
-        .extend({ links: z.array(z.object({ index: z.number().int().nonnegative() })) }),
+        .extend({ links: z.array(importSite.extend({ index: z.number().int().nonnegative() })) }),
     }),
   )
   .max(application.options.length)
@@ -38,7 +38,7 @@ export function loadImports() {
       app,
       choice: {
         ...choice,
-        links: choice.links.map(({ index }) => ({ index, address: '', folder: '', key: '' })),
+        links: choice.links.map((link) => ({ ...link, address: '', folder: '', key: '' })),
       },
     }))
   } catch {

@@ -32,6 +32,8 @@ import {
   titlesForReview,
   newPlan,
   selectedTitles,
+  olderGaps,
+  selectBlocks,
   trackingCounts,
   importProblem,
   revise,
@@ -199,7 +201,7 @@ export function ReadSource({
         {app !== 'prowlarr' && app !== 'lidarr' && (
           <Disclosure title="More to preview">
             <ChoiceBox
-              label="Preview blocked releases (up to 5,000)"
+              label="Preview blocked releases"
               checked={blocklist}
               onChange={includeBlocks}
               disabled={pending}
@@ -376,7 +378,7 @@ function SkippedSettings({ plan: { app, preview: p } }: { plan: ImportPlan }) {
             as local files.
           </Muted>
         ) : app === 'prowlarr' ? (
-          <Muted>Proxy settings, cookies and quotas stay in Prowlarr. Selected sites connect directly.</Muted>
+          <Muted>Proxy settings, cookies and Prowlarr’s own limits stay in Prowlarr.</Muted>
         ) : (
           <>
             <Muted>Import lists, scripts and user accounts stay in {sources[app]}.</Muted>
@@ -439,7 +441,13 @@ function ImportPreviewCard({
       {sites ? (
         <>
           {p.links.length ? (
-            <ImportLinks plan={plan} change={change} />
+            <>
+              <Notice>
+                Arrtery can contact these sites even in dry run. Set limits that leave room for Prowlarr and
+                other apps on the same account.
+              </Notice>
+              <ImportLinks plan={plan} change={change} />
+            </>
           ) : (
             <Muted>No supported search sites were found. Discard this preview to continue.</Muted>
           )}
@@ -651,7 +659,52 @@ function ImportLinks({ plan, change }: PlanProps) {
                 {(l.user || l.category) && (
                   <Facts items={[!!l.user && ['User', l.user], !!l.category && ['Category', l.category]]} />
                 )}
-                {app !== 'prowlarr' && (
+                {app === 'prowlarr' ? (
+                  <>
+                    <Select
+                      label="Searches"
+                      value={link.search_mode ?? 'requests'}
+                      options={[
+                        ['requests', 'Feed and requests'],
+                        ['all', 'Feed and searches'],
+                        ['feed', 'New releases only'],
+                        ['paused', 'Paused'],
+                      ]}
+                      onValue={(search_mode) => edit({ search_mode })}
+                    />
+                    <Muted>
+                      {
+                        {
+                          requests:
+                            'Search approved requests and manual picks. Imported gaps wait for new releases.',
+                          all: 'Also search the imported backlog. This can use a lot of your allowance.',
+                          feed: 'Check new releases only. Older requests may stay unfilled.',
+                          paused: 'Send no requests to this site until you enable it.',
+                        }[link.search_mode ?? 'requests']
+                      }
+                    </Muted>
+                    <Row>
+                      <Field
+                        label="Requests per hour"
+                        type="number"
+                        min="1"
+                        max="10000"
+                        placeholder="60"
+                        value={link.hourly_limit ?? ''}
+                        onValue={(n) => edit({ hourly_limit: n ? Number(n) : undefined })}
+                      />
+                      <Field
+                        label="Requests per day"
+                        type="number"
+                        min="1"
+                        max="10000"
+                        placeholder="500"
+                        value={link.daily_limit ?? ''}
+                        onValue={(n) => edit({ daily_limit: n ? Number(n) : undefined })}
+                      />
+                    </Row>
+                  </>
+                ) : (
                   <>
                     <Field
                       label="Override address"
@@ -755,8 +808,7 @@ export function QualityRules({ plan, change }: PlanProps) {
       {c.quality && groups.size > 0 && (
         <Section title={sources[plan.app] + ' quality rules'}>
           <Muted>
-            Some rules can’t transfer. Keep downloads paused or open a profile to allow them without those
-            rules.
+            Choose once per profile. Downloads stay paused until you accept the differences below.
           </Muted>
           {[...groups].map(([key, group]) => {
             const first = group[0]!
@@ -764,6 +816,18 @@ export function QualityRules({ plan, change }: PlanProps) {
             return (
               <Stack key={key} gap="sm">
                 <Disclosure title={first.profile || 'Unknown profile'} value={count(group.length, 'title')}>
+                  {first.allowed.length > 0 && (
+                    <>
+                      <Text strong>Allowed releases</Text>
+                      <Text>{first.allowed.map(resolution).join(', ')}</Text>
+                      {first.upgrade_until && <Text>Upgrade until · {first.upgrade_until}</Text>}
+                      {first.excluded_format && <Text>Excluded releases · {first.excluded_format}</Text>}
+                      <Muted>
+                        Arrtery skips releases it identifies as full discs. Remuxes must be listed here to
+                        qualify.
+                      </Muted>
+                    </>
+                  )}
                   <Text strong>Rules that won’t transfer</Text>
                   {first.warnings.map((warning, i) => (
                     <Text key={i}>{warning}</Text>
@@ -773,10 +837,7 @@ export function QualityRules({ plan, change }: PlanProps) {
                   ))}
                   {first.allowed.length > 0 && (
                     <ChoiceBox
-                      label={
-                        'Allow downloads without these rules · keep ' +
-                        first.allowed.map(resolution).join(', ')
-                      }
+                      label={'Allow downloads without these rules for ' + count(group.length, 'title')}
                       checked={group.every((t) => relaxed.has(t.id))}
                       onChange={(on) => set({ relaxed: setGroup(c.relaxed, group, on) })}
                     />
@@ -802,6 +863,7 @@ export function TrackingChoices({ plan, change }: PlanProps) {
   const music = plan.app === 'lidarr'
   const { choice: c } = plan
   const selected = selectedTitles(plan)
+  const gaps = olderGaps(plan)
   const { following, missing } = trackingCounts(plan)
   return (
     <Section title={sources[plan.app]}>
@@ -819,6 +881,14 @@ export function TrackingChoices({ plan, change }: PlanProps) {
         }
         onChange={(upcoming) => change(revise(plan, { upcoming }))}
       />
+      {!music && gaps.total > 0 && (
+        <Toggle
+          label={gaps.total === 1 ? 'Request 1 older gap' : 'Request all ' + count(gaps.total, 'older gap')}
+          hint="Only missing releases monitored in this folder. Adjust individual titles below."
+          checked={missing === gaps.total}
+          onChange={(on) => change(revise(plan, { missing: on ? gaps.ids : [] }))}
+        />
+      )}
       <Disclosure
         title={music ? 'Review artists' : 'Review titles'}
         value={count(selected.length, music ? 'artist' : 'title')}
@@ -898,6 +968,8 @@ function TitleChoices({ plan, change }: PlanProps) {
                 [t.profile, t.allowed.map(resolution).join(', ')].filter(Boolean).join(' · ') ||
                   'Unspecified',
               ],
+              c.quality && !!t.upgrade_until && ['Upgrade until', t.upgrade_until],
+              c.quality && !!t.excluded_format && ['Excluded releases', t.excluded_format],
               !!t.warnings.length && ['Skipped rules', t.warnings.join(', ')],
             ]}
           />
@@ -1025,16 +1097,20 @@ function ReviewBlocks({
         }}
       />
       {!visible.length && <Muted>No matching releases.</Muted>}
-      {visible.length > 1 && (
+      {filtered.length > 1 && (
+        <ChoiceBox
+          label={
+            'Select all ' + count(filtered.length, words.trim() ? 'matching release' : 'blocked release')
+          }
+          checked={filtered.every((b) => selected.has(b.index))}
+          onChange={(on) => change(selectBlocks(ids, filtered, on))}
+        />
+      )}
+      {filtered.length > pageSize && visible.length > 1 && (
         <ChoiceBox
           label="Select this page"
           checked={visible.every((b) => selected.has(b.index))}
-          onChange={(on) => {
-            for (const b of visible)
-              if (on) selected.add(b.index)
-              else selected.delete(b.index)
-            change([...selected])
-          }}
+          onChange={(on) => change(selectBlocks(ids, visible, on))}
         />
       )}
       {visible.map((b) => (

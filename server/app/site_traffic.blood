@@ -84,6 +84,16 @@ priv fn site_ready_at(s: SiteUsage, limits: arrtery.SiteLimits) -> u64 {
     next
 }
 
+/// Leave one request to fetch a release. Very small windows need room for both
+/// the site's capabilities and the first results page before a fetch is possible.
+priv fn lookup_limits(limits: arrtery.SiteLimits) -> arrtery.SiteLimits {
+    arrtery.SiteLimits {
+        hourly: if limits.hourly > 2 { limits.hourly - 1 } else { limits.hourly }
+        daily: if limits.daily > 2 { limits.daily - 1 } else { limits.daily }
+        ..limits
+    }
+}
+
 /// Allow a full gap after a quick restart. A few seconds of pacing are a wait in
 /// the caller's turn, never a reason to mark a healthy connection as offline.
 priv fn first_turn(host: str, began: u64, now: u64, interval: u64 = SITE_INTERVAL_NS) -> u64 needs { native.Db, Now } fails { native.DbError } {
@@ -130,8 +140,9 @@ priv fn site_traffic(c: store.SavedConnection, all: Vec<store.SavedConnection>, 
     let limits = shared_limits(host, arrtery.site_limits(c.settings), all)
     let usage = site_usage(host, now)?
     let next = site_ready_at(usage, limits)
+    if next <= now { next = site_ready_at(usage, lookup_limits(limits)) }
     SiteTraffic {
-        search_mode: match limits.mode { .All => "all", .Paused => "paused", .Feed => "feed" }
+        search_mode: match limits.mode { .All => "all", .Requests => "requests", .Paused => "paused", .Feed => "feed" }
         hourly_used: usage.calls.count({ at => now.saturating_sub(at) < SITE_HOUR }), hourly_limit: limits.hourly
         daily_used: usage.calls.len(), daily_limit: limits.daily
         retry_at: if next > now { .Some(next) } else { .None }, provider_limited: usage.until > now
@@ -152,6 +163,14 @@ priv fn metered_request(host: str, site: arrtery.SiteRequest, ask: arrtery.WebRe
     if next > now {
         let why = if used.until > now { "The site asked arrtery to wait" } else { "Search site request limit reached" }
         fail arrtery.Problem { cause: .Offline, said: "$why. Requests will resume automatically.", until: next }
+    }
+    // Planning cannot predict extra pages or another connection using the same account.
+    // Reserve at the door too. A local wait must still allow the selected release through.
+    if !ask.changes {
+        let resume = site_ready_at(used, lookup_limits(limits))
+        if resume > now {
+            fail arrtery.Problem { cause: .Turn, said: "Saving the last site request for fetching a release.", until: resume }
+        }
     }
     // Commit before sending. A timeout or a crash can still have cost the account a request.
     let backwards = !used.calls.is_empty() && used.calls[used.calls.len() - 1] > now

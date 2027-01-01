@@ -86,6 +86,25 @@ test "an answer that stops in the middle keeps what came whole" {
         assert (try arrtery.Source.find(show(.Season { season: 2 }), "")) is .Err(arrtery.Problem { cause: .Offline, .. })
     } }
 }
+test "a feed interrupted to reserve a fetch offers complete pages without skipping unread releases" {
+    let q = arrtery.Query { want: .Newest }
+    let all = "t=search&cat=5000,5070,2000,2040&extended=1&limit=3"
+    let first = item("a", "A", at(1), "")
+    let recent = feed(5, [item("e", "E", at(5), ""), item("d", "D", at(4), ""), item("c", "C", at(3), "")])
+    let wait = arrtery.Problem { cause: .Turn, said: "Reserved", until: 9_000 }
+    provide { std.sys.Clock.Test, arrtery.Web.Canned([
+        told("t=caps", CAPS), told(all, feed(1, [first.clone()]))
+        told(all, recent), arrtery.Exchange { problem: .Some(wait), ..told("$all&offset=3", "") }
+        told(all, recent), told("$all&offset=3", feed(5, [item("b", "B", at(2), ""), first]))
+    ]) } { provide { Newznab(config()) } {
+        let mark = arrtery.Source.find(q, "")?.more
+        let partial = arrtery.Source.find(q, mark)?
+        assert titles(partial) == ["E", "D", "C"] && partial.more == mark
+        let complete = arrtery.Source.find(q, partial.more)?
+        assert titles(complete) == ["E", "D", "C", "B"] && complete.more != mark
+        assert arrtery.Canned.unmet().is_empty()
+    } }
+}
 test "what is new is what came since the last look, however many pages that takes" {
     let q = arrtery.Query { want: .Newest }
     let all = "t=search&cat=5000,5070,2000,2040&extended=1&limit=3"

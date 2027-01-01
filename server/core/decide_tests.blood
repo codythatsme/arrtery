@@ -492,6 +492,45 @@ priv fn a_film_context(have: Vec<File>) -> SearchContext {
 }
 priv fn a_film_post(name: str, resolution: Resolution) -> Candidate { with_resolution(with_bytes(a_post(name, [u(1)]), if resolution == .K4 { 17 * GIG } else { 6 * GIG }), .Some(resolution)) }
 
+test "imported quality groups upgrade a web copy to disc then stop at the cutoff" {
+    provide { TestMarks } {
+        let b = a_film_context([a_file(1, [], .K4)])
+        b.choice.resolution = .K4
+        b.title.allowed = ["4K WEBRip", "4K WEB-DL", "4K Blu-ray", "4K Remux"]
+        b.title.profile = ReleaseProfile { groups: [["4K WEBRip", "4K WEB-DL"], ["4K Blu-ray"], ["4K Remux"]], cutoff: 2 }
+        b.have[0].place.path = "Tide (2017) WEBDL-2160p.mp4"
+        let web = a_film_post("Tide.2017.2160p.WEBRip", .K4)
+        web.read.origin = .Some(.WebRip)
+        let disc = a_film_post("Tide.2017.2160p.BluRay", .K4)
+        disc.read.origin = .Some(.Disc)
+        let remux = a_film_post("Tide.2017.2160p.BluRay.REMUX", .K4)
+        remux.read.origin = .Some(.Disc)
+        remux.read.formats.remux = true
+        assert only_no(b, web) == .NotBetter
+        assert decide(b, [disc.clone()])[0].good()
+        b.advanced.replace_by_itself = false
+        assert only_no(b, disc) == .Here
+        b.advanced.replace_by_itself = true
+        b.title.profile.cutoff = 0
+        assert only_no(b, disc) == .NotBetter
+        b.title.profile.cutoff = 2
+        for name in ["Tide.2017.Bluray-2160p.mkv", "Tide.2017.Remux-2160p.mkv", "Tide.2017.2160p.mkv", "Tide.2017.WEBRip-1080p.mkv"] {
+            b.have[0].place.path = name.clone()
+            assert only_no(b, remux) == .NotBetter
+        }
+        b.have[0].post = "Tide.2017.2160p.WEB-DL"
+        assert decide(b, [remux.clone()])[0].good()
+        b.have.push(File { post: disc.offer.title.clone(), ..a_file(2, [u(1)], .K4) })
+        assert only_no(b, remux) == .NotBetter
+        b.have = [a_file(1, [u(1)], .P1080)]
+        assert decide(b, [disc.clone()])[0].good()
+        b.have = []
+        b.needed = [u(1)]
+        let order = decide(b, [web.clone(), disc.clone(), remux.clone()])
+        assert order[0].at == 2 && order[1].at == 1 && order[2].at == 0
+    }
+}
+
 test "a better copy is judged by the sharpest there is, and nothing is ever traded downwards" {
     provide { TestMarks } {
         let new = a_film_post("new", .P1080)
@@ -831,6 +870,89 @@ test "imported limits reject a sharper fallback, unknown resolution and packs co
     }
 }
 
+test "an imported web-only quality accepts the two web sources and rejects TV, disc and an unknown source" {
+    provide { TestMarks } {
+        let b = a_context(1)
+        b.title.allowed = ["1080p WEB-DL", "1080p WEBRip"]
+        let l = a_matcher(TitleUnits { title: b.title.clone(), units: b.units.clone() }, [], [])
+        for source in ["WEB-DL", "WEBRip", "HDTV", "BluRay", "BluRay.REMUX", ""] {
+            let c = a_post("Harbour.Lights.S01E01.1080p.$source.x264-GROUP", [u(101)])
+            c.read = l.read(c.offer.title, 0)
+            assert decide(b, [c])[0].good() == (source is "WEB-DL" | "WEBRip")
+        }
+    }
+}
+
+test "a release with resolution alone counts as TV for imported profiles" {
+    provide { TestMarks } {
+        let b = a_context(1)
+        let l = a_matcher(TitleUnits { title: b.title.clone(), units: b.units.clone() }, [], [])
+        for (text, quality) in [("480p", "SD TV"), ("720p", "720p TV"), ("1080p", "1080p TV"), ("2160p", "4K TV")] {
+            let c = a_post("Harbour.Lights.S01E01.$text.x265-TEAM", [u(101)])
+            c.read = l.read(c.offer.title, 0)
+            assert c.read.origin.is_none()
+            let denied = No.Other { said: "Outside the imported quality profile" }
+            b.title.allowed = [quality.clone()]
+            assert !decide(b, [c.clone()])[0].no.contains(denied)
+            b.title.allowed = ["1080p WEB-DL", "1080p Blu-ray"]
+            assert decide(b, [c])[0].no.contains(denied)
+        }
+    }
+}
+
+test "imported remux permissions are separate per resolution and never override a global exclusion" {
+    provide { TestMarks } {
+        let b = a_context(1)
+        let l = a_matcher(TitleUnits { title: b.title.clone(), units: b.units.clone() }, [], [])
+        let offer = a_post("Harbour.Lights.S01E01.1080p.BluRay.REMUX.AVC.FLAC.2.0-TEST", [u(101)])
+        offer.read = l.read(offer.offer.title, 0)
+        let normal = a_post("Harbour.Lights.S01E01.1080p.BluRay.x264-TEST", [u(101)])
+        normal.read = l.read(normal.offer.title, 0)
+        assert only_no(b, offer) == .Excluded { format: "Remux" }
+        b.exclude.tv_1080p_remux = false
+        assert decide(b, [offer.clone()])[0].good()
+        b.title.allowed = ["1080p", "4K Remux"]
+        assert only_no(b, offer) == .Excluded { format: "Remux" }
+        assert decide(b, [normal.clone()])[0].good()
+        b.title.allowed = ["1080p Remux"]
+        b.exclude.tv_1080p_remux = true
+        assert decide(b, [offer.clone()])[0].good() && !decide(b, [normal])[0].good()
+        b.exclude.remux = true
+        assert only_no(b, offer) == .Excluded { format: "Remux" }
+        let film = a_film_context([])
+        film.needed = [u(1)]
+        film.early = [u(1)]
+        let movie = a_film_post("Film.2025.1080p.BluRay.REMUX-TEST", .P1080)
+        movie.read.formats.remux = true
+        assert decide(film, [movie.clone()])[0].good()
+        film.title.allowed = ["1080p Blu-ray", "1080p Remux"]
+        assert decide(film, [movie])[0].good()
+    }
+}
+
+test "a release title exclusion can reject an otherwise allowed remux or Blu-ray" {
+    provide { TestMarks } {
+        let b = a_context(1)
+        b.exclude.tv_1080p_remux = false
+        let l = a_matcher(TitleUnits { title: b.title.clone(), units: b.units.clone() }, [], [])
+        let c = a_post("Harbour.Lights.S01E01.1080p.BluRay.REMUX", [u(101)])
+        c.read = l.read(c.offer.title, 0)
+        let other = c.clone()
+        other.offer.title = "Harbour.Lights.S01E01.1080p.bd3d.REMUX"
+        other.read = l.read(other.offer.title, 0)
+        b.title.profile.exclude = .Some(ReleaseRule { name: "Disc", pattern: r#"\b(BD3D|ISO)\b"# })
+        let all = decide(b, [other.clone(), c.clone()])
+        assert all[0].at == 1 && all[0].good() && all[1].no == [.Other { said: "Excluded by Disc" }]
+        b.title.profile.exclude = .Some(ReleaseRule { name: "Video", pattern: r#"^(?!.*REMUX)(?=.*Blu[-.]?ray)(?=.*\bAVC\b).*"# })
+        assert decide(b, [c.clone()])[0].good()
+        c.offer.title = "Harbour.Lights.S01E01.1080p.Blu-Ray.AVC"
+        c.read = l.read(c.offer.title, 0)
+        assert only_no(b, c) == .Other { said: "Excluded by Video" }
+        b.title.profile.exclude = .Some(ReleaseRule { name: "Unreadable", pattern: "(" })
+        assert only_no(b, c) == .Other { said: "Could not check Unreadable" }
+    }
+}
+
 test "release exclusions distinguish full discs from encodes remuxes and 3D" {
     provide { TestMarks } {
         let b = a_context(1)
@@ -840,6 +962,7 @@ test "release exclusions distinguish full discs from encodes remuxes and 3D" {
         c.read = l.read("${post.offer.title}.BluRay.ISO", 0)
         assert decide(b, [c.clone()])[0].good()
         b.exclude.full_disc = true
+        b.exclude.tv_1080p_remux = false
         for label in ["BluRay.ISO", "BDMV", "BD50", "BD3D", "BR-DISK", "Complete.UHD.Blu-ray", "FULL.BLURAY", "BD.100", "DVD9", "Full.Disc", "Full-Disk", "FullDisc"] {
             c.read = l.read("${post.offer.title}.$label", 0)
             assert only_no(b, c) == .Excluded { format: "Full disc" }
@@ -848,7 +971,7 @@ test "release exclusions distinguish full discs from encodes remuxes and 3D" {
             c.read = l.read("${post.offer.title}.$label", 0)
             assert decide(b, [c.clone()])[0].good()
         }
-        b.exclude = Formats { remux: true, three_d: true }
+        b.exclude = Exclusions { remux: true, three_d: true }
         c.read = l.read("${post.offer.title}.BluRay.REMUX", 0)
         assert only_no(b, c) == .Excluded { format: "Remux" }
         c.read = l.read("${post.offer.title}.3D.HSBS", 0)

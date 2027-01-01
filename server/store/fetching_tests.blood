@@ -26,7 +26,7 @@ test "an unknown item is one until somebody knows what it is, or was asked" {
         let t = library()?
         for (folder, name) in [("Harbour Nine", ""), ("", "Ember.2019.mkv")] {
             let id = native.value<u64>(sql"INSERT INTO unmatched_folder(root, folder, name, found) VALUES ('films', $folder, $name, 5) RETURNING id")?
-            let _ = native.run(sql"INSERT INTO unmatched_folder_file(root, path, bytes, unmatched_folder) VALUES ('films', ${if folder == "" { name } else { "$folder/a.mkv" }}, 7, $id)")?
+            let _ = native.run(sql"INSERT INTO unmatched_folder_file(root, path, bytes, unmatched_folder, found) VALUES ('films', ${if folder == "" { name } else { "$folder/a.mkv" }}, 7, $id, 5)")?
         }
         let all = unknown_items("films")?
         assert all.map({ s => s.called.clone() }) == ["Harbour Nine", "Ember.2019.mkv"] && unknown_items("tv")?.is_empty()
@@ -60,16 +60,52 @@ test "a late dry run cannot overwrite a newer quality choice" {
         let t = library()?
         let hd = core.Quality.default()
         let lower = core.Choice { resolution: .P720, size: .Standard }
-        let h = core.SearchRecord { unit: core.UnitId { n: 2 }, looked: NOW, would: 10, said: "1080p" }
+        let source = connect("newznab", "Site", Map.new(), NOW)?
+        let h = core.SearchRecord { unit: core.UnitId { n: 2 }, looked: NOW, would: 10, would_source: .Some(core.ConnectionId { n: source }), said: "1080p" }
         let late = core.SearchRecord { said: "720p", ..h.clone() }
         assert set_quality(core.Quality { shows: lower, ..hd }, .None, 0)?
-        assert keep_dry_run(t, lower, [late.clone()])?
+        assert keep_dry_run(t, lower, core.Exclusions {}, [], [late.clone()])?
         assert set_quality(hd, .None, 0)?
-        assert keep_dry_run(t, hd.shows, [h.clone()])?
-        assert !keep_dry_run(t, lower, [late.clone()])?
+        assert keep_dry_run(t, hd.shows, core.Exclusions {}, [], [h.clone()])?
+        assert !keep_dry_run(t, lower, core.Exclusions {}, [], [late.clone()])?
         assert title_record(t)? is .Some(f) && f.around.search_records == [h]
         let _ = native.run(sql"UPDATE title SET resolution = '720p', size = 'standard' WHERE id = ${t.n}")?
-        assert keep_dry_run(t, lower, [late])?
+        assert keep_dry_run(t, lower, core.Exclusions {}, [], [late])?
+    } }
+}
+test "a dry run forgets only a disconnected or paused site's choices and refuses late answers" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let first = connect("newznab", "First", Map.new(), NOW)?
+        let other = connect("torznab", "Other", Map.new(), NOW)?
+        let choice = core.Quality.default().shows
+        let h = core.SearchRecord { unit: core.UnitId { n: 2 }, looked: NOW, would: 10, said: "Site one", would_source: .Some(core.ConnectionId { n: first }) }
+        let k = core.SearchRecord { unit: core.UnitId { n: 3 }, said: "Site two", would_source: .Some(core.ConnectionId { n: other }), ..h.clone() }
+        assert keep_dry_run(t, choice, core.Exclusions {}, [], [h.clone(), k.clone()])?
+        let .Some(before) = title_record(t)? else { return assert false }
+        disconnect(first)?
+        assert title_record(t)? is .Some(left) && left.changed > before.changed && left.around.search_records == [k.clone()]
+        assert !keep_dry_run(t, choice, core.Exclusions {}, [], [h])?
+        let settings = Map.new<str, str>()
+        settings.insert("search_mode", "paused")
+        reconnect(other, "Other", settings, NOW + 30)?
+        assert !keep_dry_run(t, choice, core.Exclusions {}, [], [k])?
+        assert title_record(t)? is .Some(after) && after.around.search_records.is_empty()
+    } }
+}
+test "a change to release filters clears the dry-run explanation and rejects late offers at the same resolution" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let site = connect("newznab", "First", Map.new(), NOW)?
+        let q = core.Quality.default()
+        let h = core.SearchRecord { unit: core.UnitId { n: 2 }, looked: NOW, would: 10, said: "Site one", would_source: .Some(core.ConnectionId { n: site }) }
+        assert keep_dry_run(t, q.shows, core.Exclusions {}, [], [h.clone()])?
+        assert set_quality(q, .Some(core.Exclusions { remux: true }), 0)?
+        look_again_since(0)?
+        assert !keep_dry_run(t, q.shows, core.Exclusions {}, [], [h])?
+        let .Some(f) = title_record(t)? else { return assert false }
+        let again = f.around.search_records[0]
+        assert again.looked == 0 && again.would == 0 && again.would_source.is_none() && again.said.is_empty()
     } }
 }
 test "a search record is kept whole, and forgotten when somebody new can be asked" {

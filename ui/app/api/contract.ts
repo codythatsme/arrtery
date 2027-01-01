@@ -18,6 +18,12 @@ const testedConnection = z.strictObject({
   begin: z.enum(['usual', 'all', 'new', 'none']).optional(),
   name: text.optional(),
 })
+const limit = z.number().int().min(1).max(10000).optional()
+export const importSite = z.object({
+  search_mode: s.SiteTraffic.shape.search_mode.optional(),
+  hourly_limit: limit,
+  daily_limit: limit,
+})
 export const importChoice = z.object({
   ticket: text,
   root: text,
@@ -34,7 +40,7 @@ export const importChoice = z.object({
   notifications: z.array(z.number().int().nonnegative()).optional(),
   retention_days: z.number().int().min(1).max(3650).optional(),
   blocks: ids,
-  links: z.array(z.object({ index: z.number(), address: text, key: text, folder: text })),
+  links: z.array(importSite.extend({ index: z.number(), address: text, key: text, folder: text })),
 })
 export type ImportChoice = z.infer<typeof importChoice>
 export const application = z.enum(['sonarr', 'radarr', 'prowlarr', 'lidarr'])

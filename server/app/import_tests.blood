@@ -12,16 +12,57 @@ test "import tags resolve once per source and skip unsafe or ambiguous labels wi
     assert !a.preview.titles[1].tagged && a.preview.titles[1].skipped_tags && a.shows[1].tags.is_empty()
 }
 
-test "import keeps individual film resolutions including SD and pauses unmatched rules" {
+test "import keeps web sources and resolutions including SD" {
     let p = std.json.decode<std.json.Value>(r#"{"name":"Compact","items":[{"allowed":false,"quality":{"resolution":2160}},{"allowed":true,"items":[{"quality":{"resolution":480,"source":"webdl"}},{"quality":{"resolution":720,"source":"webrip"}}]}]}"#)?
     let row = ImportSummary { id: 1, name: "Tide", root: "/films", monitored: true, future: false }
-    import_profile(p, mut row)
-    assert row.allowed == ["SD", "720p"] && row.resolution == "720p" && row.warnings == ["WEB releases only"]
+    let _ = import_profile(p, mut row)
+    assert row.allowed == ["SD WEB-DL", "720p WEBRip"] && row.resolution == "720p" && row.warnings.is_empty()
     for (n, r) in [(576u64, "SD"), (720, "720p"), (1080, "1080p"), (2160, "4K")] {
-        let q = std.json.decode<std.json.Value>("{\"items\":[{\"allowed\":true,\"quality\":{\"resolution\":$n}}]}")?
+        let q = std.json.decode<std.json.Value>("{\"items\":[{\"allowed\":true,\"quality\":{\"resolution\":$n,\"source\":\"television\"}}]}")?
         let fresh = ImportSummary { id: 2, name: "Dusk", root: "/films", monitored: true, future: false }
-        import_profile(q, mut fresh)
-        assert fresh.allowed == [r.clone()] && fresh.resolution == r
+        let _ = import_profile(q, mut fresh)
+        assert fresh.allowed == ["$r TV"] && fresh.resolution == r
+    }
+}
+
+test "import distinguishes an ordinary Blu-ray from a remux of the same resolution" {
+    let source = r#"{"items":[{"allowed":true,"quality":{"resolution":1080,"source":"webdl"}},{"allowed":true,"quality":{"resolution":1080,"source":"bluray"}},{"allowed":false,"quality":{"resolution":1080,"source":"bluray","modifier":"remux"}},{"allowed":true,"quality":{"resolution":2160,"source":"bluray","name":"Remux-2160p"}}]}"#
+    let row = ImportSummary { id: 4, name: "Tin Orchard", root: "/shows", monitored: true, future: false }
+    let _ = import_profile(std.json.decode<std.json.Value>(source)?, mut row)
+    assert row.allowed == ["1080p WEB-DL", "1080p Blu-ray", "4K Remux"] && row.resolution == "4K"
+    let both = ImportSummary { id: 5, name: "Low Tide", root: "/films", monitored: true, future: false }
+    let _ = import_profile(std.json.decode<std.json.Value>(source.replace("false", "true"))?, mut both)
+    assert both.allowed == ["1080p WEB-DL", "1080p Blu-ray", "1080p Remux", "4K Remux"]
+}
+
+test "import recognizes Sonarr's web pair and raw Blu-ray source and keeps unsupported sources paused" {
+    let source = r#"{"items":[{"allowed":true,"quality":{"resolution":1080,"source":"web"}},{"allowed":true,"quality":{"resolution":1080,"source":"webRip"}},{"allowed":false,"quality":{"resolution":1080,"source":"blurayRaw"}}]}"#
+    let row = ImportSummary { id: 1, name: "Tin Orchard", root: "/shows", monitored: true, future: false }
+    let _ = import_profile(std.json.decode<std.json.Value>(source)?, mut row)
+    assert row.allowed == ["1080p WEB-DL", "1080p WEBRip"] && row.warnings.is_empty()
+    let _ = import_profile(std.json.decode<std.json.Value>(source.replace("false", "true"))?, mut row)
+    assert row.allowed.contains("1080p Remux")
+    let unknown = ImportSummary { id: 2, name: "Low Tide", root: "/shows", monitored: true, future: false }
+    let _ = import_profile(std.json.decode<std.json.Value>(r#"{"items":[{"allowed":true,"quality":{"resolution":1080}}]}"#)?, mut unknown)
+    assert unknown.allowed.is_empty() && unknown.warnings == ["Unknown release source", "No matching quality"]
+    let _ = import_profile(std.json.decode<std.json.Value>(source.replace("webRip", "other"))?, mut row)
+    assert row.warnings == ["Unknown release source"]
+}
+
+test "import keeps verified scene numbers and file links relative to the chosen root" {
+    let show = r#"{"id":9,"title":"Tin Orchard","path":"/shows/Tin Orchard","rootFolderPath":"/shows","tvdbId":77,"useSceneNumbering":true}"#
+    let episode = r#"{"seriesId":9,"seasonNumber":3,"episodeNumber":1,"sceneSeasonNumber":5,"sceneEpisodeNumber":2,"title":"The Road","airDate":"2024-02-10","episodeFileId":81,"episodeFile":{"id":81,"seriesId":9,"relativePath":"Season 3/One.mkv","path":"/shows/Tin Orchard/Season 3/One.mkv","size":312}}"#
+    let a = Imported { preview: ImportPreview { roots: ["/shows"] } }
+    let v = std.json.decode<std.json.Value>(show)?
+    a.add_title(v, [std.json.decode<std.json.Value>(episode)?], [], .Show, 0, "", Map.new())?
+    let .Some(s) = a.shows[0].selection else { return assert false }
+    assert s.videos == [store.ImportedVideo { id: 81, path: "Tin Orchard/Season 3/One.mkv", bytes: 312 }]
+    assert s.episodes[0].scene == .Some(store.SceneNumber { season: 5, episode: 2 }) && s.episodes[0].name == "The Road"
+    assert !std.json.encode(a.preview).contains("One.mkv")
+    for bad in [episode.replace("Season 3", ".."), episode.replace("/shows/Tin", "/else/Tin"), episode.replace("Id\":81", "Id\":83"), episode.replace("312", "0")] {
+        let other = Imported { preview: ImportPreview { roots: ["/shows"] } }
+        other.add_title(std.json.decode<std.json.Value>(show.replace("true", "false"))?, [std.json.decode<std.json.Value>(bad)?], [], .Show, 0, "", Map.new())?
+        assert other.shows[0].selection is .Some(k) && k.videos.is_empty() && k.episodes[0].scene.is_none()
     }
 }
 
@@ -36,6 +77,34 @@ test "import preview tickets belong to the signed in session and expire" {
     }
 }
 
+test "Radarr availability prefers a home release and uses ninety days from cinemas when neither date is set" {
+    let a = Imported { preview: ImportPreview { roots: ["/films"] } }
+    let rows = std.json.decode<Vec<std.json.Value>>(r#"[
+        {"id":1,"title":"Tide","tmdbId":4,"rootFolderPath":"/films","monitored":true,"hasFile":false,"minimumAvailability":"released","inCinemas":"2007-07-04T00:00:00Z"},
+        {"id":2,"title":"Waves","tmdbId":5,"rootFolderPath":"/films","monitored":true,"hasFile":false,"minimumAvailability":"released","inCinemas":"2024-01-01T00:00:00Z"},
+        {"id":3,"title":"Calm","tmdbId":6,"rootFolderPath":"/films","monitored":true,"hasFile":false,"minimumAvailability":"released","inCinemas":"2024-01-01T00:00:00Z","physicalRelease":"2024-04-20","digitalRelease":"2024-05-02"}
+    ]"#)?
+    for v in rows { a.add_title(v, [], [], .Film, 1_700_000_000, "", Map.new())? }
+    assert a.preview.titles[0].missing == 1 && a.preview.titles[1].upcoming == 1
+    assert a.shows[0].selection is .Some(old) && !old.follow && !old.missing && old.film_day == "2007-10-02"
+    assert a.shows[1].selection is .Some(next) && next.follow && next.after_cinema && next.film_day == "2024-03-31"
+    assert a.shows[2].selection is .Some(known) && !known.after_cinema && known.film_day == "2024-04-20"
+    assert store.after_cinema("9999-12-31") == "" && store.after_cinema("soon") == ""
+}
+
+test "import follows a monitored undated film once a future date is known without backfilling an old one" {
+    let a = Imported { preview: ImportPreview { roots: ["/films"] } }
+    let v = std.json.decode<std.json.Value>(r#"{"id":1,"title":"Tide","tmdbId":4,"rootFolderPath":"/films","monitored":true,"hasFile":false,"minimumAvailability":"released"}"#)?
+    a.add_title(v, [], [], .Film, 1_700_000_000, "", Map.new())?
+    let .Some(s) = a.shows[0].selection else { return assert false }
+    assert a.preview.titles[0].unknown == 1 && s.follow && !s.missing
+    let t = core.Title { id: core.TitleId { n: 2 }, name: arrtery.Name { kind: .Film, title: "Tide", year: .Some(2025) } }
+    let u = core.Unit { id: core.UnitId { n: 1 }, title: t.id }
+    assert !s.includes(t, u, Map.new())
+    assert s.includes(t, core.Unit { out: core.Out.from_text("2025-02-03"), ..u.clone() }, Map.new())
+    assert !s.includes(t, core.Unit { out: core.Out.from_text("2021-02-03"), ..u.clone() }, Map.new())
+}
+
 test "import preserves every detected rule when release dates and quality differ" {
     let a = Imported { preview: ImportPreview { roots: ["/films"] } }
     let v = std.json.decode<std.json.Value>(r#"{"id":1,"title":"Tide","tmdbId":4,"rootFolderPath":"/films","monitored":true,"tags":[9],"qualityProfileId":1,"minimumAvailability":"announced"}"#)?
@@ -45,11 +114,48 @@ test "import preserves every detected rule when release dates and quality differ
         assert false
         return
     }
-    assert row.tagged && row.allowed == ["720p"]
-    assert row.warnings == ["Unknown resolution", "Upgrade cutoff", "WEB releases only", "Custom format rules", "Language requirement", "Different release date rule"]
+    assert row.tagged && row.allowed == ["720p WEB-DL"]
+    assert row.warnings == ["Unknown resolution", "Upgrade cutoff", "Custom format rules", "Language requirement", "Different release date rule"]
     assert a.shows.any({ show => show.hold == std.text.join(row.warnings, " · ") })
     assert row.profile == "Profile #1" && row.profile_id == 1
     assert a.preview.profiles.any({ d => d.id == 1 && d.details == ["Upgrade until quality #1", "Language · French", "Unnamed format · -5"] })
+}
+
+test "import applies a standalone negative release title score and keeps its pattern private" {
+    let profile = r#"[{"id":2,"name":"HD","items":[{"allowed":true,"quality":{"resolution":1080,"source":"bluray"}}],"minFormatScore":0,"formatItems":[{"format":5,"score":-10000},{"format":6,"score":0}]}]"#
+    let source = r#"[{"id":5,"name":"Disc image","specifications":[{"implementation":"ReleaseTitleSpecification","negate":false,"required":true,"fields":[{"name":"value","value":"BD3D|ISO"}]}]}]"#
+    let v = std.json.decode<std.json.Value>(r#"{"id":1,"title":"Tide","tmdbId":4,"rootFolderPath":"/films","qualityProfileId":2,"minimumAvailability":"released"}"#)?
+    let ps = std.json.decode<Vec<std.json.Value>>(profile)?
+    let formats = std.json.decode<Vec<std.json.Value>>(source)?
+    let a = Imported { preview: ImportPreview { roots: ["/films"] } }
+    a.read_rules(ps, formats, "mock-source")
+    a.add_title(v, [], ps, .Film, 0, "mock-source", Map.new())?
+    assert a.shows[0].profile.exclude == .Some(core.ReleaseRule { name: "Disc image", pattern: "BD3D|ISO" })
+    assert a.shows[0].hold.is_empty() && a.preview.titles[0].excluded_format == "Disc image"
+    assert !std.json.encode(a.preview).contains("BD3D|ISO")
+    for other in [source.replace("false", "true"), source.replace("BD3D|ISO", "("), source.replace("ReleaseTitle", "Language"), "[]"] {
+        let b = Imported { preview: ImportPreview { roots: ["/films"] } }
+        b.read_rules(ps, std.json.decode<Vec<std.json.Value>>(other)?, "mock-source")
+        b.add_title(v, [], ps, .Film, 0, "mock-source", Map.new())?
+        assert b.shows[0].profile.exclude.is_none() && b.shows[0].hold == store.SCORE_RULES
+    }
+    for other in [profile.replace("-10000", "50"), profile.replace("\"score\":0", "\"score\":1"), profile.replace("Score\":0", "Score\":-10")] {
+        let b = Imported {}
+        b.read_rules(std.json.decode<Vec<std.json.Value>>(other)?, formats, "mock-source")
+        assert b.release_rules.is_empty()
+    }
+}
+
+test "import keeps upgrade targets by group or member and holds an unrecognized cutoff" {
+    let source = r#"{"id":2,"items":[{"allowed":true,"id":1003,"items":[{"quality":{"id":17,"resolution":2160,"source":"webRip"}},{"quality":{"id":18,"resolution":2160,"source":"webdl"}}]},{"allowed":true,"quality":{"id":19,"resolution":2160,"source":"bluray"}},{"allowed":true,"quality":{"id":31,"resolution":2160,"source":"bluray","modifier":"remux"}}],"upgradeAllowed":true,"cutoff":19}"#
+    for (id, target) in [("19", "4K Blu-ray"), ("1003", "4K WEBRip or 4K WEB-DL"), ("18", "4K WEBRip or 4K WEB-DL"), ("99", "")] {
+        let p = std.json.decode<std.json.Value>(source.replace("19}", "$id}"))?
+        let row = ImportSummary { id: 1, name: "Tide", root: "/films", monitored: true, future: false }
+        let rules = import_profile(p, mut row)
+        assert rules.groups == [["4K WEBRip", "4K WEB-DL"], ["4K Blu-ray"], ["4K Remux"]]
+        assert rules.target() == target && row.upgrade_until == target
+        assert row.warnings == (if target.is_empty() { ["Upgrade cutoff"] } else { [] })
+    }
 }
 
 test "import identifies unmatched custom formats and cutoff once for a shared profile" {
@@ -60,8 +166,8 @@ test "import identifies unmatched custom formats and cutoff once for a shared pr
         a.add_title(v, [], [p.clone()], .Film, 0, "mock-source", Map.new())?
     }
     assert a.preview.titles.len() == 2 && a.preview.profiles.len() == 1
-    assert a.preview.titles.all({ t => t.profile == "Festival HD" && t.profile_id == 7 && t.warnings.contains("Custom format rules") })
-    assert a.preview.profiles.any({ d => d.id == 7 && d.details == ["Upgrade until HD disc", "Minimum score · 50", "Dual audio · 100", "Format #8 · -500"] })
+    assert a.preview.titles.all({ t => t.profile == "Festival HD" && t.profile_id == 7 && t.upgrade_until == "1080p Blu-ray" && t.warnings.contains("Custom format rules") })
+    assert a.preview.profiles.any({ d => d.id == 7 && d.details == ["Minimum score · 50", "Dual audio · 100", "Format #8 · -500"] })
 }
 
 test "import groups excluded names by the first reason without revealing rejected settings" {

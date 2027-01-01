@@ -55,7 +55,7 @@ priv fn do_job(part: str, config: arrtery.PartConfig, job: Job) -> CheckResult n
         "transmission" => provide { transmission.Transmission(config) } { as_downloader(job)? }
         "plex" => provide { plex.Server(config) } { as_media_server(job)? }
         "jellyfin" => provide { jellyfin.Server(config) } { as_media_server(job)? }
-        "plex.watchlist" => provide { plex.Watchlists(config) } { as_requests(job)? }
+        "plex.watchlist" => provide { plex.Watchlists(config, std.BTreeMap.new()) } { as_requests(job)? }
         "opensubtitles" => provide { opensubtitles.Opensubtitles(config) } { as_subtitles(job)? }
         "webhook" => provide { webhook.Webhook(config) } { as_notifier(job)? }
         "tmdb" => provide { tmdb.Tmdb(config, BundledKeys.tmdb()) } { as_catalogue(job, .Film)? }
@@ -75,7 +75,10 @@ priv fn stay_with(v: ConnectionConfig, config: arrtery.PartConfig) needs { Outsi
     let hidden = secrets_in(v.part, config)
     if v.part is "plex" | "jellyfin" { return watch_and_recall(v, config, hidden)? }
     provide { Deadline.Given } { match v.part {
-        "plex.watchlist" => provide { plex.Watchlists(config) } { provide { RedactedWatchlist(hidden) } { follow_watchlist(v)? } }
+        "plex.watchlist" => {
+            let prior = store.prior_watchlist(v.id, v.part)?
+            provide { plex.Watchlists(config, prior) } { provide { RedactedWatchlist(hidden) } { follow_watchlist(v)? } }
+        }
         "webhook" => provide { webhook.Webhook(config) } { provide { RedactedNotifier(hidden) } { keep_told(v)? } }
         "opensubtitles" => provide { opensubtitles.Opensubtitles(config) } { provide { RedactedSubtitles(hidden) } { keep_subtitles(v)? } }
         _ => fail unknown(v.part)

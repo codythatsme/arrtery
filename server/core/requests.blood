@@ -67,6 +67,15 @@ priv fn is_asked(t: Title, u: Unit, requests: Vec<Request>) -> bool {
     requests.any({ w => w.answer == .Asked && w.covers(t, u) })
 }
 
+/// An approved request from a person, including a trusted watchlist.
+pub fn Request.personal(w: Request) -> bool {
+    w.answer == .Approved && !w.key.starts_with("import/")
+}
+
+pub fn Request.personal_for(w: Request, t: Title, u: Unit) -> bool {
+    w.personal() && w.covers(t, u)
+}
+
 /// How much a unit matters now. `among_first`: it is in the earliest season still wanted, where people begin.
 pub fn urgency(t: Title, u: Unit, requests: Vec<Request>, among_first: bool, now: u64) -> arrtery.Urgency {
     let .Some(since) = wanted_since(t, u, requests) else { return .Whenever }
@@ -77,7 +86,7 @@ pub fn urgency(t: Title, u: Unit, requests: Vec<Request>, among_first: bool, now
     // list can wait, even in the first season. A fresh personal request still comes first.
     let (personal, by_name) = (false, false)
     for w in requests {
-        if w.at != since || w.answer != .Approved || w.key.starts_with("import/") || !w.covers(t, u) { continue }
+        if w.at != since || !w.personal_for(t, u) { continue }
         personal = true
         if w.of is .One { unit } { by_name = true }
     }

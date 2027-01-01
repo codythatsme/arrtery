@@ -282,7 +282,8 @@ export function Exclusions({
       {(
         [
           ['full_disc', 'Full discs'],
-          ['remux', 'Remuxes'],
+          ['remux', 'All remuxes'],
+          ['tv_1080p_remux', '1080p TV remuxes without an imported profile'],
           ['three_d', '3D releases'],
         ] as const
       ).map(([k, label]) => (

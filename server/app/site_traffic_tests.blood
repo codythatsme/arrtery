@@ -51,10 +51,33 @@ test "site pacing charges only indexer traffic and preserves the limit across re
                 assert arrtery.Web.send(arrtery.WebRequest { site: .None, ..two.clone() })?.status == 200
                 assert site_usage("two.example", Now.seconds())?.calls.len() == 1
             }
-            provide { Now.At(103_601), MeteredSites(SITE_INTERVAL_NS) } { assert arrtery.Web.send(one)?.status == 200 }
+            provide { Now.At(103_601), MeteredSites(SITE_INTERVAL_NS) } {
+                assert (try arrtery.Web.send(one)) is .Err(arrtery.Problem { cause: .Turn, until: 186_400, .. })
+                assert arrtery.Web.send(arrtery.WebRequest { changes: true, ..one.clone() })?.status == 200
+            }
             provide { Now.At(108_000), MeteredSites(SITE_INTERVAL_NS) } { assert (try arrtery.Web.send(one)) is .Err(arrtery.Problem { until: 186_400, .. }) }
-            provide { Now.At(186_401), MeteredSites(SITE_INTERVAL_NS) } { assert arrtery.Web.send(one)?.status == 200 }
+            provide { Now.At(186_401), MeteredSites(SITE_INTERVAL_NS) } {
+                assert (try arrtery.Web.send(one)) is .Err(arrtery.Problem { cause: .Turn, until: 186_430, .. })
+            }
+            provide { Now.At(186_430), MeteredSites(SITE_INTERVAL_NS) } { assert arrtery.Web.send(one)?.status == 200 }
             assert arrtery.Canned.unmet().is_empty() && arrtery.Canned.asks().len() == 6
+        }
+    }
+}
+
+test "site pacing keeps the sixth call for fetching even when a feed or a second connection asks" {
+    let q = site_ask("one.example", 6, 96)
+    let get = arrtery.WebRequest { changes: true, ..q.clone() }
+    provide { std.sys.Host, std.tasks.PoolTasks, native.C, arrtery.Web.Canned([arrtery.Exchange { url: q.url.clone() }]) } {
+        provide { native.Db.Memory, TaskSignals.Kept, Now.At(150_000), MeteredSites(SITE_INTERVAL_NS) } {
+            store.lay_out()?
+            let before = SiteUsage { calls: [147_000, 148_000, 149_000, 149_100, 149_200] }
+            save_usage("one.example", before)?
+            assert (try arrtery.Web.send(q)) is .Err(arrtery.Problem { cause: .Turn, until: 150_600, .. })
+            assert site_usage("one.example", Now.seconds())? == before
+            assert arrtery.Web.send(get)?.status == 200
+            assert (try arrtery.Web.send(get)) is .Err(arrtery.Problem { cause: .Offline, until: 150_600, .. })
+            assert arrtery.Canned.asks().len() == 1
         }
     }
 }

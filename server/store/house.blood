@@ -3,10 +3,11 @@ namespace store
 
 @derive(sql.Row) priv struct TagRow { priv id: u64, priv season: Option<u32>, priv episode: Option<u32>, priv day: str }
 @derive(Copy, sql.Row) priv struct PlaceOf { priv unit: u64, priv season: u32, priv episode: u32 }
+@derive(Copy) priv enum SelectionRefresh { Renumbered, ListingChanged, AfterFacts }
 
 /// Whoever changes what is known of the episodes of a show, or of its videos, ends with this.
-priv fn number_units(mut tx: native.Tx, title: u64) needs { native.Db } fails { native.DbError } {
-    let some = tx.rows<ListRow>(sql"SELECT kind, lead, goes_by FROM title WHERE id = $title")?
+priv fn number_units(mut tx: native.Tx, title: u64, refresh: SelectionRefresh = .Renumbered) needs { native.Db } fails { native.DbError } {
+    let some = tx.rows<ListRow>(sql"SELECT kind, lead, goes_by, selection IS NOT NULL AS selected FROM title WHERE id = $title")?
     let .Some(t) = some.get_view(0) else { return }
     if t.kind != "show" { return }
     let units = tx.rows<TagRow>(sql"SELECT u.id, u.season, u.episode, coalesce((SELECT substr(f.airs, 1, 10) FROM unit_facts f WHERE f.unit = u.id AND f.airs <> '' ORDER BY f.catalogue <> ${t.lead} LIMIT 1), '') AS day FROM unit u WHERE u.title = $title ORDER BY u.id")?
@@ -44,11 +45,17 @@ priv fn number_units(mut tx: native.Tx, title: u64) needs { native.Db } fails { 
     for i in 0..tags.len() { if here[i] && new[i] is .Some(n) && tags[i].disk.contains(n) && ((tags[i].list ?? n) != n || (tags[i].other ?? n) != n) { telling += 1 } }
     tx.run(sql"UPDATE title SET telling = $telling WHERE id = $title AND telling <> $telling")?
     let changed = false
+    let assigned = false
     for i in 0..units.len() {
         let (season, episode): (Option<u32>, Option<u32>) = if new[i] is .Some(n) { (.Some(n.0), .Some(n.1)) } else { (.None, .None) }
         if units[i].season == season && units[i].episode == episode { continue }
         tx.run(sql"UPDATE unit SET season = $season, episode = $episode WHERE id = ${units[i].id}")?
+        assigned = true
         changed = changed || units[i].season is .Some(_)
+    }
+    // A folder scan can settle the numbering long after the last catalogue refresh.
+    if t.selected && (refresh is .ListingChanged || (refresh is .Renumbered && assigned)) {
+        for f in title_records_in(mut tx, .These { ids: [title] })? { refresh_selection(mut tx, f)? }
     }
     if !changed { return }
     follow_in_plays(mut tx, title)?
@@ -67,7 +74,7 @@ priv fn number_units(mut tx: native.Tx, title: u64) needs { native.Db } fails { 
 }
 @derive(Copy, sql.Row) priv struct SeasonWant { priv id: u64, priv season: u32 }
 @derive(sql.Row) priv struct NamedFile { priv path: str, priv units: str }
-@derive(sql.Row) priv struct ListRow { priv kind: str, priv lead: str, priv goes_by: str }
+@derive(sql.Row) priv struct ListRow { priv kind: str, priv lead: str, priv goes_by: str, priv selected: bool }
 
 /// From now on a show goes by this list. "": by the one in charge. What only this one has are episodes like all others then, and when it
 /// is not gone by any more they go, unless somebody has something of them.
@@ -91,7 +98,7 @@ priv fn follow_list(mut tx: native.Tx, title: u64, list: str) needs { native.Db 
         tx.run(sql"DELETE FROM unit_facts WHERE unit = $unit AND catalogue <> ''")?
         tx.run(sql"UPDATE unit SET unlisted = 1 WHERE id = $unit")?
     }
-    number_units(mut tx, title)?
+    number_units(mut tx, title, .ListingChanged)?
 }
 @derive(sql.Row) priv struct OnlyThere { priv season: u32, priv episode: u32, priv name: str, priv airs: str, priv minutes: u32, priv unit: Option<u64> }
 pub fn go_by(title: core.TitleId, list: str) needs { native.Db } fails { native.DbError } { native.write { mut tx => follow_list(mut tx, title.n, list)? }? }

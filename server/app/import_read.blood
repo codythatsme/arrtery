@@ -38,6 +38,8 @@ namespace app
     priv profile: str = ""
     priv resolution: str = ""
     priv allowed: Vec<str> = []
+    priv excluded_format: str = ""
+    priv upgrade_until: str = ""
     priv warnings: Vec<str> = []
     priv tagged: bool = false
     priv skipped_tags: bool = false
@@ -47,8 +49,10 @@ namespace app
 
 pub struct Imported {
     pub preview: ImportPreview = ImportPreview {}
+    priv release_rules: Map<u64, core.ReleaseRule> = Map.new()
     pub shows: Vec<store.ImportTitle> = []
     pub music: Vec<store.ImportArtist> = []
+    pub blocks: Vec<store.ReleaseBlock> = []
     pub history: HistoryRead = HistoryRead {}
     pub links: Vec<store.ImportConnection> = []
     pub notifications: Vec<store.ImportConnection> = []
@@ -114,6 +118,13 @@ priv fn field_text(v: std.json.Value, key: str) -> str {
 }
 priv fn field_n(v: std.json.Value, key: str) -> u64 { if v.get_view(key) is .Some(n) { n.as_u64() ?? 0 } else { 0 } }
 priv fn field_on(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(n) && n.as_bool() == .Some(true) }
+priv fn scene_number(e: std.json.Value) -> Option<store.SceneNumber> {
+    if e.get_view("unverifiedSceneNumbering") is .Some(flag) && flag.as_bool() != .Some(false) { return .None }
+    let season = e.get_view("sceneSeasonNumber")?.as_u64()?
+    let episode = field_n(e, "sceneEpisodeNumber")
+    if season > 100_000 || episode == 0 || episode > 1_000_000 { return .None }
+    .Some(store.SceneNumber { season: season.to_u32(), episode: episode.to_u32() })
+}
 priv fn field_list(v: std.json.Value, key: str) -> Vec<std.json.Value> {
     let .Some(a) = v.get_view(key) else { return [] }
     let out: Vec<std.json.Value> = []
@@ -140,10 +151,10 @@ priv fn scored(v: std.json.Value, key: str) -> bool {
 }
 
 /// A large library can share one profile with hundreds of scores. Send its details just once.
-priv fn profile_details(p: std.json.Value) -> ImportProfile {
+priv fn profile_details(p: std.json.Value, row: ImportSummary) -> ImportProfile {
     let out = ImportProfile { id: field_n(p, "id") }
     let cutoff = field_n(p, "cutoff")
-    if field_on(p, "upgradeAllowed") && cutoff != 0 {
+    if row.warnings.contains("Upgrade cutoff") && cutoff != 0 {
         let label = "quality #$cutoff"
         for group in field_list(p, "items") {
             if field_n(group, "id") == cutoff { label = profile_label(group, label) }
@@ -158,6 +169,7 @@ priv fn profile_details(p: std.json.Value) -> ImportProfile {
         let n = std.num.parse_i64(field_text(p, "minFormatScore")) ?? 0
         if n != 0 { out.details.push("Minimum score · $n") }
     }
+    if !row.excluded_format.is_empty() { return out }
     for f in field_list(p, "formatItems") {
         if !scored(f, "score") { continue }
         let score = std.num.parse_i64(field_text(f, "score")) ?? continue
@@ -168,14 +180,56 @@ priv fn profile_details(p: std.json.Value) -> ImportProfile {
     out
 }
 
+/// With a zero minimum, a lone negative score is an exclusion. An offsetting
+/// score, another condition, or an unreadable rule needs the owner's review.
+priv fn excluded_format(p: std.json.Value) -> Option<u64> {
+    if field_text(p, "minFormatScore") != "0" { return .None }
+    let chosen: Option<u64> = .None
+    for f in field_list(p, "formatItems") {
+        let score = std.num.parse_i64(field_text(f, "score")) ?? { return .None }
+        if score == 0 { continue }
+        let id = field_n(f, "format")
+        if chosen.is_some() || score > 0 || id == 0 { return .None }
+        chosen = .Some(id)
+    }
+    chosen
+}
+
+priv fn release_title_filter(format: std.json.Value, key: str) -> Option<core.ReleaseRule> {
+    let specs = field_list(format, "specifications")
+    if specs.len() != 1 { return .None }
+    let spec = specs[0]
+    if field_text(spec, "implementation") != "ReleaseTitleSpecification" || spec.get_view("negate")?.as_bool() != .Some(false) { return .None }
+    let values = field_list(spec, "fields").filter({ v => field_text(v, "name") == "value" })
+    if values.len() != 1 { return .None }
+    let pattern = values[0].get_view("value")?.as_str()?
+    if !one_line(pattern) || (!key.is_empty() && pattern.contains(key)) { return .None }
+    let rule = core.ReleaseRule { name: import_label(format, "Custom format", key), pattern }
+    if rule.compile().is_none() { return .None }
+    .Some(rule)
+}
+
+pub fn Imported.read_rules(mut a: Imported, profiles: Vec<std.json.Value>, formats: Vec<std.json.Value>, key: str) -> () {
+    for p in profiles {
+        let id = excluded_format(p) ?? continue
+        let hits = formats.filter({ f => field_n(f, "id") == id })
+        if hits.len() != 1 { continue }
+        let rule = release_title_filter(hits[0], key) ?? continue
+        a.release_rules.insert(field_n(p, "id"), rule)
+    }
+}
+
 /// Items are ordered from least to most preferred. A disabled group rules out all its children.
-priv fn import_profile(p: std.json.Value, mut row: ImportSummary) -> () {
+priv fn import_profile(p: std.json.Value, mut row: ImportSummary) -> core.ReleaseProfile {
+    let profile = core.ReleaseProfile {}
+    let cutoff = if field_on(p, "upgradeAllowed") { field_n(p, "cutoff") } else { 0 }
+    let ambiguous = false
     row.profile = profile_label(p, if row.profile_id > 0 { "Profile #${row.profile_id}" } else { "" })
-    let web = true
-    let sources: Vec<str> = []
     let groups = field_list(p, "items")
     for group in groups {
         if !field_on(group, "allowed") { continue }
+        let members: Vec<str> = []
+        let target = cutoff > 0 && field_n(group, "id") == cutoff
         let items = field_list(group, "items")
         if items.is_empty() { items.push(group.clone()) }
         for item in items {
@@ -188,20 +242,51 @@ priv fn import_profile(p: std.json.Value, mut row: ImportSummary) -> () {
                 continue
             }
             let source = std.text.lower(field_text(q, "source"))
-            if !source.starts_with("web") { web = false }
-            if !sources.contains(source) { sources.push(source) }
+            let origin: Option<parse.Origin> = match source {
+                "web" | "webdl" => .Some(.Web)
+                "webrip" => .Some(.WebRip)
+                "television" | "tv" => .Some(.Tv)
+                "bluray" | "blurayraw" => .Some(.Disc)
+                "dvd" => .Some(.Dvd)
+                _ => {
+                    row.warn("Unknown release source")
+                    continue
+                }
+            }
+            let modifier = std.text.lower(field_text(q, "modifier"))
+            if !(modifier is "" | "none" | "remux") {
+                row.warn("Unsupported release type")
+                continue
+            }
+            let remux = source == "blurayraw" || modifier == "remux" || core.plain_words(field_text(q, "name")).split(" ").contains("remux")
             row.resolution = resolution.text()
-            if !row.allowed.contains(resolution.text()) { row.allowed.push(resolution.text()) }
+            let quality = resolution.profile_quality(origin, remux)
+            if cutoff > 0 && field_n(q, "id") == cutoff { target = true }
+            if !row.allowed.contains(quality) {
+                members.push(quality.clone())
+                row.allowed.push(quality)
+            } else if !members.contains(quality) { ambiguous = true }
+        }
+        if members.is_empty() { continue }
+        profile.groups.push(members)
+        if target {
+            if profile.cutoff != 0 { ambiguous = true }
+            profile.cutoff = profile.groups.len()
         }
     }
-    if field_on(p, "upgradeAllowed") && field_n(p, "cutoff") != 0 { row.warn("Upgrade cutoff") }
+    if field_on(p, "upgradeAllowed") {
+        if ambiguous || profile.cutoff == 0 || scored(p, "cutoffFormatScore") {
+            profile.cutoff = 0
+            row.warn("Upgrade cutoff")
+        }
+        row.upgrade_until = profile.target()
+    }
     if row.allowed.is_empty() { row.warn("No matching quality") }
-    else if web { row.warn("WEB releases only") }
-    else if sources.len() == 1 && !sources.contains("") { row.warn("Restricted release source") }
-    if scored(p, "minFormatScore") || field_list(p, "formatItems").any({ i => scored(i, "score") }) {
+    if row.excluded_format.is_empty() && (scored(p, "minFormatScore") || field_list(p, "formatItems").any({ i => scored(i, "score") })) {
         row.warn(store.SCORE_RULES)
     }
     if p.get_view("language") is .Some(l) && !(field_text(l, "name") is "" | "Original" | "Any") { row.warn("Language requirement") }
+    profile
 }
 
 priv fn past(day: str, now: u64) -> bool {
@@ -222,6 +307,20 @@ priv fn source_tags(entries: Vec<std.json.Value>, key: str) -> Map<u64, str> {
         } else { names.insert(id, name) }
     }
     names
+}
+
+/// The source path is evidence for a later local scan. Never open it or keep an absolute path.
+priv fn episode_video(ep: std.json.Value, series: u64, folder: str, mapping: arrtery.PartConfig, source_key: str) -> Option<store.ImportedVideo> {
+    let id = field_n(ep, "episodeFileId")
+    let file = ep.get_view("episodeFile") ?? return .None
+    let bytes = field_n(file, "size")
+    if id == 0 || bytes == 0 || field_n(file, "id") != id || field_n(file, "seriesId") != series || folder.is_empty() { return .None }
+    let path = field_text(file, "path")
+    if path.len() > 4096 || !one_line(path) || path.contains("\0") || (!source_key.is_empty() && path.contains(source_key)) { return .None }
+    let relative = field_text(file, "relativePath").replace("\\", "/")
+    if relative.is_empty() || path.replace("\\", "/") != "${folder.replace("\\", "/")}/$relative" { return .None }
+    let place = mapping.place(path) ?? return .None
+    .Some(store.ImportedVideo { id, path: place.path.clone(), bytes })
 }
 
 pub fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec<std.json.Value>, profiles: Vec<std.json.Value>, kind: arrtery.Kind, now: u64, source_key: str, labels: Map<u64, str>) -> () fails { ApiError } {
@@ -268,10 +367,14 @@ pub fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec
     row.tagged = !tags.is_empty()
     let profile = field_n(v, "qualityProfileId")
     row.profile_id = profile
+    let rules = core.ReleaseProfile {}
     if profile > 0 && profiles.find({ p => field_n(p, "id") == profile }) is .Some(p) {
-        import_profile(p, mut row)
+        let rule = result.release_rules.get_cloned(profile)
+        if rule is .Some(filter) { row.excluded_format = filter.name.clone() }
+        rules = import_profile(p, mut row)
+        rules.exclude = rule
         if !row.warnings.is_empty() && !result.preview.profiles.any({ d => d.id == profile }) {
-            result.preview.profiles.push(profile_details(p))
+            result.preview.profiles.push(profile_details(p, row))
         }
     } else {
         if profile > 0 { row.profile = "Profile #$profile" }
@@ -283,15 +386,20 @@ pub fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec
         let day = arrtery.day_of(field_text(v, "digitalRelease"))
         let disc = arrtery.day_of(field_text(v, "physicalRelease"))
         if !disc.is_empty() && (day.is_empty() || disc < day) { day = disc.clone() }
+        let rule = field_text(v, "minimumAvailability")
+        if rule == "released" {
+            s.after_cinema = day.is_empty()
+            if s.after_cinema { day = store.after_cinema(arrtery.day_of(field_text(v, "inCinemas"))) }
+            s.film_day = day.clone()
+        }
         if present { row.present = 1 }
         else if monitored {
             if day.is_empty() { row.unknown = 1 }
             else if past(day, now) { row.missing = 1 }
             else { row.upcoming = 1 }
         }
-        s.follow = row.upcoming == 1 && v.get_view("hasFile") is .Some(_)
+        s.follow = (row.upcoming == 1 || row.unknown == 1) && v.get_view("hasFile") is .Some(has) && has.as_bool() == .Some(false)
         if monitored && !present {
-            let rule = field_text(v, "minimumAvailability")
             if rule.is_empty() { row.warn("Unknown release date rule") }
             else if rule != "released" { row.warn("Different release date rule") }
         }
@@ -304,13 +412,23 @@ pub fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec
             if on { s.seasons.push(n.to_u32()) }
             row.seasons.push(ImportSeason { number: n.to_u32(), monitored: on })
         }
+        let mapping = arrtery.PartConfig { roots: [arrtery.Root { id: "tv", theirs: row.root.clone() }], settings: Map.new(), home: "" }
+        let videos: Map<u64, store.ImportedVideo> = Map.new()
+        let invalid: Set<u64> = Set.new()
         for ep in episodes {
             let n = field_n(ep, "seasonNumber")
             let e = field_n(ep, "episodeNumber")
             if field_n(ep, "seriesId") != id || n > 100_000 || e == 0 || e > 1_000_000 || ep.get_view("seasonNumber") is .None { fail bad("address", "The episode list changed. Try the import again.") }
             let day = arrtery.day_of(field_text(ep, "airDate"))
             let on = field_on(ep, "monitored") && ep.get_view("hasFile") is .Some(_)
-            let present = field_on(ep, "hasFile") || field_n(ep, "episodeFileId") > 0
+            let file_id = field_n(ep, "episodeFileId")
+            let present = field_on(ep, "hasFile") || file_id > 0
+            if file_id > 0 {
+                if episode_video(ep, id, path, mapping, source_key) is .Some(video) &&
+                    (!videos.contains(file_id) || videos.get_cloned(file_id) == .Some(video.clone())) {
+                    videos.insert(file_id, video.clone())
+                } else { let _ = invalid.insert(file_id) }
+            }
             if present { row.present += 1 }
             else if monitored && on {
                 if day.is_empty() { row.unknown += 1 }
@@ -323,7 +441,13 @@ pub fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec
                     if group.monitored != on { group.exceptions += 1 }
                 }
             }
-            s.episodes.push(store.ImportedEpisode { season: n.to_u32(), episode: e.to_u32(), day, monitored: on, present })
+            let scene: Option<store.SceneNumber> = if field_on(v, "useSceneNumbering") { scene_number(ep) } else { .None }
+            let label = field_text(ep, "title")
+            let safe = label.len() <= 500 && one_line(label) && (source_key.is_empty() || !label.contains(source_key))
+            s.episodes.push(store.ImportedEpisode { season: n.to_u32(), episode: e.to_u32(), name: if safe { label.clone() } else { "" }, day, monitored: on, present, scene, file_id })
+        }
+        for k in videos.keys_view() {
+            if !invalid.contains(k) && videos.get_cloned(k) is .Some(video) { s.videos.push(video.clone()) }
         }
         if v.get_view("statistics") is .Some(stats) && row.present > 0 {
             row.bytes = std.u64.saturating_mul(field_n(stats, "sizeOnDisk") / row.present, row.missing)
@@ -332,7 +456,7 @@ pub fn Imported.add_title(mut result: Imported, v: std.json.Value, episodes: Vec
     let year = field_n(v, "year")
     let title = store.NewTitle { kind, lead: catalogue_of(kind), name, ids, year: if year >= 1800 && year < 10000 { .Some(year.to_u32()) } else { .None } }
     let choice: Option<core.Choice> = if core.Resolution.from_text(row.resolution) is .Some(resolution) { .Some(core.Choice { resolution, size: .Standard }) } else { .None }
-    result.shows.push(store.ImportTitle { source_id: row.id, name: title, tags, selection: .Some(s), choice, allowed: row.allowed.clone(), hold: std.text.join(row.warnings, " · ") })
+    result.shows.push(store.ImportTitle { source_id: row.id, name: title, tags, selection: .Some(s), choice, allowed: row.allowed.clone(), profile: rules, hold: std.text.join(row.warnings, " · ") })
     result.preview.titles.push(row)
 }
 
@@ -492,7 +616,7 @@ priv fn discover(app: str, host: str, mock: str) -> Imported needs { arrtery.Web
     }
     out
 }
-priv fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, Imports } fails { ApiError } {
+priv fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, Now, Imports, digest.C } fails { ApiError } {
     let out = Imported {}
     if s.app == "prowlarr" {
         out.sites(s, s.read("indexer")?, s.read("appprofile")?)
@@ -511,6 +635,9 @@ priv fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, 
     let kind = if s.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
     out.preview.retention = .Some(s.retention())
     let profiles = s.read("qualityprofile")?
+    if profiles.any({ p => excluded_format(p).is_some() }) {
+        out.read_rules(profiles, s.read("customformat") ?? [], s.key)
+    }
     let titles = s.read(if kind == .Show { "series" } else { "movie" })?
     if titles.len() > 20_000 { fail bad("address", "This library is too large to import in one pass.") }
     // A failed tag lookup leaves the titles available and their missing labels visible in the review.
@@ -526,11 +653,11 @@ priv fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, 
         if id == 0 || seen.contains(id) { fail bad("address", "Incomplete library. Try connecting again.") }
         seen.insert(id, true)
         if !Imports.progress(ticket, "Reading title ${count + 1} of ${titles.len()}", Now.running()) { fail bad("ticket", "Import cancelled.") }
-        let episodes = if kind == .Show { s.read("episode?seriesId=$id")? } else { [] }
+        let episodes = if kind == .Show { s.read("episode?seriesId=$id&includeEpisodeFile=true")? } else { [] }
         total += episodes.len()
         if total > 250_000 { fail bad("address", "Too many episodes to import in one pass.") }
         out.add_title(v, episodes, profiles, kind, now, s.key, labels)?
-        if s.blocklist && kind == .Show { index.index_episodes(id, episodes) }
+        if s.blocklist && kind == .Show { index.index_episodes(id, episodes, field_on(v, "useSceneNumbering")) }
         count += 1
     }
     out.clients(s.read("downloadclient")?, s.key)
@@ -541,7 +668,7 @@ priv fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, 
     out.preview.naming = .Some(read_naming(kind, config, titles))
     if s.blocklist {
         index.index_titles(out)
-        let review = match (try read_blocks(s, ticket, out, index)) {
+        let review = match (provide { store.Hashed } { try read_blocks(s, ticket, out, index) }) {
             .Ok(r) => r.clone()
             .Err(e) => {
                 out.preview.block_notice = e.said.clone()
@@ -554,6 +681,7 @@ priv fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, 
         for why in review.skipped.keys_cloned() { notes.push("$why · ${review.skipped.get_cloned(why) ?? 0} skipped") }
         if review.rows.is_empty() && notes.is_empty() { notes.push("No blocked releases found.") }
         out.preview.blocks = review.rows.clone()
+        out.blocks = review.rules.clone()
         out.preview.block_notice = std.text.join(notes, ". ")
     }
     out

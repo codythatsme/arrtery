@@ -33,7 +33,9 @@ function Health() {
                               ? 'Paused'
                               : c.traffic?.search_mode === 'feed'
                                 ? 'New releases only'
-                                : 'Connected'}
+                                : c.traffic?.search_mode === 'requests'
+                                  ? 'Feed and requests'
+                                  : 'Connected'}
                           </Muted>
                         )}
                       </Row>

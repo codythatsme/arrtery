@@ -37,6 +37,7 @@ namespace media
     pub codec: str = ""
     pub name: str = ""
     pub forced: bool = false                  // only what is said in another language
+    pub signs: bool = false                   // signs, songs or karaoke without the dialogue
     pub for_sdh: bool = false                // sounds are described too
     pub commentary: bool = false
 }
@@ -57,7 +58,7 @@ pub fn look() -> Video needs { Bytes } fails { NoVideo, Unread } {
         else if packets_in(head) is .Some(p) { look_stream(mut w, p)? }
         else { fail other(head) }
     for s in mut v.sounds { s.from_name() }
-    for c in mut v.captions { c.from_name() }
+    classify_captions(mut v.captions)
     v.asked = w.asked
     v
 }
@@ -82,11 +83,26 @@ priv fn Sound.from_name(mut s: Sound) -> () {
     if low.contains("comment") { s.commentary = true }
     if low.contains("descri") || low.contains("visually") { s.described = true }
 }
-priv fn Captions.from_name(mut c: Captions) -> () {
-    let low = std.text.lower(c.name)
-    if low.contains("forced") || low.contains("foreign") { c.forced = true }
-    if low.contains("sdh") || low.contains("hearing") || has_letters(low, "cc") { c.for_sdh = true }
-    if low.contains("comment") { c.commentary = true }
+priv fn classify_captions(mut tracks: Vec<Captions>) -> () {
+    let named_forced: Vec<str> = []
+    for c in mut tracks {
+        let low = std.text.lower(c.name)
+        if low.contains("sdh") || low.contains("hearing") || has_letters(low, "cc") { c.for_sdh = true }
+        if low.contains("comment") { c.commentary = true }
+        let dialogue = has_letters(low, "full") || has_letters(low, "dialogue") || has_letters(low, "dialog") || c.for_sdh
+        c.signs = !dialogue && (has_letters(low, "signs") || has_letters(low, "karaoke") || low.contains("songs only"))
+        if has_letters(low, "forced") || has_letters(low, "foreign") {
+            if !c.forced && !dialogue && !c.commentary && c.language != "" { named_forced.push(c.language.clone()) }
+            c.forced = true
+        }
+    }
+    // Some files have the forced bit on the full track and off on the one labelled forced.
+    // Only correct such a pair in the same language. A lone forced track retains its flag.
+    for c in mut tracks {
+        if !c.forced || !named_forced.contains(c.language) { continue }
+        let low = std.text.lower(c.name)
+        if has_letters(low, "full") && !has_letters(low, "forced") && !has_letters(low, "foreign") { c.forced = false }
+    }
 }
 /// A word by itself, and not in another one.
 priv fn has_letters(text: str, word: str) -> bool {

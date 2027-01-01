@@ -67,7 +67,7 @@ pub fn keep_facts_with(title: core.TitleId, catalogue: str, f: arrtery.Facts, na
         for a in f.aliases { tx.run(sql"INSERT INTO alias(title, catalogue, name, season, country, words) VALUES ($id, $catalogue, ${a.title}, ${a.season}, ${a.country}, ${core.plain_words(a.title)})")? }
         if f.name.kind == .Film { keep_film(mut tx, id, catalogue, f)? } else { keep_episodes(mut tx, id, catalogue, f, lead[0] == catalogue, now)? }
         if second is .Some(s) { keep_second_in(mut tx, title, s, now)? }
-        number_units(mut tx, id)?
+        number_units(mut tx, id, .AfterFacts)?
         // Read back, because when to ask again depends on what is on.
         let now_known = title_records_in(mut tx, .These { ids: [id] })?
         if now_known.get_view(0) is .Some(k) {
@@ -83,7 +83,11 @@ pub fn keep_facts_with(title: core.TitleId, catalogue: str, f: arrtery.Facts, na
 
 priv fn keep_film(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Facts) needs { native.Db } fails { native.DbError } {
     let unit = tx.value<u64>(sql"SELECT min(id) FROM unit WHERE title = $id")?
-    let _ = tx.run(sql"INSERT INTO unit_facts(unit, catalogue, name, airs, minutes) VALUES ($unit, $catalogue, '', ${f.out}, ${f.minutes}) ON CONFLICT(unit, catalogue) DO UPDATE SET airs = excluded.airs, minutes = excluded.minutes")?
+    let airs = f.out.clone()
+    if airs.is_empty() && !f.cinema.is_empty() && tx.value<u64>(sql"SELECT count(*) FROM title WHERE id = $id AND json_extract(selection, '$$.after_cinema') = 1")? > 0 {
+        airs = after_cinema(f.cinema)
+    }
+    let _ = tx.run(sql"INSERT INTO unit_facts(unit, catalogue, name, airs, minutes) VALUES ($unit, $catalogue, '', $airs, ${f.minutes}) ON CONFLICT(unit, catalogue) DO UPDATE SET airs = excluded.airs, minutes = excluded.minutes")?
 }
 
 @derive(sql.Row) priv struct CountedRow { priv unit: u64, priv catalogue: str, priv season: u32, priv episode: u32 }

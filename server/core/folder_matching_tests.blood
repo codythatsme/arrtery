@@ -34,6 +34,18 @@ priv fn said_at(units: Vec<UnitId>) -> str { std.text.join(units.map({ u => "${u
 
 priv const ROADS: [str; 10] = ["2x01 Island Special: Varra & Toll", "2x02 South Mere", "2x03 Orlen", "2x04 Halvorsia", "2x05 Dunmark", "2x06 Port Sable", "2x07 Toll", "2x08 The Long Border", "2x09 Ilmar", "2x10 Quay"]
 
+test "an isolated stale episode title cannot take a neighbour's place or jump to another season" {
+    let v = listed_show("Tin Orchard", ["5x01 Into Winter", "5x02 The Open Gate", "5x03 Grey Sky", "5x04 Rugged Mountain", "5x05 Snow Falling", "5x06 The Long Walk Home", "5x07 Breaking Waves", "5x08 Summer Sun"])
+    let files = ["S05E01 - Into Winter", "S05E02 - The Open Gate", "S05E03 - Grey Sky", "S05E04 - The Long Walk Home", "S05E05 - Snow Falling", "S05E06 - The Long Walk Home", "S05E07 - Breaking Waves", "S05E08 - Summer Sun"]
+    assert laid(v, files) == "5x01, 5x02, 5x03, 5x04, 5x05, 5x06, 5x07, 5x08"
+    let food = listed_show("The Table", ["12x48 Elimination Round: Hidden Fruit", "16x32 Sunday Feast", "16x33 Elimination Round: Pie and Ice Cream", "16x34 Cold Drinks"])
+    assert laid_with(food, [
+        FolderVideo { path: in_folder(food, "S16E32 - Sunday Feast") },
+        heard(food, "S16E33 - Elimination Round - Hidden Fruit", "Elimination Round: Hidden Fruit"),
+        FolderVideo { path: in_folder(food, "S16E34 - Cold Drinks") }
+    ]) == "16x32, 16x33, 16x34"
+}
+
 test "a season whose numbers are shifted goes by its names, all of it" {
     let v = listed_show("Kettle Roads", ROADS)
     // Whoever named these had the two islands as two, and "Toll" in its place. E05 has a name that no list knows, and lies between
@@ -150,6 +162,39 @@ test "an episode in two parts may be one video or two" {
     assert laid(v, ["S05E01-E02 - The Wedding", "S05E03 - Flour", "S05E06-E07 - Farewell"]) == "5x01+5x02, 5x03, 5x07+5x08"
     // Two of one name are one part each.
     assert laid(v, ["S05E01 - The Wedding", "S05E02 - The Wedding", "S05E03 - Flour"]) == "5x01, 5x02, 5x03"
+}
+test "an imported assignment settles a wrong name and keeps verified split episodes and owner decisions" {
+    let v = listed_show("The Mill", ["5x01 The Wedding (1)", "5x02 The Wedding (2)", "5x03 Flour", "5x04 Bread"])
+    let wedding = FolderVideo { path: in_folder(v, "S05E01-E02 - The Wedding"), imported: .Some([UnitId { n: 5_001 }]) }
+    let flour = FolderVideo { path: in_folder(v, "S05E03 - Flour"), imported: .Some([UnitId { n: 5_003 }]) }
+    assert laid_with(v, [wedding, flour]) == "5x01+5x02, 5x03"
+    let wrong = FolderVideo { path: in_folder(v, "S05E03 - Flour"), imported: .Some([UnitId { n: 5_004 }]) }
+    assert laid_with(v, [wrong.clone()]) == "5x04"
+    assert laid_with(v, [FolderVideo { known: [UnitId { n: 5_003 }], ..wrong }]) == "5x03"
+}
+test "a separately imported recap cannot take a regular episode from another imported file" {
+    let v = listed_show("Shores", ["2x01 Episode 1", "2x02 Episode 2"])
+    let recap = FolderVideo { path: in_folder(v, "S02E02"), imported: .Some([]) }
+    let next = FolderVideo { path: in_folder(v, "S02E03"), imported: .Some([UnitId { n: 2_002 }]) }
+    assert laid_with(v, [recap, next]) == "-, 2x02"
+}
+
+test "imported numbers do not scramble a set of episodes sold in another order" {
+    let v = listed_show("The Harbour", ["1x01 Cold Front", "1x02 Snowstorm", "1x03 The Fair", "1x04 Another Friday", "1x05 Night Watch", "1x06 Summer Days"])
+    let videos: Vec<FolderVideo> = []
+    for name in ["S01E01 - The Fair", "S01E02 - Another Friday", "S01E03 - Night Watch", "S01E04 - Summer Days", "S01E05 - Cold Front", "S01E06 - Snowstorm"] {
+        videos.push(FolderVideo { path: in_folder(v, name), imported: .Some([UnitId { n: 1_001 + videos.len() }]) })
+    }
+    assert laid_with(v, videos) == "1x03, 1x04, 1x05, 1x06, 1x01, 1x02"
+    // An incomplete or disputed chain must never move the other files.
+    let chain: Map<u64, u64> = Map.new()
+    chain.insert(1, 2)
+    chain.insert(2, 3)
+    assert named_permutations(chain, Set.new()).is_empty()
+    chain.insert(3, 1)
+    let shared: Set<u64> = Set.new()
+    let _ = shared.insert(2)
+    assert named_permutations(chain, shared).is_empty()
 }
 test "two episodes in one video, by their names" {
     let v = listed_show("Bellwether", ["4x01 The Ferry", "4x02 The Neighbours", "4x03 The Splash", "5x01 The Letters", "5x02 The Trick", "0x01 Nine Hundred Spoons", "0x02 Pillar Lane", "5x03 Ada Vance / The Reeds"])

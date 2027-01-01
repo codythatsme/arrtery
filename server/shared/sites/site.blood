@@ -8,7 +8,7 @@ pub struct Site { pub api: str, pub key: str, pub host: str, pub of: str, pub li
 pub fn fields(address: arrtery.Setting, key: arrtery.Setting) -> Vec<arrtery.Setting> {
     [
         address.clone(), key.clone(),
-        arrtery.Setting { key: "search_mode", label: "Searches", input: arrtery.choice([("all", "Feed and searches"), ("feed", "New releases only"), ("paused", "Paused")]), help: "New releases only reads the feed without title searches. Paused keeps the key and sends nothing." },
+        arrtery.Setting { key: "search_mode", label: "Searches", input: arrtery.choice([("all", "Feed and searches"), ("requests", "Feed and requests"), ("feed", "New releases only"), ("paused", "Paused")]), help: "Feed and requests searches approved requests and manual picks. Imported gaps still get new releases from the feed. Paused sends nothing." },
         arrtery.Setting { key: "hourly_limit", label: "Requests per hour", input: .Number, help: "At most ${arrtery.QUERIES_PER_HOUR} by default. Counts requests to this host, including feed pages and tests." },
         arrtery.Setting { key: "daily_limit", label: "Requests per day", input: .Number, help: "At most ${arrtery.QUERIES_PER_DAY} in a rolling 24 hours by default. Leave room for other apps using this account." },
     ]
@@ -192,7 +192,13 @@ priv fn newest(s: Site, memory: std.sync.Mutex<Memory>, c: Caps, after: str, rea
     let (next, spent): (Mark, Option<arrtery.QueryQuota>) = (Mark {}, .None)
     let offset: u64 = 0
     for n in 0..PAGES {
-        let f = page(s, memory, c, params, offset, read)?
+        let f = page(s, memory, c, params, offset, read) catch { problem => {
+            // Use complete pages immediately but keep the earlier cursor until we reach it.
+            if problem.cause == .Turn && problem.until > 0 && !fresh.is_empty() {
+                return arrtery.Page { offers: fresh, more: after.clone(), spent }
+            }
+            fail problem
+        } }
         if f.refused is .Some(no) { fail s.problem_for(no, now_seconds()) }
         spent = f.spent
         if n == 0 { for i in f.items {

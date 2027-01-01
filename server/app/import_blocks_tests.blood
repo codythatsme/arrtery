@@ -29,7 +29,7 @@ test "release blocklist excludes ambiguous identities, links and credentials and
         let b = block_entry(v, s, data, x, TODAY)?
         assert b.site.is_empty() && b.reason == "Damaged" && b.at == .Some(1_677_906_367)
         assert !std.json.encode(b).contains("hidden") && !std.json.encode(b).contains(s.key)
-        let stored = b.for_title(s.app)
+        let stored = release_rule(b, s.app, b.release)
         assert stored.marks.contains(core.named_release("application/x-bittorrent", b.release))
         assert stored.marks.contains(core.named_release("x-scheme-handler/magnet", b.release))
         assert !stored.marks.contains(core.named_release("application/x-nzb", b.release))
@@ -42,9 +42,60 @@ test "release blocklist excludes ambiguous identities, links and credentials and
     }
 }
 
-priv fn block_page(page: u64, body: str) -> arrtery.Exchange {
-    arrtery.Exchange { url: "http://films.example/api/v3/blocklist?page=$page&pageSize=100&sortKey=id&sortDirection=ascending", answer: std.bytes.of_str(body) }
+test "release blocklist keeps an exact alias when both source IDs agree and still rejects unsafe and conflicting entries" {
+    let data = block_movie()?
+    let x = BlockIndex {}
+    x.index_titles(data)
+    let s = SourceApp { app: "radarr", address: "http://films.example", key: "mock-input" }
+    let text = r#"{"movieId":7,"movie":{"id":7,"tmdbId":8},"sourceTitle":"Una.Luz.2023.1080p.WEB-WIND","protocol":"usenet"}"#
+    let b = block_entry(std.json.decode<std.json.Value>(text)?, s, data, x, TODAY)?
+    assert b.title == 7 && b.release == "Una.Luz.2023.1080p.WEB-WIND"
+    for other in [text.replace("\"id\":7", "\"id\":6"), text.replace("Id\":8", "Id\":9"), text.replace("Una.Luz", "http://private"), text.replace("WIND", s.key)] {
+        let v = std.json.decode<std.json.Value>(other)?
+        assert (try block_entry(v, s, data, x, TODAY)) is .Err(_)
+    }
 }
+
+priv fn block_page(page: u64, body: str) -> arrtery.Exchange {
+    arrtery.Exchange { url: "http://films.example/api/v3/blocklist?page=$page&pageSize=100&sortKey=date&sortDirection=ascending", answer: std.bytes.of_str(body) }
+}
+test "release blocklist accepts one consistent set of verified scene numbers for all episodes of a post" {
+    let x = BlockIndex {}
+    x.index_episodes(1, std.json.decode<Vec<std.json.Value>>(r#"[
+        {"id":4,"seasonNumber":1,"episodeNumber":9,"sceneSeasonNumber":2,"sceneEpisodeNumber":1},
+        {"id":7,"seasonNumber":1,"episodeNumber":10,"sceneSeasonNumber":2,"sceneEpisodeNumber":2},
+        {"id":8,"seasonNumber":1,"episodeNumber":11,"sceneSeasonNumber":2,"sceneEpisodeNumber":3,"unverifiedSceneNumbering":true}
+    ]"#)?)
+    let v = std.json.decode<std.json.Value>(r#"{"episodeIds":[4,7]}"#)?
+    assert x.fits_episodes(1, v, parse.read("Low.Water.S02E01E02.720p.WEB-LANE"))
+    assert x.fits_episodes(1, v, parse.read("Low.Water.S01E09E10.720p.WEB-LANE"))
+    assert !x.fits_episodes(1, v, parse.read("Low.Water.S02E01E10.720p.WEB-LANE"))
+    let last = std.json.decode<std.json.Value>(r#"{"episodeIds":[8]}"#)?
+    assert !x.fits_episodes(1, last, parse.read("Low.Water.S02E03.720p.WEB-LANE"))
+}
+
+test "release blocklist keeps distinct verified hidden names without disclosing them or blocking the label" {
+    let data = block_movie()?
+    let x = BlockIndex {}
+    x.index_titles(data)
+    let s = SourceApp { app: "radarr", address: "http://films.example", key: "mock-input" }
+    let page = r#"{"totalRecords":3,"page":1,"pageSize":100,"records":[
+        {"id":1,"movieId":7,"movie":{"id":7,"tmdbId":8},"protocol":"usenet","sourceTitle":" One.Light.2024.WEB [1/3] "},
+        {"id":2,"movieId":7,"movie":{"id":7,"tmdbId":8},"protocol":"usenet","sourceTitle":"One.Light.2024.WEB [2/3]"},
+        {"id":3,"movieId":7,"movie":{"id":7,"tmdbId":8},"protocol":"usenet","sourceTitle":"One.Light.2024.WEB [1/3]"}]}"#
+    provide { arrtery.Web.Canned([block_page(1, page)]), Imports.Kept, Now.At(TODAY), store.Hashed, digest.C } {
+        Imports.begin("test", 1, "radarr", TODAY)
+        let result = read_blocks(s, "test", data, x)?
+        assert result.duplicates == 1 && result.rows.len() == 2
+        assert !std.json.encode(result.rows).contains("One.Light")
+        for i in 0..2 {
+            let b = result.rules[i]
+            assert b.post == "Release name hidden"
+            assert b.marks == [core.named_release("application/x-nzb", "One.Light.2024.WEB [${i + 1}/3]")]
+        }
+    }
+}
+
 test "release blocklist discards changing, repeated and oversized pages and only uses bounded reads" {
     let data = block_movie()?
     let x = BlockIndex {}
@@ -52,16 +103,45 @@ test "release blocklist discards changing, repeated and oversized pages and only
     let s = SourceApp { app: "radarr", address: "http://films.example", key: "mock-input" }
     let page = r#"{"totalRecords":2,"page":1,"pageSize":1,"records":[{"id":1,"movieId":7,"protocol":"usenet","sourceTitle":"One.Light.2024.1080p.WEB-WIND"}]}"#
     let next = page.replace("\"page\":1", "\"page\":2")
+    // Both sources support sorting by date. The ID of an older entry may be larger.
+    provide { arrtery.Web.Canned([block_page(1, page.replace("\"id\":1", "\"id\":8")), block_page(2, next)]), Imports.Kept, Now.At(TODAY), store.Hashed, digest.C } {
+        Imports.begin("test", 1, "radarr", TODAY)
+        let result = read_blocks(s, "test", data, x)?
+        assert result.duplicates == 1 && result.rows.len() == 1
+    }
     for last in [next.clone(), next.replace("Records\":2", "Records\":3"), "{}", "null"] {
-        provide { arrtery.Web.Canned([block_page(1, page), block_page(2, last)]), Imports.Kept, Now.At(TODAY) } {
+        provide { arrtery.Web.Canned([block_page(1, page), block_page(2, last)]), Imports.Kept, Now.At(TODAY), store.Hashed, digest.C } {
             Imports.begin("test", 1, "radarr", TODAY)
             assert (try read_blocks(s, "test", data, x)) is .Err(_)
             assert arrtery.Canned.unmet().is_empty() && arrtery.Canned.asks().all({ q => !q.changes && !q.redirects && q.wait_ms == 15_000 })
         }
     }
-    provide { arrtery.Web.Canned([block_page(1, page.replace("Records\":2", "Records\":5001"))]), Imports.Kept, Now.At(TODAY) } {
+    provide { arrtery.Web.Canned([block_page(1, page.replace("Size\":1", "Size\":101"))]), Imports.Kept, Now.At(TODAY), store.Hashed, digest.C } {
         Imports.begin("test", 1, "radarr", TODAY)
-        assert (try read_blocks(s, "test", data, x)) is .Err(e) && e.said.contains("5,000")
+        assert (try read_blocks(s, "test", data, x)) is .Err(_)
+    }
+}
+
+test "release blocklist reads every page of a large list including a short final page" {
+    let data = block_movie()?
+    let x = BlockIndex {}
+    x.index_titles(data)
+    let s = SourceApp { app: "radarr", address: "http://films.example", key: "mock-input" }
+    let pages: Vec<arrtery.Exchange> = []
+    for page in 1..=101 {
+        let records: Vec<str> = []
+        for i in 1..=50 {
+            let id = (page - 1) * 50 + i
+            if id > 5001 { break }
+            records.push("{\"id\":$id,\"movieId\":7,\"protocol\":\"usenet\",\"sourceTitle\":\"One.Light.2024.1080p.WEB-WIND$id\"}")
+        }
+        pages.push(block_page(page, "{\"totalRecords\":5001,\"page\":$page,\"pageSize\":50,\"records\":[${std.text.join(records, ",")}]}"))
+    }
+    provide { arrtery.Web.Canned(pages), Imports.Kept, Now.At(TODAY), store.Hashed, digest.C } {
+        Imports.begin("test", 1, "radarr", TODAY)
+        let read = read_blocks(s, "test", data, x)?
+        assert read.rows.len() == 5001 && read.rows[5000].release.ends_with("WIND5001")
+        assert arrtery.Canned.unmet().is_empty()
     }
 }
 

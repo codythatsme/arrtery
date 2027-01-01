@@ -17,19 +17,21 @@ priv fn lay_videos(title: core.TitleId) -> bool needs { native.Db, Now } fails {
     let .Some(f) = store.title_record(title)? else { return false }
     let root = store.root_of(.Show)
     let settled = store.settled_names(title)?
+    let imported = store.imported_videos(f)?
     let files = f.around.files.filter({ x => x.place.root == root })
     let all: Vec<core.FolderVideo> = []
     for x in files {
         // What somebody said, and what was fetched as just this, is no question.
         let said = settled.any({ s => s.name == x.place.path && !s.units.is_empty() })
-        all.push(core.FolderVideo { path: x.place.path.clone(), known: if said || x.download.is_some() { x.units.clone() } else { [] } })
+        let known = if said || x.download.is_some() { x.units.clone() } else { [] }
+        all.push(core.FolderVideo { path: x.place.path.clone(), known, imported: imported.get_cloned((x.place.path.clone(), x.bytes)) })
     }
     let waiting = store.videos_waiting(title)?
     let heard: std.BTreeMap<str, str> = std.BTreeMap.new()
     for c in store.claims_about(root, waiting.map({ e => e.path.clone() }))? { if c.name.ids.any({ p => f.title.name.ids.contains(p) }) && !heard.contains(c.path) { heard.insert(c.path.clone(), c.called.clone()) } }
     for e in waiting {
-        let known: Vec<core.UnitId> = if settled.find({ s => s.name == e.path }) is .Some(s) { s.units.clone() } else { [] }
-        all.push(core.FolderVideo { path: e.path.clone(), known, heard: heard.get_cloned(e.path) ?? "" })
+        let known = if settled.find({ s => s.name == e.path }) is .Some(s) { s.units.clone() } else { [] }
+        all.push(core.FolderVideo { path: e.path.clone(), known, imported: imported.get_cloned((e.path.clone(), e.bytes)), heard: heard.get_cloned(e.path) ?? "" })
     }
     // Beside other seasons of the same show its number is the one it has there, whatever was said of it alone.
     let seasons = all.map({ x => (core.home_around(.Show, x.path), core.season_of_video(x.path)) })

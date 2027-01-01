@@ -381,11 +381,12 @@ test "an odd letter in a date ends nothing" { provide { TestEnv.Set } {
     assert try_out(form).is("ok")
     let _ = post("/api/connections", form.encode())
     for _ in 0..3 {
-        let before = odd.times()
-        // Killed three times in the middle of a question, it would not ask any more.
-        Server.restart_gently()
-        // Everybody is asked once after a start.
-        let _ = expect_eventually("the site to be asked", 20) { => odd.times() > before }
+        let _ = Server.stop()
+        let before = odd.heard().split("t=search").len()
+        // Start with a feed due. A restart on its own must not cost another request.
+        advance_clock("4h")
+        Server.start()
+        let _ = expect_eventually("the feed with a malformed date", 20) { => odd.heard().split("t=search").len() > before }
         assert_never("arrtery to end:\n${Server.tail(20)}", 1) { => !Server.alive() }
     }
     assert odd.heard().contains("t=search")
@@ -597,11 +598,11 @@ test "quality saves release exclusions across restarts" { provide { TestEnv.Set 
     let tv = "tv: {resolution: '720p', size: small}"
     assert q.at("exclude") == example("quality.json", []).at("exclude")
     assert q.at("holds") == example("quality.json", []).at("holds")
-    let body = "$tv, films: {resolution: '4k', size: best}, exclude: {full_disc: true, remux: false, three_d: true}"
+    let body = "$tv, films: {resolution: '4k', size: best}, exclude: {full_disc: true, remux: false, tv_1080p_remux: false, three_d: true}"
     let _ = expect_refusal(409, "PUT", "/api/quality", "{$body, resume_scores: 1}")
     assert get("/api/quality") == q
     let got = put("/api/quality", "{$body, resume_scores: 0}")
-    assert got.show("exclude/full_disc | exclude/remux | exclude/three_d") == "true | false | true"
+    assert got.show("exclude/full_disc | exclude/remux | exclude/tv_1080p_remux | exclude/three_d") == "true | false | false | true"
     assert got.show("tv/resolution | tv/size | films/resolution | films/size") == "720p | small | 4k | best"
     for bad in ["{resolution: '8k', size: best}", "{resolution: '4k', size: huge}", "{resolution: SD, size: best}"] { assert expect_refusal(400, "PUT", "/api/quality", "{$tv, films: $bad}").text("field") == "films" }
     let _ = expect_refusal(400, "PUT", "/api/quality", "{$tv}")

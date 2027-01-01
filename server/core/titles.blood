@@ -19,7 +19,8 @@ pub struct Title {
     pub strange: Vec<Number> = []             // numbers one of them gives to something that is none of the units
     pub home: Option<arrtery.Place> = .None   // the folder its files go in. It is kept, so a new name moves nothing
     pub choice: Option<Choice> = .None        // only when the owner chose for this title alone
-    pub allowed: Vec<str> = []              // a strict set of resolutions, empty for the usual fallbacks
+    pub allowed: Vec<str> = []              // imported profile qualities, empty for the usual fallbacks
+    pub profile: ReleaseProfile = ReleaseProfile {}
     pub hold: str = ""
     pub selected: bool = false              // only individually confirmed units can be ordered
     pub added: u64 = 0
@@ -69,12 +70,12 @@ priv fn seconds_at(day: i64) -> u64 {
     if day <= 0 { 0 } else { std.num.min(day, std.time.CIVIL_MAX_DAY).to_u64() * DAY }
 }
 
-/// From when it can be looked for. A day without a time counts from its end, UTC.
+/// From when it can be looked for. Imported film availability starts at midnight UTC.
 /// `.None`: nobody knows, and nothing suggests that it is out.
 pub fn out_at(t: Title, u: Unit) -> Option<u64> {
     match u.out {
         .At { secs } => .Some(secs)
-        .Day { day } => .Some(seconds_at(std.i64.saturating_add(day, 1)))
+        .Day { day } => .Some(seconds_at(if t.selected && t.name.kind == .Film { day } else { std.i64.saturating_add(day, 1) }))
         .Unknown => match t.name.kind {
             .Film => match t.name.year {
                 .Some(y) => .Some(year_begins(std.u32.saturating_add(y, 1)))

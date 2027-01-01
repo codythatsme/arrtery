@@ -83,7 +83,10 @@ priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -
         for link in links {
             let i = console.at(link,"index").as_u64() ?? { fail bad("links","Choose a connection index.") }
             let part = preview.links.get_view(i) ?? { fail bad("links","Choose a connection from this preview.") }
-            if part_of(part.part) is .Some(p) && p.role is .Source { has_sites = true }
+            let site = part_of(part.part) is .Some(p) && p.role is .Source
+            if site { has_sites = true }
+            let choice = decode_form<UseLink>(console.put(link, "key", console.string("")))?
+            let traffic = import_traffic(choice, site)?
             if selected.contains(i) { fail bad("links","Choose each connection once.") }
             selected.push(i)
             let addr = console.text(link,"address")
@@ -92,11 +95,18 @@ priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -
             }
             if addr != "" && source_address(addr).is_none() { fail bad("address", "Check the downloader address and port.") }
             if (part.needs_key || addr != "") && !console.yes(link,"key") { fail bad("key","Supply a credential for this connection.") }
-            connections.push(console.object([
+            let connection = console.object([
                 ("index",console.number(i)), ("part",console.string(part.part)), ("name",console.string(part.name)),
                 ("address",console.string(if addr == "" { part.address.clone() } else { addr })),
                 ("folder",console.string(console.text(link,"folder"))), ("replace_credential",console.boolean(console.yes(link,"key")))
-            ]))
+            ])
+            if site {
+                let limits = arrtery.site_limits(traffic)
+                connection = console.put(connection, "search_mode", console.string(traffic.lookup("search_mode") ?? "all"))
+                connection = console.put(connection, "hourly_limit", console.number(limits.hourly))
+                connection = console.put(connection, "daily_limit", console.number(limits.daily))
+            }
+            connections.push(connection)
         }
         effect(mut out, "import", console.object([
             ("app", console.string(slot.app)), ("root",console.string(c.root)), ("local",console.string(c.local)),
@@ -111,7 +121,7 @@ priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -
         ]))
     }
     if has_sites {
-        explanation(mut out, "search_quota", "Arrtery can start contacting selected search sites directly as soon as you apply. Feeds and searches use the same account quota as Prowlarr. Defaults per host are ${arrtery.QUERIES_PER_HOUR} requests per hour and ${arrtery.QUERIES_PER_DAY} per day. Leave sites out if you need smaller limits and add them separately in Connections.")
+        explanation(mut out, "search_quota", "Arrtery contacts enabled search sites directly as soon as you apply. Feeds and searches use the same account quota as Prowlarr. Check the limits for each site before applying.")
     }
     out.deferred.push(if done { "Existing artists, downloaders and folders stay unchanged. Dry run stays on." } else { "Check credentials, folder conflicts and local edits when applying. Dry run stays on." })
     true

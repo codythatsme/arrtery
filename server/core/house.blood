@@ -209,12 +209,36 @@ priv fn Tally.beside(h: Tally, p: u64) -> Vec<(u32, u32)> {
     if back is .Some(b) { return [b] }
     // Nothing of its season is here. What comes after the seasons that are is called as those are. How it was before them nobody
     // knows: shows were renumbered in the middle, and then the list is as good as any guess.
-    let .Some(n) = h.all[h.row[p].i].list else { return [] }
-    let .Some(q) = before else { return [] }
+    let n = h.all[h.row[p].i].list ?? h.continuation(p) ?? { return [] }
+    let .Some(q) = before else { return [n] }
     if h.runs_on { return if h.counted_on(q, p) is .Some(a) { [a] } else { [] } }
     let theirs = h.row[q].season
     let to = season.to_i64() + (h.called.get_cloned(theirs) ?? theirs).to_i64() - theirs.to_i64()
     if to < 1 || to > std.u32.MAX.to_i64() { [] } else { [(to.to_u32(), n.1)] }
+}
+/// One catalogue can publish a schedule further ahead. Extend the season only
+/// when both catalogues agree on consecutive episode numbers and differ by a
+/// consistent season offset. Never infer across a gap or a change of order.
+priv fn Tally.continuation(h: Tally, p: u64) -> Option<(u32, u32)> {
+    let here = h.all.get_view(h.row[p].i)?
+    let (other, episode) = here.other?
+    let season = h.row[p].season
+    if season == other || other == 0 || here.day.is_empty() { return .None }
+    let (q, matched, day) = (p, 0u64, here.day.clone())
+    while q > 0 {
+        q -= 1
+        let step = h.row[q]
+        let row = h.all.get_view(step.i)?
+        let (s, e) = row.other?
+        if step.season != season || s != other || e.to_u64() + (p - q) != episode.to_u64() ||
+            row.day.is_empty() || row.day >= day { return .None }
+        day = row.day.clone()
+        if row.list == .Some((season, e)) {
+            matched += 1
+            if matched == 2 { return .Some((season, episode)) }
+        } else if row.list.is_some() || matched != 0 { return .None }
+    }
+    .None
 }
 /// The nearest one, before or behind, that has a number on the disk.
 priv fn Tally.next_own(h: Tally, p: u64, behind: bool) -> Option<u64> {

@@ -56,6 +56,7 @@ pub fn reconnect(id: u64, name: str, settings: Map<str, str>, now: u64, notify: 
         if notify && tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM connection WHERE id = $id AND settings <> $text)")? {
             subscribe(mut tx, id, settings)?
         }
+        tx.run(sql"DELETE FROM search_record WHERE would_source = $id AND EXISTS (SELECT 1 FROM connection WHERE id = $id AND settings <> $text)")?
         tx.run(sql"UPDATE connection SET name = $name, settings = $text, cause = '', said = '', until = 0, since = $now, hints = '[]' WHERE id = $id")?
         tx.run(sql"DELETE FROM server_notice WHERE server = $id AND done = 0")?
         // Whoever saves it again wants it looked at again, what it calls our folders included.

@@ -40,6 +40,30 @@ priv fn recognise_all(t: core.TitleId, now: u64) needs { native.Db } fails { nat
     }
 }
 
+test "a new arrival beside an unresolved video keeps its own discovery time and notifies the media server once" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        let t = library()?
+        let old = "Harbour Lights/odd.mkv"
+        let added = "Harbour Lights/S01E02.mkv"
+        let _ = look_at("tv", 10, seen([old.clone()]))?
+        recognise_all(t, 10)?
+        assert waiting("tv")? == [old.clone()]
+        let _ = look_at("tv", 1_000, seen([old.clone(), added.clone()]))?
+        // A transient outage before recognition must not reset either timestamp.
+        let _ = look_at("tv", 1_001, seen([old.clone()]))?
+        let _ = look_at("tv", 1_002, seen([old.clone(), added.clone()]))?
+        recognise_all(t, 1_003)?
+        let files = files_now(t)?
+        assert files.len() == 1 && files[0].added == 1_000
+        assert !was_there(files[0].id)?
+        let _ = look_at("tv", 2_000, seen([old.clone(), added]))?
+        recognise_all(t, 2_000)?
+        assert waiting("tv")? == [old]
+        assert native.value<u64>(sql"SELECT count(*) FROM event WHERE action = 'file.imported'")? == 1
+        assert native.value<u64>(sql"SELECT count(*) FROM place_changed")? == 1
+    } }
+}
+
 test "what is new waits by its folder, becomes ours when it is recognised, and is not new again" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?

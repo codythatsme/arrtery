@@ -185,7 +185,7 @@ export class SetupSource {
     }
     if (path === 'api/v3/blocklist') {
       page = integer(r.arg('page'))
-      if (r.arg('pageSize') !== '100' || ![1, 2].includes(page)) {
+      if (r.arg('pageSize') !== '100' || r.arg('sortKey') !== 'date' || ![1, 2].includes(page)) {
         return new Reply(400)
       }
       if (app === 'sonarr') {
@@ -220,11 +220,29 @@ export class SetupSource {
       ]
       return as_json({ page, pageSize: 2, totalRecords: 4, records: rows.slice((page - 1) * 2, page * 2) })
     }
+    if (app === 'radarr' && path === 'api/v3/customformat') {
+      return as_json([
+        {
+          id: 5,
+          name: 'Disc image',
+          specifications: [
+            {
+              implementation: 'ReleaseTitleSpecification',
+              negate: false,
+              required: true,
+              fields: [{ name: 'value', value: 'BD3D|ISO' }],
+            },
+          ],
+        },
+      ])
+    }
     if (path === 'api/v3/qualityprofile') {
       return as_json(
         enumerate([480, 720, 1080, 2160], 1).map(([i, n]) => ({
           id: i,
           name: String(n),
+          minFormatScore: 0,
+          formatItems: app === 'radarr' && i === 3 ? [{ format: 5, score: -10000 }] : [],
           items: ['webdl', 'bluray'].map((s) => ({ allowed: true, quality: { resolution: n, source: s } })),
         })),
       )

@@ -2,28 +2,33 @@
 /// All choices refer to this one preview, never to an arbitrary release supplied by the browser.
 namespace app
 
-priv const BLOCK_LIMIT: u64 = 5_000
 @derive(std.Json) pub struct ImportBlock {
     pub title: u64, pub release: str, pub way: str, pub site: str, pub reason: str, pub at: Option<u64>
 }
 priv struct BlockReview {
     priv rows: Vec<ImportBlock> = []
+    priv rules: Vec<store.ReleaseBlock> = []
     priv duplicates: u64 = 0
     priv skipped: std.BTreeMap<str, u64> = std.BTreeMap.new()
 }
 pub struct BlockIndex {
     pub titles: Map<u64, u64> = Map.new()
     pub episodes: Map<(u64, u64), (u64, u64)> = Map.new()
+    pub scene: Map<(u64, u64), (u64, u64)> = Map.new()
     pub ambiguous: Set<u64> = Set.new()
 }
-pub fn BlockIndex.index_episodes(mut x: BlockIndex, series: u64, episodes: Vec<std.json.Value>) {
+pub fn BlockIndex.index_episodes(mut x: BlockIndex, series: u64, episodes: Vec<std.json.Value>, use_scene: bool = true) {
     for e in episodes {
         let id = field_n(e, "id")
         let key = (series, id)
         let wrong = e.get_view("seriesId").is_some() && field_n(e, "seriesId") != series
         let missing = !(e.get_view("seasonNumber") is .Some(n) && n.as_u64().is_some())
         let n = if wrong || missing || x.episodes.contains(key) { (0u64, 0u64) } else { (field_n(e, "seasonNumber"), field_n(e, "episodeNumber")) }
-        if id > 0 { x.episodes.insert(key, n) }
+        if id == 0 { continue }
+        x.episodes.insert(key, n)
+        if use_scene && n.1 != 0 && scene_number(e) is .Some(scene) {
+            x.scene.insert(key, (scene.season.to_u64(), scene.episode.to_u64()))
+        }
     }
 }
 pub fn BlockIndex.index_titles(mut x: BlockIndex, data: Imported) {
@@ -46,11 +51,18 @@ pub fn BlockIndex.index_titles(mut x: BlockIndex, data: Imported) {
 pub fn BlockIndex.fits_episodes(x: BlockIndex, series: u64, v: std.json.Value, r: parse.Read) -> bool {
     let ids = v.get_view("episodeIds") ?? return false
     if !ids.is_array() || ids.len() == 0 || ids.len() > 500 { return false }
+    // A multi-episode post must be consistent in one numbering system throughout.
+    x.fits_order(series, ids, r, false) || x.fits_order(series, ids, r, true)
+}
+priv fn BlockIndex.fits_order(x: BlockIndex, series: u64, ids: std.json.Value, r: parse.Read, scene: bool) -> bool {
     let numbers: Set<(u64, u64)> = Set.new()
     for i in 0..ids.len() {
         let id = ids.at_view(i) ?? return false
-        let n = x.episodes.get_cloned((series, id.as_u64() ?? 0)) ?? return false
-        if n.1 == 0 || !numbers.insert(n) { return false }
+        let key = (series, id.as_u64() ?? 0)
+        let aired = x.episodes.get_cloned(key) ?? return false
+        if aired.1 == 0 { return false }
+        let n = if scene { x.scene.get_cloned(key) ?? return false } else { aired }
+        if !numbers.insert(n) { return false }
         match r.says {
             .Episodes { season, episodes } => if episodes.len() != ids.len() || season.to_u64() != n.0 || n.1 > 1_000_000 || !episodes.contains(n.1.to_u32()) { return false }
             .Seasons { first, last } => if n.0 < first.to_u64() || n.0 > last.to_u64() { return false }
@@ -92,12 +104,14 @@ priv fn block_entry(v: std.json.Value, s: SourceApp, data: Imported, x: BlockInd
     let i = x.titles.get_cloned(title) ?? { fail missing }
     let t = data.shows.get_view(i) ?? { fail missing }
     if x.ambiguous.contains(title) { fail missing }
+    let verified = false
     if v.get_view(if show { "series" } else { "movie" }) is .Some(a) {
         let id = field_n(a, "id")
         if id > 0 && id != title { fail missing }
         for p in t.name.ids {
             let other = field_text(a, "${p.key}Id")
             if other != "" && other != "0" && other != p.value { fail missing }
+            if id == title && other == p.value && p.key == (if show { "tvdb" } else { "tmdb" }) { verified = true }
         }
     }
     let way = match field_text(v, "protocol") {
@@ -105,46 +119,57 @@ priv fn block_entry(v: std.json.Value, s: SourceApp, data: Imported, x: BlockInd
         "torrent" => "torrent"
         _ => { fail bad("protocol", "Unknown download method") }
     }
-    let name = block_label(v, "sourceTitle", s.key)
-    let r = parse.read(name)
-    if name.is_empty() || r.title.is_empty() || core.plain_words(r.title) != core.plain_words(t.name.name) || core.plain_words(name) == core.plain_words(t.name.name) ||
-        (r.resolution.is_none() && r.origin.is_none() && r.group.is_empty() && r.video.is_none()) {
-        fail bad("name", "Missing, unsafe or ambiguous release name")
+    let unsafe = bad("name", "Missing, unsafe or ambiguous release name")
+    let title_field = v.get_view("sourceTitle") ?? { fail unsafe }
+    let name = (title_field.as_str() ?? "").trim()
+    if name.is_empty() || name.len() > 512 || !one_line(name) || name.contains("://") ||
+        (!s.key.is_empty() && name.contains(s.key)) || core.plain_words(name) == core.plain_words(t.name.name) { fail unsafe }
+    // An exact rule can still match a post with a private name (including "[1/9]" counters).
+    // Require both IDs for these. Only the label and the name fingerprint leave this page.
+    let label = core.release_label(name, if verified { "Release name hidden" } else { "" })
+    if label.is_empty() { fail unsafe }
+    // The library ID and external ID can identify an exact name block even when
+    // the post used an alias or misleading numbers. It never blocks another post.
+    if !verified {
+        let r = parse.read(name)
+        if r.title.is_empty() || core.plain_words(r.title) != core.plain_words(t.name.name) ||
+            (r.resolution.is_none() && r.origin.is_none() && r.group.is_empty() && r.video.is_none()) { fail unsafe }
+        if show {
+            if !x.fits_episodes(title, v, r) { fail bad("episodes", "Missing or conflicting episode numbers") }
+        } else if !(r.says is .Nothing) || (r.year.is_some() && t.name.year.is_some() && r.year != t.name.year) {
+            fail bad("film", "Conflicting film year or episode number")
+        }
     }
-    if show {
-        if !x.fits_episodes(title, v, r) { fail bad("episodes", "Missing or conflicting episode numbers") }
-    } else if !(r.says is .Nothing) || (r.year.is_some() && t.name.year.is_some() && r.year != t.name.year) {
-        fail bad("film", "Conflicting film year or episode number")
-    }
-    ImportBlock { title, release: name, way, site: block_label(v, "indexer", s.key), reason: block_reason(field_text(v, "message")), at: block_time(field_text(v, "date"), now) }
+    ImportBlock { title, release: label, way, site: block_label(v, "indexer", s.key), reason: block_reason(field_text(v, "message")), at: block_time(field_text(v, "date"), now) }
 }
 
 /// A changing, partial or repeated page invalidates only the blocklist. Keep compact, safe fields between pages.
-priv fn read_blocks(s: SourceApp, ticket: str, data: Imported, x: BlockIndex) -> BlockReview needs { arrtery.Web, Now, Imports } fails { ApiError } {
+priv fn read_blocks(s: SourceApp, ticket: str, data: Imported, x: BlockIndex) -> BlockReview needs { arrtery.Web, Now, Imports, core.ReleaseMarks, digest.C } fails { ApiError } {
     let out = BlockReview {}
-    let entries: Set<u64> = Set.new()
     let seen: Map<(u64, str, str), u64> = Map.new()
     let (total, size): (u64, u64) = (0, 100)
+    let (page, read): (u64, u64) = (1, 0)
+    let ids: Set<u64> = Set.new()
+    let bytes = std.json.encode(data.preview).len()
     let now = Now.seconds()
     let until = Now.running() + 120
     let changed = bad("blocklist", "The blocklist changed or a page was incomplete. Read the preview again.")
-    for page in 1..=100 {
+    loop {
         if Now.running() >= until || !Imports.progress(ticket, "Reading blocked releases, page $page", Now.running()) { fail bad("blocklist", "Blocklist preview timed out. Try again.") }
-        let response = s.get("blocklist?page=$page&pageSize=100&sortKey=id&sortDirection=ascending", 8_388_608) catch { _ => fail bad("blocklist", "Could not read the blocklist. Check access and read the preview again.") }
+        let response = s.get("blocklist?page=$page&pageSize=100&sortKey=date&sortDirection=ascending", 8_388_608) catch { _ => fail bad("blocklist", "Could not read the blocklist. Check access and read the preview again.") }
         let v = std.json.decode_bytes<std.json.Value>(response.body) catch { _ => fail changed }
         let n = v.get_view("totalRecords") ?? { fail changed }
         let count = n.as_u64() ?? { fail changed }
         if page == 1 {
             total = count
             size = field_n(v, "pageSize")
-            if total > BLOCK_LIMIT { fail bad("blocklist", "More than 5,000 blocked releases. No blocks were imported.") }
         }
         let records = v.get_view("records") ?? { fail changed }
         if count != total || field_n(v, "page") != page || size == 0 || size > 100 || field_n(v, "pageSize") != size || !records.is_array() ||
-            records.len() != std.num.min(size, total - entries.len()) { fail changed }
+            records.len() != std.num.min(size, total - read) { fail changed }
         for row in field_list(v, "records") {
             let id = field_n(row, "id")
-            if id == 0 || !entries.insert(id) { fail changed }
+            if id == 0 || !ids.insert(id) { fail changed }
             let b = match (try block_entry(row, s, data, x, now)) {
                 .Ok(b) => b.clone()
                 .Err(e) => {
@@ -153,29 +178,38 @@ priv fn read_blocks(s: SourceApp, ticket: str, data: Imported, x: BlockIndex) ->
                     continue
                 }
             }
-            let key = (b.title, b.way.clone(), b.release.clone())
+            let rule = release_rule(b, s.app, field_text(row, "sourceTitle"))
+            let key = (b.title, b.way.clone(), rule.marks[0].clone())
             if seen.get_cloned(key) is .Some(i) {
                 out.duplicates += 1
-                if (b.at ?? 0) > (out.rows[i].at ?? 0) { out.rows[i] = b.clone() }
+                if (b.at ?? 0) <= (out.rows[i].at ?? 0) { continue }
+                bytes -= std.json.encode(out.rows[i]).len() + 1
+                out.rows[i] = b.clone()
+                out.rules[i] = rule.clone()
             } else {
                 seen.insert(key, out.rows.len())
-                out.rows.push(b)
+                out.rows.push(b.clone())
+                out.rules.push(rule.clone())
             }
+            // The console reads the preview in one response. Bound the retained data, independent of page size.
+            bytes += std.json.encode(b).len() + 1
+            if bytes > 33_554_432 { fail bad("blocklist", "The blocked releases exceed the 32 MiB preview size. No blocks were imported.") }
         }
-        if entries.len() == total { return out }
+        read += records.len()
+        if read == total { return out }
+        page += 1
     }
-    fail changed
 }
 
-pub fn ImportBlock.for_title(b: ImportBlock, app: str) -> store.ReleaseBlock needs { core.ReleaseMarks, digest.C } {
+priv fn release_rule(b: ImportBlock, app: str, name: str) -> store.ReleaseBlock needs { core.ReleaseMarks, digest.C } {
     let kinds: Vec<str> = if b.way == "Usenet" { ["application/x-nzb"] } else { ["application/x-bittorrent", "x-scheme-handler/magnet"] }
     store.ReleaseBlock {
         post: b.release.clone(), kind: kinds[0].clone(), reason: b.reason.clone(), at: b.at, site: b.site.clone(),
-        origin: if app == "sonarr" { "Sonarr" } else { "Radarr" }, marks: kinds.map({ k => core.named_release(k, b.release) })
+        origin: if app == "sonarr" { "Sonarr" } else { "Radarr" }, marks: kinds.map({ k => core.named_release(k, name) })
     }
 }
 
-priv fn chosen_blocks(choice: ImportChoice, slot: ImportSlot) -> Vec<Vec<store.ReleaseBlock>> needs { core.ReleaseMarks, digest.C } fails { ApiError } {
+priv fn chosen_blocks(choice: ImportChoice, slot: ImportSlot) -> Vec<Vec<store.ReleaseBlock>> fails { ApiError } {
     let out: Vec<Vec<store.ReleaseBlock>> = []
     if choice.blocks.is_empty() { return out }
     let selected: Set<u64> = Set.new()
@@ -190,7 +224,8 @@ priv fn chosen_blocks(choice: ImportChoice, slot: ImportSlot) -> Vec<Vec<store.R
         if id == 0 || !selected.insert(id) { fail wrong }
         let b = slot.data.preview.blocks.get_view(id - 1) ?? { fail wrong }
         let i = titles.get_cloned(b.title) ?? { fail wrong }
-        out[i].push(b.for_title(slot.app))
+        let rule = slot.data.blocks.get_cloned(id - 1) ?? { fail wrong }
+        out[i].push(rule)
     }
     out
 }

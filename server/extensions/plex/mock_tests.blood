@@ -36,7 +36,7 @@ test "Plex watchlists keep the rules of requests" {
         let (worker, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
         defer worker.abort()
         provide { native.Curl(.OnlyThisMachine, "") } { provide { mock.Into(base) } {
-            provide { Watchlists(at_mock(base, [], [])), mock.Rig(base, "plextv", "/library/sections/watchlist", [TOKEN]) } { assert rule(try trial.requests()) == "" }
+            provide { Watchlists(at_mock(base, [], []), std.BTreeMap.new()), mock.Rig(base, "plextv", "/library/sections/watchlist", [TOKEN]) } { assert rule(try trial.requests()) == "" }
             assert mock.look(base, "requests?unknown=1")?.trim() == "[]"
         } }
     }
@@ -76,7 +76,7 @@ test "the friends' feed of the mock Plex, and a file from long ago" {
             let roots = mock.furnish(base)?
             let _ = mock.tell(base, "watchlist", "{\"who\": \"mirele\", \"title\": \"grandmother-moon\"}")?
             let _ = mock.tell(base, "watchlist", "{\"who\": \"rowan\", \"title\": \"two-moons\"}")?
-            provide { Watchlists(at_mock(base, [], [("feed", "https://rss.plex.tv/mock-feed-friends")])) } {
+            provide { Watchlists(at_mock(base, [], [("feed", "https://rss.plex.tv/mock-feed-friends")]), std.BTreeMap.new()) } {
                 let all = arrtery.Watchlist.items()?
                 assert [(w.name.title.clone(), w.fleeting) for w in all] == [("Two Moons over Kessel", false), ("Grandmother Versus the Moon", true)]
                 assert all[1].name.ids.contains(arrtery.Pair { key: "tmdb", value: "9000013" })

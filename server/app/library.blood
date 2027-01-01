@@ -213,10 +213,14 @@ priv fn title(id: core.TitleId) -> http.Response needs { native.Db, DryRun, Root
     } }
     // The newest first, and the specials at the end.
     seasons.sort_by({ (a: SeasonSaid, b: SeasonSaid) -> Ordering => (if b.number == 0 { 0 } else { b.number }).cmp(if a.number == 0 { 0 } else { a.number }) })
+    let tracking = store.import_tracking(f)?
+    let monitor = if tracking.following && !film { "selected" }
+        else if !tracking.pending.is_empty() && monitor_said(f.around.requests) == "none" { if film { "all" } else { "selected" } }
+        else { monitor_said(f.around.requests) }
     answer(TitleSaid {
         id: id.n, kind: kind_said(f.title.name.kind), title: f.title.name.title.clone(), year: f.title.name.year, poster: poster_of(id.n, f.poster != ""), about: f.title.about.clone(), minutes: f.title.minutes, ended: f.title.ended
         ids: pairs_said(f.title.name.ids), status: s.is.text(), said: if s.is == .Here && s.here < s.units { some_text(s.said) } else { worth_saying(s.is, s.said) }, here: s.here + s.suspect, of: s.units, bytes
-        monitor: if f.title.name.kind == .Show && f.title.selected && store.follows_import(id)? { "selected" } else { monitor_said(f.around.requests) }, asked_by: store.askers(id.n)?, quality: OwnQuality { resolution: resolution_said(.Some(q.resolution)), size: q.size.text(), own: f.title.choice.is_some(), allowed: f.title.allowed.clone(), hold: f.title.hold.clone() }, languages: OwnLanguages { subtitles: short.reads.languages.clone(), own: store.title_reads(id)? is .Some(_) }, unsure
+        monitor, pending_imports: tracking.pending.clone(), asked_by: store.askers(id.n)?, quality: OwnQuality { resolution: resolution_said(.Some(q.resolution)), size: q.size.text(), own: f.title.choice.is_some(), allowed: f.title.allowed.clone(), upgrade_until: f.title.profile.target(), excluded_format: if f.title.profile.exclude is .Some(rule) { rule.name.clone() } else { "" }, hold: f.title.hold.clone() }, languages: OwnLanguages { subtitles: short.reads.languages.clone(), own: store.title_reads(id)? is .Some(_) }, unsure
         tags: store.tags_of(id)?, folders: own_folders_said(f, store.videos_waiting(id)?, roots)?
         unit: if film { units.get_cloned(0) } else { .None }, seasons
     })

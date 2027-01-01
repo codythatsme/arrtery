@@ -55,9 +55,9 @@ Choose a command
 3. Use show REF --section summary --wait to check counts and block_notice. Use
    list --verify to find ready read references, then draft them together.
 
-4. Arrtery contacts selected search sites directly and shares account quota with
-   Prowlarr. Leave sites out if you need to set lower limits before enabling
-   them.
+4. Imported sites default to feeds and approved requests. Set search_mode,
+   hourly_limit and daily_limit on each site link before applying. Arrtery
+   shares account quota with Prowlarr even in dry run.
 
 5. Edit the choices file, run apply --input FILE --preview, then supply the
    listed --secret-fd bindings with --confirm. Applying consumes all pending
@@ -513,9 +513,9 @@ Review    Consumes all pending previews for this session, including unselected
   --confirm REVIEW          Accept this exact preview using its review ID
 Preview without credentials. For each non-null
   data.effects[].links[].secret_field, pass --secret-fd links.CHOICE.INDEX.key=N
-  on confirmation. Both indices start at 0. Selected search sites can
-  immediately use shared quota. Leave them out to set smaller limits in
-  connections test first. Inspect data.conflict_details after applying.
+  on confirmation. Both indices start at 0. On Prowlarr links, set search_mode
+  to requests (default), feed, all or paused. Set hourly_limit and daily_limit
+  to leave room for other apps. Inspect data.conflict_details after applying.
 See --help --json for the full JSON input schema.
 
 Example   arrtery setup import apply --input choices.json --preview
@@ -838,7 +838,9 @@ Review    Resuming score holds is permanent.
   --tv-resolution RES       sd, 720p, 1080p, 4k · Picture resolution
   --tv-size SIZE            small, standard, best · Size preset
   --exclude-full-disc BOOL  true or false · Exclude full disc releases
-  --exclude-remux BOOL      true or false · Exclude remuxes
+  --exclude-remux BOOL      true or false · Exclude all remuxes
+  --exclude-tv-1080p-remux BOOL  true or false · Exclude 1080p TV remuxes
+                                 without an imported profile
   --exclude-3d BOOL         true or false · Exclude 3D releases
   --resume-scores N         Resume exactly N titles on score holds · Minimum 1
   --preview                 Show effects without applying them
@@ -1428,9 +1430,9 @@ Effect    Contacts the provider unless pausing a search site or changing only
 Choose exactly one of --part, --id
 Use connections fields PART --json for live choices. Keep a stored secret by
   omitting it. For a shared indexer, check available quota first. Use
-  search_mode=paused to stop requests, feed for new releases only or all for
-  title searches too. Set hourly_limit and daily_limit to leave room for other
-  apps.
+  search_mode=paused to stop requests, feed for new releases only, requests to
+  also search approved requests and manual picks, or all to search imported gaps
+  too. Set hourly_limit and daily_limit to leave room for other apps.
 
 Example   arrtery connections test --id 3 category=evenings
 Related   connections fields, connections show, connections add, connections set

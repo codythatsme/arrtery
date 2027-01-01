@@ -56,6 +56,7 @@ const password = secret()
 const test = secret()
 const approval = secret()
 const source = secret()
+const siteSource = secret()
 const key = secret()
 const ticket = secret()
 const signin = 'https://consent.example/' + secret()
@@ -303,17 +304,50 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (route === 'GET questions') reply = sample('questions.json')
   if (route === 'GET requests') reply = sample('requests.json')
   if (route === 'POST setup/import') {
-    reply.ticket = source
+    const site = body.app === 'prowlarr' || body.ticket === siteSource
+    reply.ticket = site ? siteSource : source
+    if (site) {
+      reply.roots = []
+      reply.titles = []
+      reply.profiles = []
+      reply.blocks = []
+      reply.links = [
+        {
+          part: 'newznab',
+          name: 'Example Index',
+          address: 'https://index.example',
+          user: '',
+          category: '',
+          needs_key: false,
+        },
+      ]
+    }
     if (body.action === 'find' || body.action === 'read') reply.state = 'reading'
     if (body.action === 'read') same(body.key, password, 'missing app credential')
     if (body.action === 'poll' || body.action === 'discard')
-      same(body.ticket, source, 'wrong import reference')
+      same(body.ticket, reply.ticket, 'wrong import reference')
     if (body.action === 'apply') {
       same(body.choices[0].ticket, source, 'wrong import ticket')
       same(
         body.choices[0].links,
         [{ index: 0, address: 'https://provider.example', folder: '/shared', key: password }],
         'wrong import connection',
+      )
+      same(body.choices[1].ticket, siteSource, 'wrong site import ticket')
+      same(
+        body.choices[1].links,
+        [
+          {
+            index: 0,
+            address: '',
+            folder: '',
+            key: '',
+            search_mode: 'feed',
+            hourly_limit: 7,
+            daily_limit: 84,
+          },
+        ],
+        'wrong imported site limits or search mode',
       )
     }
   }
@@ -748,18 +782,26 @@ try {
     '--history',
     '--blocklist',
   ])
+  const sites = await run('setup import read', [
+    'prowlarr',
+    '--address',
+    'http://indexers.example',
+    '--secret-fd',
+    'key=3',
+  ])
   await run('setup import list')
-  if (read?.ref) {
+  if (read?.ref && sites?.ref) {
     await run('setup import show', [read.ref, '--section', 'summary', '--wait'])
     await run('setup import list', ['--verify'])
     await run('setup import show', [read.ref, '--section', 'titles', '--page', '1'])
     for (const section of ['quality', 'blocks', 'links', 'omissions'])
       await run('setup import show', [read.ref, '--section', section])
-    await run('setup import draft', [read.ref, '--out', 'choices.json'])
+    await run('setup import draft', [read.ref, sites.ref, '--out', 'choices.json'])
     const path = join(work, 'choices.json')
     const draft = JSON.parse(readFileSync(path, 'utf8'))
     draft.choices[0].retention_days = 14
     draft.choices[0].links.push({ index: 0, address: 'https://provider.example', folder: '/shared' })
+    draft.choices[1].links.push({ index: 0, search_mode: 'feed', hourly_limit: 7, daily_limit: 84 })
     writeFileSync(path, JSON.stringify(draft))
     await run('setup import apply', ['--input', 'choices.json', '--secret-fd', 'links.0.0.key=3'])
   }
