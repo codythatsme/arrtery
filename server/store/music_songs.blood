@@ -20,7 +20,7 @@ namespace store
 /// A recording id wins anywhere in the library. For files with no id, require the credited artist,
 /// the full version name and an unambiguous recording. A count from Lidarr cannot identify a track.
 priv fn unambiguous_song() -> sql.Query {
-    sql"s.version <> '' AND NOT EXISTS(SELECT 1 FROM music_song other
+    sql"s.version <> '' AND s.mbid NOT IN music_ambiguous AND NOT EXISTS(SELECT 1 FROM music_song other
         WHERE other.artist = s.artist AND other.version = s.version AND other.id <> s.id)"
 }
 priv fn song_here() -> sql.Query {
@@ -37,27 +37,35 @@ priv fn missing_song(now: u64) -> sql.Query {
 @derive(sql.Row, std.Json, Eq, Show) pub struct SongState { pub mbid: str, pub wanted: bool, pub here: bool }
 @derive(std.Json) priv struct SongMatch { priv mbid: str, priv artist: str, priv words: str, priv version: str }
 
-/// Catalogue results can be outside the user's current collection page or filter. Check the whole
-/// selection in one read, using the same identity rules as a saved request, without creating one.
-pub fn song_states(items: Vec<arrtery.Recording>) -> Vec<SongState> needs { native.Db } fails { native.DbError } {
-    if items.is_empty() { return [] }
+/// A later selection may contain just one of two identically named performances.
+/// Cache only the conflicting catalogue IDs, without adding the other choices to the collection.
+pub fn note_recordings(items: Vec<arrtery.Recording>) needs { native.Db } fails { native.DbError } {
+    if items.len() < 2 { return }
+    let choices = music_choices(items)
+    let _ = native.run(sql"$choices INSERT OR IGNORE INTO music_ambiguous
+        SELECT mbid FROM choices WHERE (words, version) IN
+            (SELECT words, version FROM choices GROUP BY words, version HAVING count(DISTINCT mbid) > 1)")?
+}
+priv fn music_choices(items: Vec<arrtery.Recording>) -> sql.Query {
     let names = items.map({ r => SongMatch {
         mbid: r.song.mbid.clone(), artist: r.artist.mbid.clone(), words: music_words(r.artist.name),
         version: music_words(core.song_label(r.song.title, r.song.detail))
     } })
-    native.rows<SongState>(sql"WITH choices AS (
+    sql"WITH choices AS (
         SELECT DISTINCT json_extract(value,'$$.mbid') AS mbid, json_extract(value,'$$.artist') AS performer,
             json_extract(value,'$$.words') AS words, json_extract(value,'$$.version') AS version FROM json_each(${std.json.encode(names)})
-    ), candidates AS (
+    )"
+}
+
+pub fn song_states(items: Vec<arrtery.Recording>) -> Vec<SongState> needs { native.Db } fails { native.DbError } {
+    if items.is_empty() { return [] }
+    note_recordings(items)?
+    native.rows<SongState>(sql"${music_choices(items)}, candidates AS (
         SELECT c.mbid, coalesce(t.id,0) AS id, coalesce(t.wanted,0) AS wanted,
             coalesce(t.artist, (SELECT id FROM music_artist WHERE mbid = c.performer),
                 (SELECT min(id) FROM music_artist WHERE words = c.words HAVING count(*) = 1 AND max(mbid) IS NULL)) AS artist,
             coalesce(t.version, c.version) AS version FROM choices c LEFT JOIN music_song t ON t.mbid = c.mbid
-    ), resolved AS (
-        SELECT c.mbid, c.id, c.wanted, c.artist, CASE WHEN EXISTS(SELECT 1 FROM candidates r
-            WHERE r.artist = c.artist AND r.version = c.version AND r.mbid <> c.mbid) THEN '' ELSE c.version END AS version
-        FROM candidates c
-    ) SELECT s.mbid, s.wanted, ${song_here()} AS here FROM resolved s")?
+    ) SELECT s.mbid, s.wanted, ${song_here()} AS here FROM candidates s")?
 }
 
 /// Resolve the entire selection before waking the seeker. It can then reuse a single album download.

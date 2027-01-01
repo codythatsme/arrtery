@@ -157,7 +157,7 @@ priv fn music_collection(req: http.Request) -> http.Response needs { native.Db, 
 priv fn valid_music_id(text: str) -> str fails { ApiError } {
     arrtery.music_id(text) ?? { fail bad("mbid", "Choose a result from MusicBrainz.") }
 }
-priv fn resolve_songs(c: SongAsked) -> Vec<arrtery.Recording> needs { musicbrainz.Catalogue } fails { ApiError, arrtery.Problem } {
+priv fn resolve_songs(c: SongAsked) -> Vec<arrtery.Recording> needs { musicbrainz.Catalogue, native.Db } fails { ApiError, arrtery.Problem, native.DbError } {
     if c.recordings.is_empty() || c.recordings.len() > 500 { fail bad("recordings", "Choose between 1 and 500 songs.") }
     let ids: Vec<str> = []
     for raw in c.recordings {
@@ -169,6 +169,7 @@ priv fn resolve_songs(c: SongAsked) -> Vec<arrtery.Recording> needs { musicbrain
         return [musicbrainz.Catalogue.song(ids[0])?]
     }
     let list = musicbrainz.Catalogue.tracks(valid_music_id(group)?)?
+    store.note_recordings(list.tracks.map({ t => t.recording.clone() }))?
     let songs: Vec<arrtery.Recording> = []
     for id in ids {
         let row = list.tracks.find({ t => t.recording.song.mbid == id }) ?? { fail bad("recordings", "Choose tracks from this album.") }

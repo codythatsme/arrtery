@@ -46,7 +46,9 @@ Turn on **Enable music tracking** when choosing folders in setup, or later under
 - **Choose a separate music folder** to scan existing audio and file downloads. Songs go in `Artist/Album (Year)/` when the album is known, otherwise in `Artist/Singles/`. You can put disc folders under an album. A song filed on its own still lets you request the full album.
 - **Import from Lidarr** to preview artists, monitoring and albums. Select older gaps explicitly. Setup can also bring over supported downloaders. After setup, start the import from an empty Music page or from Music tracking in Settings. Imports leave Lidarr unchanged and keep **Dry run** on until you turn it off. Only a folder scan confirms which tracks are present locally.
 
-arrtery looks for a single first using your existing indexers and downloaders. If only the album is available, it files every requested song it can match and skips the rest. A torrent client can keep the full download for seeding. MusicBrainz recording IDs in file tags identify the same performance on different albums. For untagged files, arrtery checks the artist and full version name. Live recordings, remixes and covers are separate choices.
+arrtery looks for a single first using your existing indexers and downloaders. If only the album is available, it files every requested song it can match and skips the rest. A torrent client can keep the full download for seeding. MusicBrainz recording IDs in file tags identify the same performance on different albums. For untagged files, arrtery checks the artist and full version name. If several recordings share both, it needs a recording ID. Live recordings, remixes and covers are separate choices.
+
+For existing album folders, **On disk** means arrtery found at least one track there. Check the track count or use **Tracks** to request missing songs. Songs that arrtery filed individually don’t count as a full album.
 
 Song and album downloads appear in **Music** and **Activity**. **Try next release** rejects that copy and keeps the request active. **Stop download** withdraws the request. You can request it again later.
 
