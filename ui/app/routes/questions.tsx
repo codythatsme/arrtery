@@ -21,6 +21,7 @@ import {
   List,
 } from '../design'
 import { Facts, FileName, Inspector, ItemHeading } from '../design/inspector'
+import { MatchSource } from '../design/episode-picker'
 import { FileVideo, Folder } from '../design/icons'
 import { count } from '../format'
 import { TitleLink } from '../features/media'
@@ -170,7 +171,7 @@ function Answer({ x, open }: { x: Question; open: boolean }) {
                 items={x.could_be}
                 onSave={(units, present) => ask.mutateAsync({ units }, present)}
               >
-                <Muted>Choose one or more episodes for this file.</Muted>
+                {x.name && <MatchSource name={x.name} reason={x.said} />}
               </UnitsPicker>
             )
           )}

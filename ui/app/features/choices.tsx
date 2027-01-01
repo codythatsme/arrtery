@@ -1,22 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode, type ReactElement } from 'react'
 import type { Decision } from '../api/review'
 import { useReview, ReviewContent } from './reviews'
-import type { Choice, Quality, UnitName } from '../api/schema'
-import {
-  Select,
-  Muted,
-  Grid,
-  Stack,
-  ChoiceBox,
-  Button,
-  Modal,
-  Form,
-  Disclosure,
-  Text,
-  InlineWarning,
-} from '../design'
+import type { Choice, Quality, Unsure } from '../api/schema'
+import { Select, Muted, Grid, Stack, ChoiceBox, Button, Modal, ErrorNote, InlineWarning } from '../design'
 import { useRead } from '../api/client'
-import { ChoiceList } from '../design/inspector'
+import {
+  EpisodeActions,
+  EpisodeFinder,
+  MatchSource,
+  SuggestedMatch,
+  type EpisodeOption,
+} from '../design/episode-picker'
+import { count } from '../format'
 import { ArrowRight } from '../design/icons'
 
 export const splitWords = (s: string) =>
@@ -95,10 +90,11 @@ export function OptionalQuality({
   )
 }
 type PickerOptions = {
-  items: (UnitName & { season?: number })[]
+  items: EpisodeOption[]
   action: string
   onSave: (ids: number[], present: (decision: Decision) => void) => Promise<unknown>
-  initial?: number[]
+  match?: { video: Unsure; series: string }
+  fileOptions?: ReactNode
   disabled?: boolean
 }
 
@@ -118,7 +114,13 @@ export function UnitsPicker({
     <Modal
       open={open}
       onOpenChange={set}
-      title="Select episodes"
+      title={
+        options.match
+          ? options.match.video.likely.length > 1
+            ? 'Match episodes'
+            : 'Match episode'
+          : 'Select episodes'
+      }
       trigger={
         trigger ?? (
           <Button variant="link">
@@ -136,13 +138,17 @@ export function UnitsPicker({
 
 function EpisodeChoices({
   items,
-  initial = [],
+  match,
+  fileOptions,
   action,
   onSave,
   disabled,
   done,
 }: PickerOptions & { done?: () => void }) {
-  const [chosen, select] = useState(initial)
+  const [selection, select] = useState<EpisodeOption[]>()
+  const video = match?.video
+  const reviewing = video && video.likely.length > 0 && selection === undefined
+  const chosen = selection ?? video?.likely ?? []
   const [pending, wait] = useState(false)
   const [error, fail] = useState<Error | null>(null)
   const { decision, present, finish } = useReview()
@@ -154,7 +160,10 @@ function EpisodeChoices({
     wait(true)
     fail(null)
     try {
-      await onSave(chosen, present)
+      await onSave(
+        chosen.map((item) => item.unit),
+        present,
+      )
       done?.()
     } catch (e) {
       if (e instanceof Error) fail(e)
@@ -162,63 +171,57 @@ function EpisodeChoices({
       wait(false)
     }
   }
-  const groups = new Map<number | undefined, typeof items>()
-  for (const item of items) {
-    const group = groups.get(item.season)
-    if (group) group.push(item)
-    else groups.set(item.season, [item])
+  const locked = pending || !!disabled
+  function episode(candidate: EpisodeOption) {
+    return items.find((item) => item.unit === candidate.unit) ?? candidate
   }
+  const candidates = video?.could_be.slice(0, 3)
+  const alternatives = candidates?.some((item) => !video?.likely.some((l) => l.unit === item.unit))
+    ? candidates.map(episode)
+    : undefined
+  const label = reviewing
+    ? 'Confirm match'
+    : video && chosen.length
+      ? 'Match ' + count(chosen.length, 'episode')
+      : action
   return (
-    <Form
-      pending={pending}
-      error={error}
-      disabled={disabled || !chosen.length}
-      submitRef={trigger}
-      action={decision ? null : action}
-      submit={submit}
-    >
-      <Stack gap="none">
-        {[...groups].map(([season, units], index) => {
-          const choices = (
-            <ChoiceList key={season ?? 'ungrouped'}>
-              {units.map((i) => (
-                <ChoiceBox
-                  key={i.unit}
-                  label={
-                    <>
-                      <Stack as="span" gap="xs">
-                        <Text strong>{i.title || i.label}</Text>
-                        {i.title && <Muted>{i.label}</Muted>}
-                      </Stack>
-                      {i.here && <Muted>Available</Muted>}
-                    </>
-                  }
-                  disabled={pending || disabled}
-                  checked={chosen.includes(i.unit)}
-                  onChange={(on) => select(on ? [...chosen, i.unit] : chosen.filter((id) => id !== i.unit))}
-                />
-              ))}
-            </ChoiceList>
-          )
-          if (season == null) return choices
-          const selected = units.filter((u) => chosen.includes(u.unit)).length
-          return (
-            <Disclosure
-              key={season}
-              title={season ? 'Season ' + season : 'Specials'}
-              value={selected ? selected + ' selected' : undefined}
-              open={initial.length ? units.some((u) => initial.includes(u.unit)) : index === 0}
-            >
-              {choices}
-            </Disclosure>
-          )
-        })}
-      </Stack>
-      {decision && (
+    <Stack>
+      {video && <MatchSource name={video.name} reason={video.said} />}
+      {reviewing && match ? (
+        <SuggestedMatch
+          series={match.series}
+          episodes={video.likely.map(episode)}
+          disabled={locked}
+          change={() => select([])}
+        />
+      ) : (
+        <EpisodeFinder
+          items={items}
+          possible={alternatives}
+          disabled={locked}
+          chosen={chosen}
+          select={select}
+          back={video?.likely.length ? () => select(undefined) : undefined}
+        />
+      )}
+      <ErrorNote error={error} />
+      {decision ? (
         <InlineWarning {...decision.prompt}>
           <ReviewContent decision={decision} inline finish={finish} />
         </InlineWarning>
+      ) : (
+        <EpisodeActions options={fileOptions}>
+          <Button
+            ref={trigger}
+            variant="primary"
+            disabled={locked || !chosen.length}
+            busy={pending}
+            onClick={submit}
+          >
+            {label}
+          </Button>
+        </EpisodeActions>
       )}
-    </Form>
+    </Stack>
   )
 }

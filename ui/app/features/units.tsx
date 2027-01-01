@@ -24,6 +24,7 @@ import {
   Badge,
 } from '../design'
 import { Actions, ActionRow, Facts, FileName, Inspector, ItemHeading } from '../design/inspector'
+import { MatchSource } from '../design/episode-picker'
 import { EpisodeInspector, SeasonList, SeasonPanel } from '../design/seasons'
 import { ReleaseChoice, ReleaseList } from '../design/releases'
 import { releaseAge, releaseOrders, releaseResults, type ReleaseOrder } from './release-results'
@@ -49,7 +50,12 @@ export function names(t: TitleDetail) {
     s.units.map((u) => ({
       unit: u.id,
       season: s.number,
-      label: u.episode == null ? 'Extra' : 'Episode ' + u.episode,
+      episode: u.episode,
+      label:
+        u.episode == null
+          ? 'Extra'
+          : 'S' + String(s.number).padStart(2, '0') + 'E' + String(u.episode).padStart(2, '0'),
+      airs: u.airs,
       title: u.title,
       here: u.status === 'here',
     })),
@@ -408,7 +414,9 @@ export function Video({ t, u }: { t: TitleDetail; u: Unit }) {
               action="Change episode"
               items={names(t)}
               onSave={(units, present) => match.mutateAsync({ name: file.path, units }, present)}
-            />
+            >
+              <MatchSource name={file.path} />
+            </UnitsPicker>
           ),
         }
       }
@@ -520,7 +528,7 @@ export function Matches({ t }: { t: TitleDetail }) {
               <UnitsPicker
                 key={v.name}
                 action="Match episodes"
-                initial={v.likely.map((l) => l.unit)}
+                match={{ video: v, series: t.title }}
                 items={episodes}
                 disabled={match.isPending}
                 onSave={(units, present) => match.mutateAsync({ name: v.name, units }, present)}
@@ -537,30 +545,31 @@ export function Matches({ t }: { t: TitleDetail }) {
                     </Stack>
                   </ActionRow>
                 }
-              >
-                <FileName name={v.name} />
-                <ErrorNote error={match.directError} />
-                <Disclosure title="File options">
-                  <Actions>
-                    {v.name.includes('/') && (
-                      <ActionRow
+                fileOptions={
+                  <>
+                    <FileName name={v.name} />
+                    <ErrorNote error={match.directError} />
+                    <Actions>
+                      {v.name.includes('/') && (
+                        <ActionRow
+                          disabled={match.isPending}
+                          onClick={() => match.mutate({ name: v.name, unlisted: true })}
+                        >
+                          Mark unlisted
+                        </ActionRow>
+                      )}
+                      <ReviewButton
+                        icon={CircleSlash}
+                        variant="row"
+                        label="Ignore video"
                         disabled={match.isPending}
-                        onClick={() => match.mutate({ name: v.name, unlisted: true })}
-                      >
-                        Mark unlisted
-                      </ActionRow>
-                    )}
-                    <ReviewButton
-                      icon={CircleSlash}
-                      variant="row"
-                      label="Ignore video"
-                      disabled={match.isPending}
-                      detail="This video will no longer be matched."
-                      run={(prompt) => match.mutateAsync({ name: v.name, never: true }, prompt)}
-                    />
-                  </Actions>
-                </Disclosure>
-              </UnitsPicker>
+                        detail="This video will no longer be matched."
+                        run={(prompt) => match.mutateAsync({ name: v.name, never: true }, prompt)}
+                      />
+                    </Actions>
+                  </>
+                }
+              />
             ))}
           </Actions>
         </Inspector>

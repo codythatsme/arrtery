@@ -978,10 +978,12 @@ async function inspectors({ page, goto, loc, see, button, api, shoot }) {
     }),
     'no episodes show underneath the pinned submit button',
   )
-  await dialog.locator('summary').filter({ hasText: 'Season 1' }).click()
+  const seasons = loc('combobox', 'Season', dialog)
+  await seasons.selectOption({ label: 'Season 1' })
   await dialog.getByRole('checkbox', { name: /A Light Left On/ }).check()
-  await dialog.locator('summary').filter({ hasText: 'Season 2' }).click()
-  assert.ok(await dialog.getByRole('checkbox', { name: /A Light Left On/ }).isChecked())
+  await seasons.selectOption({ label: 'Season 2' })
+  await loc('button', /Remove .*A Light Left On/, dialog).waitFor()
+  assert.ok(await dialog.getByRole('checkbox', { name: /Return Passage/ }).isChecked())
   const request = page.waitForRequest('**/api/untracked-downloads/*')
   await button('Import episodes', dialog)
   assert.deepEqual((await request).postDataJSON(), { do: 'file', units: [1210, 1200] })
@@ -1062,14 +1064,35 @@ async function inspectors({ page, goto, loc, see, button, api, shoot }) {
   await goto('title/24')
   const group = row('Match season 2')
   await group.locator('summary').tap()
-  await button(/Salt & Smoke/, group)
-  assert.ok(await dialog.getByRole('checkbox', { name: /Salt and Smoke/ }).isChecked())
-  await dialog.getByRole('checkbox', { name: /Salt and Smoke/ }).uncheck()
+  await button(/A Word Before Dinner/, group)
   assert.ok(await loc('button', 'Match episodes', dialog).isDisabled())
+  assert.equal(await dialog.getByRole('checkbox').count(), 2)
+  assert.equal(await dialog.getByRole('checkbox', { checked: true }).count(), 0)
+  await dialog.getByText('File options').click()
+  await loc('button', 'Mark unlisted', dialog).waitFor()
+  await button('Ignore video', dialog)
+  await button('Cancel', loc('group', 'Ignore video', dialog))
+  await page.keyboard.press('Escape')
+
+  await button(/Salt & Smoke/, group)
+  const suggestion = loc('region', 'Suggested match', dialog)
+  await suggestion.getByText('Salt and Smoke').waitFor()
+  await suggestion.getByText('S02E01').waitFor()
+  assert.equal(await dialog.getByRole('checkbox').count(), 0)
+  await shoot('episode-suggestion')
+  await button('Change', dialog)
+  assert.ok(await loc('button', 'Match episodes', dialog).isDisabled())
+  await dialog.getByRole('checkbox', { name: /The First Table/ }).check()
   await page.keyboard.press('Escape')
   await button(/Salt & Smoke/, group)
-  assert.ok(await dialog.getByRole('checkbox', { name: /Salt and Smoke/ }).isChecked())
-  await page.keyboard.press('Escape')
+  await suggestion.waitFor()
+  const accepted = page.waitForRequest('**/api/titles/24/match')
+  await button('Confirm match', dialog)
+  assert.deepEqual((await accepted).postDataJSON(), {
+    name: 'Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E02 - Salt & Smoke.mkv',
+    units: [2420],
+  })
+  await dialog.waitFor({ state: 'hidden' })
   await goto('settings/people')
   assert.equal(await loc('button', 'Always approve').count(), 0)
   await inspect(page, 'Noor')
@@ -1086,6 +1109,90 @@ async function inspectors({ page, goto, loc, see, button, api, shoot }) {
   await button('Revoke key')
   await button('Cancel', dialog)
   assert.deepEqual(await api('keys'), keys)
+}
+
+async function episodeMatching({ page, goto, loc, button, shoot }) {
+  // Both halves of a double episode are deep in a season, behind many other seasons.
+  const name = 'Kitchen for Strangers/Season 02/Kitchen for Strangers - S02E198-E199.mkv'
+  await page.route('**/api/titles/24', async (route) => {
+    const response = await route.fetch()
+    const title = await response.json()
+    const season = title.seasons[0]
+    const extra = Array.from({ length: 200 }, (_, i) => ({
+      ...season.units[0],
+      id: 5000 + i,
+      episode: 9 + i,
+      title: 'Dinner ' + (9 + i),
+    }))
+    season.units.push(...extra)
+    season.of = season.units.length
+    title.seasons.unshift(
+      ...Array.from({ length: 15 }, (_, i) => ({
+        number: 17 - i,
+        here: 0,
+        of: 1,
+        units: [{ ...season.units[0], id: 6000 + i }],
+      })),
+    )
+    const video = title.unsure[0].videos[0]
+    video.name = name
+    video.could_be = extra.map((u) => ({
+      unit: u.id,
+      label: 'Season 2, episode ' + u.episode,
+      title: u.title,
+      here: false,
+    }))
+    video.likely = video.could_be.slice(188, 190)
+    await route.fulfill({ response, json: title })
+  })
+  await goto('title/24')
+  await page.locator('summary').filter({ hasText: 'Match season 2' }).click()
+  await button(/S02E198-E199/)
+  const dialog = page.getByRole('dialog')
+  const confirm = loc('button', 'Confirm match', dialog)
+  for (const viewport of [desktop, { width: 320, height: 568 }]) {
+    await page.setViewportSize(viewport)
+    await confirm.waitFor()
+    for (const text of ['S02E197', 'S02E198', 'Dinner 197', 'Dinner 198'])
+      await dialog.getByText(text, { exact: true }).waitFor()
+    assert.equal(await dialog.getByRole('checkbox').count(), 0)
+    assert.ok(
+      await dialog.evaluate((el) => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth),
+    )
+    await shoot('episode-double-' + viewport.width)
+  }
+  await button('Change', dialog)
+  assert.equal(await dialog.getByRole('checkbox').count(), 3)
+  await button('Back to suggestion', dialog)
+  const request = page.waitForRequest('**/api/titles/24/match')
+  await confirm.click()
+  assert.deepEqual((await request).postDataJSON(), { name, units: [5188, 5189] })
+  await dialog.waitFor({ state: 'hidden' })
+
+  await page.setViewportSize(desktop)
+  await button(/Salt & Smoke/)
+  await button('Change', dialog)
+  await button('Browse all episodes', dialog)
+  const search = loc('searchbox', 'Search episodes', dialog)
+  assert.equal(await dialog.getByRole('checkbox').count(), 20)
+  await button('Show more episodes', dialog)
+  assert.equal(await dialog.getByRole('checkbox').count(), 40)
+  await search.fill('s2e197')
+  assert.equal(await dialog.getByRole('checkbox').count(), 1)
+  await dialog.getByRole('checkbox', { name: /Dinner 197/ }).check()
+  await button('Show possible matches', dialog)
+  await loc('button', /Remove S02E197/, dialog).waitFor()
+  await button('Browse all episodes', dialog)
+  await search.fill('no episode with this name')
+  await dialog.getByText('No matching episodes').waitFor()
+  await loc('button', /Remove S02E197/, dialog).click()
+  assert.ok(await loc('button', 'Match episodes', dialog).isDisabled())
+  await search.fill('Bread')
+  await dialog.getByRole('checkbox', { name: /Bread for the Bride/ }).check()
+  const corrected = page.waitForRequest('**/api/titles/24/match')
+  await button('Match 1 episode', dialog)
+  assert.deepEqual((await corrected).postDataJSON().units, [2413])
+  await dialog.waitFor({ state: 'hidden' })
 }
 
 async function titleActions({ page, goto, loc, see, button }) {
@@ -2311,6 +2418,7 @@ async function basic({ loc }) {
 const examplesOnly = {
   examples,
   inspectors,
+  episodeMatching,
   navigation,
   titleSearch,
   titleActions,
@@ -2338,6 +2446,7 @@ try {
       : [
           'examples',
           'inspectors',
+          'episodeMatching',
           'navigation',
           'titleSearch',
           'titleActions',
