@@ -85,7 +85,10 @@ priv fn MusicPass.query(p: MusicPass) -> arrtery.Query {
 
 priv struct MusicOffer { priv source: core.ConnectionId, priv downloader: core.ConnectionId, priv offer: arrtery.Offer, priv score: u64 }
 /// With a small allowance the single search, album search and grab can fall in different windows.
-priv struct MusicWait { priv target: core.MusicId, priv pass: u64, priv offer: Option<MusicOffer> = .None }
+priv struct MusicWait {
+    priv target: core.MusicId, priv pass: u64
+    priv checked: Vec<core.ConnectionId> = [], priv grabs: Vec<MusicOffer> = []
+}
 priv fn check_music_disk(s: store.MusicSettings) -> Option<core.Space> needs { native.Db, native.Disk, DryRun, std.sys.Fs } fails { native.DbError } {
     let g = look_at(s.path, "music")
     if !g.there || s.mark != g.mark || (!DryRun.only() && (!g.writable || s.mark == "")) {
@@ -133,20 +136,25 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Option<MusicWa
         let found: Vec<MusicOffer> = []
         let budgets = budgets_of(all, now)?
         if budgets.is_empty() { waiting = .None; return false }
-        let retry: Option<MusicOffer> = if waiting is .Some(w) { w.offer.clone() } else { .None }
+        let previous = waiting.clone()
         waiting = .None
-        let asked = false
+        let next = MusicWait { target: b.target(), pass }
+        if previous is .Some(w) { next.checked = w.checked.clone() }
+        let blocked = false
         for site in budgets {
-            if retry is .Some(f) && f.source == site.source {
+            if previous is .Some(w) && w.grabs.find({ f => f.source == site.source }) is .Some(f) {
                 if site.left(.Soon, now) > 0 { found.push(f.clone()) }
+                else { next.grabs.push(f.clone()) }
                 continue
             }
+            if !site.well || next.checked.contains(site.source) { continue }
             let only_one = site.per_day == 1 || site.hour.limit == 1 || site.day.limit == 1
             let left = site.left(if only_one { .Soon } else { .Whenever }, now)
+            if left == 0 { blocked = true; continue }
+            next.checked.push(site.source)
             let after = ""
             for _ in 0..std.num.min(left, 2) {
                 if !TaskSignals.open() || DryRun.only() != only || !store.still_seeking(b, now)? { return false }
-                asked = true
                 let page = core.Sources.find(site.source, query, after) ?? break
                 answered = true
                 for o in page.offers {
@@ -170,16 +178,13 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Option<MusicWa
                 after = page.more.clone()
             }
         }
-        if !asked && found.is_empty() {
-            waiting = .Some(MusicWait { target: b.target(), pass, offer: retry })
-            return false
-        }
         found.sort_by { (a: MusicOffer, b: MusicOffer) -> Ordering => b.score.cmp(a.score) }
         said = if !answered { "Waiting for an indexer" } else if ruled_out { "No other matching release yet" }
             else if incompatible { "No available downloader accepts this release" } else if b.song { "No matching song yet" } else { "No matching album yet" }
         for i in 0..std.num.min(found.len(), 6) {
             let f = found[i]
             let o = f.offer
+            if next.grabs.any({ pending => pending.source == f.source }) { continue }
             if !TaskSignals.open() || store.music_settings()? != s || DryRun.only() != only || !store.still_seeking(b, now)? { return false }
             if room.refuses(o.bytes, "music") is .Some(p) {
                 said = p.said.clone()
@@ -209,10 +214,7 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Option<MusicWa
                     continue
                 }
                 arrtery.Problem { until, .. } => {
-                    if until > now {
-                        waiting = .Some(MusicWait { target: b.target(), pass, offer: .Some(f.clone()) })
-                        return false
-                    }
+                    if until > now { next.grabs.push(f.clone()) }
                     continue
                 }
             }
@@ -236,6 +238,11 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Option<MusicWa
                 }
             }
         }
+        if blocked || !next.grabs.is_empty() {
+            waiting = .Some(next)
+            return false
+        }
+        if next.checked.is_empty() { return false }
     }
     let delay = retry_music(b.tries, answered)
     store.music_search_result(b, now, now + delay, said)?
