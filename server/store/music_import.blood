@@ -16,6 +16,7 @@ pub struct ImportAlbum {
     pub monitored: bool
     pub reported: u64
     pub expected: u64
+    pub single: bool = false
 }
 
 pub fn import_music_only(folder: str, music: Vec<ImportArtist>, now: u64, fixed: bool) -> Option<Vec<ImportConflict>> needs { native.Db } fails { native.DbError } {
@@ -47,7 +48,7 @@ priv fn import_music(mut tx: native.Tx, music: Vec<ImportArtist>, now: u64) -> V
             let id = album_in(mut tx, artist, b)?
             let want = entry.monitored && entry.reported == 0 && b.released.len() == 10 && (if b.released > today { a.upcoming } else { a.missing })
             let pending = a.follow && entry.monitored && entry.reported == 0 && b.released.len() != 10
-            tx.run(sql"UPDATE music_album SET wanted = CASE WHEN $pending THEN NULL ELSE $want END, expected = ${entry.expected},
+            tx.run(sql"UPDATE music_album SET wanted = CASE WHEN $pending THEN NULL ELSE $want END, expected = ${entry.expected}, single = ${entry.single},
                 reported = CASE WHEN EXISTS(SELECT 1 FROM music_file WHERE album = $id) THEN 0 ELSE ${entry.reported} END
                 WHERE id = $id AND wanted IS NULL")?
         }

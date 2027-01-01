@@ -48,12 +48,14 @@ pub fn music_in(path: str) -> Option<(arrtery.Artist, arrtery.Album)> {
 
 priv fn music_kind(dir: str) -> str {
     let words = plain_words(dir)
-    if words == "live" || words.starts_with("live at ") || words.starts_with("live in ") || words.ends_with(" live") { "Live" }
+    let name = std.text.lower(dir.trim())
+    if words == "live" || words.starts_with("live at ") || words.starts_with("live in ") ||
+        name.ends_with("(live)") || name.ends_with("[live]") || name.ends_with(" - live") { "Live" }
     else if words.ends_with(" remixes") || words.ends_with(" remix") || words is "remix" | "remixes" { "Remix" } else { "Album" }
 }
 
 /// Use only safe path components. Different discs can have tracks with identical names.
-pub fn track_name(path: str) -> str {
+pub fn track_name(path: str, album: str = "") -> str {
     let filename = "${safe_name(without_ending(name_of(path)))}.${ending(path)}"
     let dir = plain_words(name_of(folder_of(path)))
     for prefix in ["cd", "disc", "disk"] {
@@ -62,7 +64,9 @@ pub fn track_name(path: str) -> str {
         if number.len() <= 3 && (std.num.parse_u64(number) ?? 0) > 0 { filename = "Disc $number/$filename" }
     }
     for parent in folder_of(path).split("/") {
-        if music_kind(parent) != "Album" { return "${safe_name(parent)}/$filename" }
+        if music_kind(parent) != "Album" && !(" ${plain_words(parent)} ").contains(" ${plain_words(album)} ") {
+            return "${safe_name(parent)}/$filename"
+        }
     }
     filename
 }

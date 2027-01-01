@@ -23,11 +23,13 @@ priv fn unambiguous_song() -> sql.Query {
     sql"s.version <> '' AND s.mbid NOT IN music_ambiguous AND NOT EXISTS(SELECT 1 FROM music_song other
         WHERE other.artist = s.artist AND other.version = s.version AND other.id <> s.id)"
 }
-priv fn song_here() -> sql.Query {
+priv fn song_here(catalogue: bool = false) -> sql.Query {
+    let credit = if catalogue { sql"s.credit" } else { sql"(SELECT words FROM music_artist WHERE id = s.artist)" }
     sql"(EXISTS(SELECT 1 FROM music_file f WHERE f.recording <> '' AND f.recording = s.mbid)
         OR (${unambiguous_song()}
             AND EXISTS(SELECT 1 FROM music_album local JOIN music_file f ON f.album = local.id
-                WHERE local.artist = s.artist AND f.recording = '' AND f.words = s.version
+                WHERE f.recording = '' AND ((local.artist = s.artist AND f.words = s.version)
+                    OR (local.artist IS NOT s.artist AND f.words = $credit || ' ' || s.version))
                 AND (local.kind NOT IN ('Live','Remix') OR instr(' ' || f.words || ' ', ' ' || lower(local.kind) || ' ') > 0))))"
 }
 priv fn missing_song(now: u64) -> sql.Query {
@@ -43,8 +45,9 @@ pub fn note_recordings(items: Vec<arrtery.Recording>) needs { native.Db } fails 
     if items.len() < 2 { return }
     let choices = music_choices(items)
     let _ = native.run(sql"$choices INSERT OR IGNORE INTO music_ambiguous
-        SELECT mbid FROM choices WHERE (words, version) IN
-            (SELECT words, version FROM choices GROUP BY words, version HAVING count(DISTINCT mbid) > 1)")?
+        SELECT c.mbid FROM choices c WHERE (c.words, c.version) IN
+            (SELECT words, version FROM choices GROUP BY words, version HAVING count(DISTINCT mbid) > 1)
+        AND NOT EXISTS(SELECT 1 FROM music_song s WHERE s.mbid = c.mbid AND ${song_here()})")?
 }
 priv fn music_choices(items: Vec<arrtery.Recording>) -> sql.Query {
     let names = items.map({ r => SongMatch {
@@ -61,11 +64,11 @@ pub fn song_states(items: Vec<arrtery.Recording>) -> Vec<SongState> needs { nati
     if items.is_empty() { return [] }
     note_recordings(items)?
     native.rows<SongState>(sql"${music_choices(items)}, candidates AS (
-        SELECT c.mbid, coalesce(t.id,0) AS id, coalesce(t.wanted,0) AS wanted,
+        SELECT c.mbid, c.words AS credit, coalesce(t.id,0) AS id, coalesce(t.wanted,0) AS wanted,
             coalesce(t.artist, (SELECT id FROM music_artist WHERE mbid = c.performer),
                 (SELECT min(id) FROM music_artist WHERE words = c.words HAVING count(*) = 1 AND max(mbid) IS NULL)) AS artist,
             coalesce(t.version, c.version) AS version FROM choices c LEFT JOIN music_song t ON t.mbid = c.mbid
-    ) SELECT s.mbid, s.wanted, ${song_here()} AS here FROM candidates s")?
+    ) SELECT s.mbid, s.wanted, ${song_here(true)} AS here FROM candidates s")?
 }
 
 /// Resolve the entire selection before waking the seeker. It can then reuse a single album download.

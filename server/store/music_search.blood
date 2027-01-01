@@ -55,12 +55,13 @@ priv fn available(m: core.MusicId, now: u64, resume: bool = false) -> sql.Query 
 }
 priv fn album_columns() -> sql.Query {
     sql"b.id AS id, a.name AS artist, b.title AS title, b.released AS released, b.tries AS tries,
-        0 AS song, b.kind = 'Single' AS single, '' AS detail, '' AS album, '' AS album_artist, '' AS album_released, b.due AS due"
+        0 AS song, b.single OR b.kind = 'Single' AS single, CASE WHEN b.single AND b.kind IN ('Live','Remix') THEN b.kind ELSE '' END AS detail,
+        '' AS album, '' AS album_artist, '' AS album_released, b.due AS due"
 }
 
 pub fn music_due(now: u64) -> Option<MusicSearch> needs { native.Db } fails { native.DbError } {
     native.first<MusicSearch>(sql"SELECT ${album_columns()} ${albums_ready(now)}
-        UNION ALL SELECT s.id, a.name, s.title, s.released, s.tries, 1, b.kind IS 'Single', s.detail, coalesce(b.title,''), coalesce((SELECT name FROM music_artist WHERE id = b.artist), a.name), coalesce(b.released,''), s.due
+        UNION ALL SELECT s.id, a.name, s.title, s.released, s.tries, 1, coalesce(b.single,0) OR b.kind IS 'Single', s.detail, coalesce(b.title,''), coalesce((SELECT name FROM music_artist WHERE id = b.artist), a.name), coalesce(b.released,''), s.due
         ${songs_ready(now)} ORDER BY due, song, released DESC, id LIMIT 1")?
 }
 pub fn still_seeking(b: MusicSearch, now: u64) -> bool needs { native.Db } fails { native.DbError } {
@@ -101,14 +102,15 @@ pub fn album_for_filing(id: u64, job: core.DownloadId) -> Option<MusicSearch> ne
 
 @derive(sql.Row) pub struct SongToFile {
     pub id: u64, pub mbid: str, pub artist: str, pub title: str, pub version: str, pub album: Option<u64>
-    pub album_title: str, pub album_released: str, pub here: bool
+    pub album_title: str, pub album_released: str, pub guest: bool, pub here: bool
 }
 pub fn songs_for_filing(id: u64, job: core.DownloadId, now: u64, tags: Vec<str> = []) -> Vec<SongToFile> needs { native.Db } fails { native.DbError } {
     // A tagged song on a compilation can already have been requested from a different record.
     let identified = if tags.is_empty() { sql"0" } else { sql"s.mbid IN ${sql.list(tags)}" }
     native.rows<SongToFile>(sql"SELECT s.id, s.mbid, a.name AS artist, s.title,
         CASE WHEN ${unambiguous_song()} THEN s.version ELSE '' END AS version, s.album,
-        coalesce(b.title,'') AS album_title, coalesce(b.released,'') AS album_released, ${song_here()} AS here
+        coalesce(b.title,'') AS album_title, coalesce(b.released,'') AS album_released,
+        b.artist IS NOT NULL AND b.artist <> s.artist AS guest, ${song_here()} AS here
         FROM download d JOIN music_song target ON target.id = d.song
         JOIN music_song s ON s.id = target.id OR s.album = target.album OR $identified
         JOIN music_artist a ON s.artist = a.id LEFT JOIN music_album b ON s.album = b.id

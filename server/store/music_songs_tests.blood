@@ -83,13 +83,18 @@ test "a catalogue page recognises local files before any songs or artists are ad
         assert first.any({ s => s.mbid == BUS.mbid && !s.here && !s.wanted })
         assert music_page("", "songs", 0, 0, now)?.total == 0
         let _ = add_songs([other.clone()], now)?
-        let next = song_states([r.clone(), other])?
+        let next = song_states([r.clone(), other.clone()])?
         assert next.any({ s => s.mbid == HIGH.mbid && s.here && !s.wanted })
         assert next.any({ s => s.mbid == BUS.mbid && !s.here && s.wanted })
         let alt = arrtery.Recording { song: arrtery.Song { mbid: "4ef5f4ca-8ec2-437b-beaa-19d0fd6e5cc1", ..HIGH }, ..r.clone() }
         assert !song_states([r.clone(), alt])?.any({ s => s.here })
         let _ = add_songs([r], now)?
         assert requested_songs(now)? == 2 && music_page("", "songs", 0, 0, now)?.songs.len() == 2
+        let bus = core.Entry { path: "Summer Parade/Another Album/02 - Bus Stop.flac", bytes: 104 }
+        music_scanned("/music", "disk", music_files()?, [bus], now)?
+        let extra = arrtery.Recording { song: arrtery.Song { mbid: "b5c9e74f-58ff-42b5-9025-69d428d57d92", ..BUS }, ..other.clone() }
+        assert song_states([other, extra])?.any({ s => s.mbid == BUS.mbid && s.here })
+        assert requested_songs(now)? == 1
     }
 }
 

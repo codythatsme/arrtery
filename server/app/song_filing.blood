@@ -25,9 +25,11 @@ priv fn audio_files(job: Vec<arrtery.File>) -> Vec<AudioTrack> needs { core.Disk
     }
     tracks
 }
-priv fn matches_song(track: AudioTrack, s: store.SongToFile) -> bool {
+priv fn matches_song(track: AudioTrack, s: store.SongToFile, release: str) -> bool {
     if track.recording != "" { return track.recording == s.mbid }
-    s.version != "" && core.track_words(track.name, s.artist) == s.version
+    if s.version == "" || core.track_words(track.name, s.artist) != s.version { return false }
+    // A compilation's title does not credit its guests. Require the performer on the single or file.
+    !s.guest || release.starts_with("${core.plain_words(s.artist)} ") || core.track_words(track.name, "") != s.version
 }
 
 priv fn take_songs(o: core.Download, id: u64, job: Vec<arrtery.File>, now: u64) -> core.FilingResult needs { core.Disk, Hands } fails { arrtery.Problem, arrtery.Fault } {
@@ -36,18 +38,19 @@ priv fn take_songs(o: core.Download, id: u64, job: Vec<arrtery.File>, now: u64) 
     let targets = store.songs_for_filing(id, o.id, now, tags) catch { t => fail t.problem() }
     if targets.is_empty() || targets[0].id != id { fail arrtery.Problem { cause: .Storage, said: "This song is no longer being filed." } }
     let selected: Vec<(store.SongToFile, AudioTrack)> = []
+    let release = core.plain_words(o.post)
     for s in targets {
         if s.here { continue }
-        let matches = files.filter({ t => matches_song(t, s) })
+        let matches = files.filter({ t => matches_song(t, s, release) })
         let known = matches.find({ t => t.recording == s.mbid })
         if known is .Some(tagged) { selected.push((s.clone(), tagged.clone())) }
-        else if matches.len() == 1 && !targets.any({ other => other.id != s.id && matches_song(matches[0], other) }) {
+        else if matches.len() == 1 && !targets.any({ other => other.id != s.id && matches_song(matches[0], other, release) }) {
             selected.push((s.clone(), matches[0].clone()))
         }
     }
     for (s, file) in selected {
         let folder = core.song_folder(s.artist, s.album_title, s.album_released)
-        let to = arrtery.Place { root: "music", path: "$folder/${core.track_name(file.name)}" }
+        let to = arrtery.Place { root: "music", path: "$folder/${core.track_name(file.name, s.album_title)}" }
         if !core.Disk.duplicate(file.from, to, false)? && !core.Disk.same(file.from, to)? {
             fail arrtery.Problem { cause: .Storage, said: "A different song already has that name in the music folder. Rename it to resume." }
         }

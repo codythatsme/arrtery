@@ -330,11 +330,12 @@ CREATE TABLE music_album(
         wanted INTEGER,                         -- NULL follows the artist, 1 requested, 0 skipped
         reported INTEGER NOT NULL DEFAULT 0,    -- tracks reported on import, separate from files seen here
         expected INTEGER NOT NULL DEFAULT 0,
+        single INTEGER NOT NULL DEFAULT 0,      -- primary type, even when kind names a live performance or remix
         due INTEGER NOT NULL DEFAULT 0,
         tries INTEGER NOT NULL DEFAULT 0,
         said TEXT NOT NULL DEFAULT ''
     ) STRICT;
-INSERT INTO "music_album" VALUES(1,1,'fc81d1ab-bb1e-4e22-be09-58d5c1290668','Red Umbrellas','red umbrellas','Album','2020-01-02',NULL,0,0,0,0,'');
+INSERT INTO "music_album" VALUES(1,1,'fc81d1ab-bb1e-4e22-be09-58d5c1290668','Red Umbrellas','red umbrellas','Album','2020-01-02',NULL,0,0,0,0,0,'');
 CREATE TABLE music_ambiguous(mbid TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
 CREATE TABLE music_artist(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
