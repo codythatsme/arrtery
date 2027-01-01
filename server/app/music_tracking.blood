@@ -102,7 +102,8 @@ priv fn check_music_disk(s: store.MusicSettings) -> Option<core.Space> needs { n
 }
 
 priv fn retry_music(tries: u64, answered: bool) -> u64 {
-    if !answered { 900 } else if tries == 0 { 3_600 } else if tries < 4 { 21_600 } else { 86_400 }
+    if !answered && tries == 0 { return 900 }
+    if tries == 0 || (!answered && tries == 1) { 3_600 } else if tries < 4 { 21_600 } else { 86_400 }
 }
 priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Vec<MusicWait>) -> bool needs { MusicTracking } fails { native.DbError, arrtery.Problem } {
     let all = store.connections()?
@@ -120,6 +121,7 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Vec<MusicWait>
     let name = core.song_label(b.title, b.detail)
     let what = "${b.artist} · $name"
     let tried = core.DownloadStore.music_attempts(b.target())?
+    let asked = false
     let answered = false
     let ruled_out = false
     let incompatible = false
@@ -159,6 +161,7 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Vec<MusicWait>
             let after = next.sites[at].after.clone()
             for _ in 0..std.num.min(left, 2) {
                 if !TaskSignals.open() || DryRun.only() != only || !store.still_seeking(b, now)? { return false }
+                asked = true
                 let page = core.Sources.find(site.source, query, after) catch {
                     arrtery.Problem { until, .. } => { if until > now { blocked = true }; break }
                 }
@@ -269,7 +272,8 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Vec<MusicWait>
         ChangeFeed.changed(["music"])
         return true
     }
-    if !answered && !next.sites.any({ x => x.pass > 0 }) { return false }
+    if !asked && !next.sites.any({ x => x.pass > 0 }) { return false }
+    if asked && !answered { said = "Indexer search failed. Will try again later." }
     let delay = retry_music(b.tries, answered)
     store.music_search_result(b, now, now + delay, said)?
     ChangeFeed.changed(["music"])

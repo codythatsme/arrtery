@@ -32,7 +32,7 @@ priv fn matches_song(track: AudioTrack, s: store.SongToFile, release: str) -> bo
     release.starts_with("${core.plain_words(s.artist)} ") || core.track_words(track.name, "") != s.version
 }
 
-priv fn take_songs(o: core.Download, id: u64, job: Vec<arrtery.File>, now: u64) -> core.FilingResult needs { core.Disk, Hands, Edits } fails { arrtery.Problem, arrtery.Fault } {
+priv fn take_songs(o: core.Download, id: u64, job: Vec<arrtery.File>, now: u64) -> core.FilingResult needs { core.Disk, core.DownloadStore, Hands, Edits } fails { arrtery.Problem, arrtery.Fault } {
     let files = audio_files(job)?
     let tags = files.filter({ f => f.recording != "" }).map({ f => f.recording.clone() })
     let targets = store.songs_for_filing(id, o.id, now, tags) catch { t => fail t.problem() }
@@ -56,6 +56,8 @@ priv fn take_songs(o: core.Download, id: u64, job: Vec<arrtery.File>, now: u64) 
         let current = store.songs_for_filing(id, o.id, now, tags, choice.id) catch { t => fail t.problem() }
         let .Some(s) = current.get_view(0) else { continue }
         if s.here || !matches_song(file, s, release) { continue }
+        // Try next rejects this copy for that recording, even when a different song brought it in.
+        if s.id != id && core.DownloadStore.music_attempts(.Song { id: s.id })?.any({ t => t.rules_out(o.prints, o.downloader, [], now) }) { continue }
         let folder = core.song_folder(s.artist, s.album_title, s.album_released)
         let to = arrtery.Place { root: "music", path: "$folder/${core.track_name(file.name, s.album_title)}" }
         if !core.Disk.duplicate(file.from, to, false)? && !core.Disk.same(file.from, to)? {
