@@ -9,15 +9,14 @@ import {
   Empty,
   ErrorNote,
   Field,
-  IconButton,
   Link,
   List,
   More,
   Muted,
   Row,
   Stack,
-  Text,
 } from '../design'
+import { ActionRow, Facts, FileName, Inspector, ItemHeading } from '../design/inspector'
 import { Ban, Download } from '../design/icons'
 import { date } from './media'
 
@@ -38,11 +37,14 @@ export function ReleaseActions({
       <>
         <ReviewButton
           label="Download release"
+          variant="row"
           icon={Download}
           detail="This replaces the current download. Earlier videos stay unless cleanup is enabled in Removed videos."
           run={download}
         />
-        <IconButton label="Block release" icon={Ban} onClick={() => show(true)} />
+        <ActionRow icon={Ban} onClick={() => show(true)}>
+          Block release
+        </ActionRow>
       </>
     )
   return (
@@ -106,30 +108,37 @@ export function Blocklist() {
               {pages
                 .flatMap((p) => p.blocks)
                 .map((b) => (
-                  <Stack key={b.id} gap="sm">
-                    <Link to="/title/$id" params={{ id: String(b.title) }}>
-                      {b.name}
-                    </Link>
-                    <Text strong>{b.release}</Text>
-                    <Text>{b.reason}</Text>
-                    <Muted>
-                      {[
-                        b.origin === 'owner'
-                          ? 'You'
-                          : b.origin === 'arrtery'
-                            ? 'arrtery'
-                            : b.origin + ' (exact name)',
-                        b.site,
-                        b.way,
-                        b.at ? date(b.at) : 'Date unknown',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Muted>
+                  <Inspector
+                    key={b.id}
+                    summary={
+                      <ItemHeading name={b.name} detail={<FileName name={b.release} />} status={b.reason} />
+                    }
+                  >
+                    <Facts
+                      items={[
+                        [
+                          'Title',
+                          <Link to="/title/$id" params={{ id: String(b.title) }}>
+                            {b.name}
+                          </Link>,
+                        ],
+                        [
+                          'Blocked by',
+                          b.origin === 'owner'
+                            ? 'You'
+                            : b.origin === 'arrtery'
+                              ? 'arrtery'
+                              : b.origin + ' (exact name)',
+                        ],
+                        !!b.site && ['Site', b.site],
+                        !!b.way && ['Method', b.way],
+                        ['Date', b.at ? date(b.at) : 'Date unknown'],
+                      ]}
+                    />
                     <Row>
                       <Unblock id={b.id} />
                     </Row>
-                  </Stack>
+                  </Inspector>
                 ))}
             </List>
             <More query={list} />

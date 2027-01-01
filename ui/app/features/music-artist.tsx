@@ -1,9 +1,23 @@
 import { useState } from 'react'
 import { sendWith, useAction, useWrite } from '../api/client'
 import type { Music, MusicArtist, MusicAlbum, MusicSong } from '../api/schema'
-import { Badge, Button, ErrorNote, Link, Meter, Modal, Muted, Notice, Row, Stack, Text } from '../design'
-import { Check, Plus } from '../design/icons'
-import { ArtistPanel, MusicLine } from '../design/music'
+import {
+  Badge,
+  Button,
+  Disclosure,
+  ErrorNote,
+  Link,
+  Meter,
+  Modal,
+  Muted,
+  Notice,
+  Row,
+  Stack,
+  Toggle,
+} from '../design'
+import { ActionRow, Actions, Facts, FileName, Inspector, ItemHeading } from '../design/inspector'
+import { CircleStop, Music as MusicIcon, Plus, RefreshCw } from '../design/icons'
+import { ArtistPanel } from '../design/music'
 import { AlbumTracks, songName, songLength, type AlbumChoice } from './music-tracks'
 import { count } from '../format'
 import { date, bytes } from './media'
@@ -11,53 +25,85 @@ import { ReviewButton } from './reviews'
 
 type MusicJob = Music['downloads'][number]
 
-export function MusicProgress({ job }: { job: MusicJob }) {
+function MusicMeter({ job }: { job: MusicJob }) {
+  if (!job.bytes) return null
+  return (
+    <>
+      <Meter label={job.name} value={job.got} max={job.bytes} />
+      <Muted>
+        {bytes(job.got)} of {bytes(job.bytes)}
+      </Muted>
+    </>
+  )
+}
+
+function DownloadActions({ job }: { job: MusicJob }) {
   const what = job.song ? 'song' : 'album'
   const cancel = useAction((then: 'stop' | 'next', prompt) =>
     sendWith(prompt, 'DELETE downloads/:id', undefined, { id: job.id, then }),
   )
+  if (job.closing) return null
   return (
-    <Stack gap="sm">
-      {job.bytes > 0 && <Meter label={job.name} value={job.got} max={job.bytes} />}
-      <Row spread>
-        <Text small>
-          {job.downloader} · {job.said}
-          {job.bytes > 0 && ' · ' + bytes(job.got) + ' of ' + bytes(job.bytes)}
-        </Text>
-        {!job.closing && (
-          <Row>
-            {job.question && <Link to="/questions">Answer question</Link>}
-            <ReviewButton
-              label="Try next release"
-              variant="link"
-              danger={false}
-              detail={'Stop this download and look for a different copy of the ' + what + '.'}
-              run={(prompt) => cancel.mutateAsync('next', prompt)}
-            />
-            <ReviewButton
-              label="Stop download"
-              variant="link"
-              detail={'Cancel this download and stop looking for the ' + what + '.'}
-              run={(prompt) => cancel.mutateAsync('stop', prompt)}
-            />
-          </Row>
-        )}
-      </Row>
-      <Muted>{job.name}</Muted>
-      <ErrorNote error={cancel.error} />
-    </Stack>
+    <Actions>
+      <ReviewButton
+        label="Try next release"
+        variant="row"
+        icon={RefreshCw}
+        danger={false}
+        disabled={cancel.isPending}
+        detail={'Stop this download and look for a different copy of the ' + what + '.'}
+        run={(prompt) => cancel.mutateAsync('next', prompt)}
+      />
+      <ReviewButton
+        label="Stop download"
+        variant="row"
+        icon={CircleStop}
+        disabled={cancel.isPending}
+        detail={'Cancel this download and stop looking for the ' + what + '.'}
+        run={(prompt) => cancel.mutateAsync('stop', prompt)}
+      />
+    </Actions>
   )
 }
 
-function albumDetails(b: MusicAlbum) {
+function DownloadQuestion({ job }: { job: MusicJob }) {
+  if (job.closing || !job.question) return null
+  return (
+    <Row>
+      <Link to="/questions" search={{ question: job.question }}>
+        Answer question
+      </Link>
+    </Row>
+  )
+}
+
+export function MusicProgress({ job }: { job: MusicJob }) {
+  return (
+    <>
+      <Inspector
+        summary={
+          <Stack as="span" gap="sm">
+            <ItemHeading name={job.name} status={job.said} />
+            <MusicMeter job={job} />
+          </Stack>
+        }
+      >
+        <Facts items={[['Downloader', job.downloader]]} />
+        <DownloadActions job={job} />
+      </Inspector>
+      <DownloadQuestion job={job} />
+    </>
+  )
+}
+
+function inventory(b: MusicAlbum) {
   const tracks = b.tracks || b.reported
-  const inventory = !tracks
+  return !tracks
     ? ''
     : b.individual === tracks
       ? count(tracks, 'individual song')
       : (b.expected > tracks ? tracks + ' of ' + b.expected + ' tracks' : count(tracks, 'track')) +
         (!b.tracks ? ' reported' : '')
-  return [b.kind, b.released || 'Date unknown', inventory]
 }
 
 function ReleaseLine({
@@ -78,7 +124,7 @@ function ReleaseLine({
   const reported = !song && item.reported > 0
   const scheduled = item.released > today
   const status = job ? (
-    <Badge tone="blue">Downloading</Badge>
+    <Badge tone="blue">{job.said || 'Downloading'}</Badge>
   ) : here ? (
     <Badge tone="success">On disk</Badge>
   ) : reported ? (
@@ -91,8 +137,8 @@ function ReleaseLine({
     <Badge>Not requested</Badge>
   )
   const info = song
-    ? ['Song', item.album_title || 'Singles', item.released.slice(0, 4), songLength(item.length_ms)]
-    : albumDetails(item)
+    ? ['Song', item.album_title || 'Singles', songLength(item.length_ms)]
+    : [item.kind, item.released.slice(0, 4)]
   const label = item.wanted
     ? song
       ? 'Stop tracking'
@@ -102,58 +148,64 @@ function ReleaseLine({
       : reported
         ? 'Request a copy'
         : 'Request'
+  const waiting = !job && item.wanted && !here && !reported
   return (
-    <MusicLine
-      title={title}
-      info={<Muted>{info.filter(Boolean).join(' · ')}</Muted>}
-      status={status}
-      actions={
-        <>
-          {tracks && (
-            <Button size="sm" variant="link" onClick={tracks} aria-label={'Tracks on ' + title}>
-              Tracks
-            </Button>
-          )}
-          {!job && (song || !here) && (
-            <>
-              {item.wanted && !here && item.due > 0 && (
-                <Button
-                  size="sm"
-                  variant="link"
-                  disabled={request.isPending}
-                  onClick={() => request.mutate({ wanted: true })}
+    <>
+      <Inspector
+        summary={
+          <Stack as="span" gap="sm">
+            <ItemHeading name={title} detail={info.filter(Boolean).join(' · ')} status={status} />
+            {job && <MusicMeter job={job} />}
+            {waiting && item.said && <Muted>{item.said}</Muted>}
+          </Stack>
+        }
+      >
+        <Facts
+          items={[
+            ['Released', item.released || 'Date unknown'],
+            !song && !!(item.tracks || item.reported) && ['On disk', inventory(item)],
+            waiting && item.due > 0 && ['Next search', date(item.due)],
+            job && ['Release', <FileName name={job.name} />],
+            job && ['Downloader', job.downloader],
+          ]}
+        />
+        {(tracks || (!job && (song || !here))) && (
+          <Actions>
+            {tracks && (
+              <ActionRow icon={MusicIcon} onClick={tracks} aria-label={'Tracks on ' + title}>
+                Choose songs
+              </ActionRow>
+            )}
+            {!job && (song || !here) && (
+              <>
+                {item.wanted && !here && item.due > 0 && (
+                  <ActionRow
+                    direct
+                    icon={RefreshCw}
+                    disabled={request.isPending}
+                    onClick={() => request.mutate({ wanted: true })}
+                  >
+                    Retry now
+                  </ActionRow>
+                )}
+                <ActionRow
+                  direct
+                  icon={item.wanted ? CircleStop : Plus}
+                  busy={request.isPending}
+                  onClick={() => request.mutate({ wanted: !item.wanted })}
+                  aria-label={(reported && !item.wanted ? 'Request another copy of' : label) + ' ' + title}
                 >
-                  Retry now
-                </Button>
-              )}
-              <Button
-                size="sm"
-                busy={request.isPending}
-                onClick={() => request.mutate({ wanted: !item.wanted })}
-                aria-label={(reported && !item.wanted ? 'Request another copy of' : label) + ' ' + title}
-              >
-                {label}
-              </Button>
-            </>
-          )}
-        </>
-      }
-    >
-      {job ? (
-        <MusicProgress job={job} />
-      ) : (
-        item.wanted &&
-        !here &&
-        !reported &&
-        item.said && (
-          <Muted>
-            {item.said}
-            {item.due > 0 && ' · Next search ' + date(item.due)}
-          </Muted>
-        )
-      )}
-      <ErrorNote error={request.error} />
-    </MusicLine>
+                  {label}
+                </ActionRow>
+              </>
+            )}
+          </Actions>
+        )}
+        {job && <DownloadActions job={job} />}
+        <ErrorNote error={request.error} />
+      </Inspector>
+      {job && <DownloadQuestion job={job} />}
+    </>
   )
 }
 
@@ -187,12 +239,10 @@ export function Artist({
       (b) => b.wanted && b.tracks === b.individual && !b.reported && b.released <= collection.today,
     ).length + songs.filter((s) => s.wanted && !s.here && s.released <= collection.today).length
   const summary = [
-    a.detail,
     songs.length ? count(songs.length, 'song') : '',
     albums.length ? count(albums.length, 'album') : '',
-    local ? local + ' on disk' : '',
     wanted ? wanted + ' wanted' : '',
-    a.refreshing ? 'Updating…' : '',
+    a.refreshing ? 'Updating…' : !expanded && a.following ? 'Following' : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -203,25 +253,6 @@ export function Artist({
         expanded={expanded}
         toggle={() => toggle(!expanded)}
         description={<Muted>{summary}</Muted>}
-        action={
-          a.mbid ? (
-            <Button
-              size="sm"
-              variant={a.following ? 'soft' : 'outline'}
-              busy={follow.isPending}
-              aria-pressed={a.following}
-              aria-label={(a.following ? 'Stop following ' : 'Follow ') + a.name}
-              onClick={() => follow.mutate({ follow: !a.following })}
-            >
-              {a.following ? <Check /> : <Plus />}
-              {a.following ? 'Following' : 'Follow'}
-            </Button>
-          ) : (
-            <Button size="sm" onClick={() => find(a.name)}>
-              Find artist
-            </Button>
-          )
-        }
       >
         {a.problem && <Notice>{a.problem}</Notice>}
         {!albums.length && !songs.length && (
@@ -253,23 +284,42 @@ export function Artist({
             </Button>
           </Row>
         )}
-        <Row spread>
-          <Muted>
-            {!a.mbid
-              ? 'From your music folder. Find this artist on MusicBrainz to follow new releases.'
-              : a.following
-                ? 'Following new studio albums and EPs.'
-                : 'Only songs and albums you request will be downloaded.'}
-          </Muted>
-          {a.mbid && (
-            <ReviewButton
-              variant="link"
-              label="Forget artist"
-              detail="Remove this artist’s song and album choices. Your files stay on disk."
-              run={(prompt) => remove.mutateAsync(undefined, prompt)}
+        <Disclosure title="Artist settings" value={a.following ? 'Following' : undefined}>
+          {a.detail && <Muted>{a.detail}</Muted>}
+          {(local > 0 || wanted > 0) && (
+            <Facts
+              items={[
+                ['On disk', local],
+                ['Wanted', wanted],
+              ]}
             />
           )}
-        </Row>
+          {a.mbid ? (
+            <>
+              <Toggle
+                label="Follow new albums"
+                checked={a.following}
+                disabled={follow.isPending}
+                hint="Request new studio albums and EPs as they come out."
+                onChange={(followArtist) => follow.mutate({ follow: followArtist })}
+              />
+              <ErrorNote error={follow.error} />
+              <ReviewButton
+                variant="link"
+                label="Forget artist"
+                detail="Remove this artist’s song and album choices. Your files stay on disk."
+                run={(prompt) => remove.mutateAsync(undefined, prompt)}
+              />
+            </>
+          ) : (
+            <Row>
+              <Button variant="link" onClick={() => find(a.name)}>
+                Find artist
+              </Button>
+              <Muted>Match this folder to MusicBrainz to follow new releases.</Muted>
+            </Row>
+          )}
+        </Disclosure>
       </ArtistPanel>
       <Modal
         title="Choose songs"
@@ -288,7 +338,6 @@ export function Artist({
           />
         )}
       </Modal>
-      <ErrorNote error={follow.error} />
     </>
   )
 }

@@ -1,3 +1,4 @@
+import { Facts } from '../design/inspector'
 import { count } from '../format'
 import type { Prompt } from '../api/review'
 import { ReviewButton } from './reviews'
@@ -12,6 +13,7 @@ import {
   Field,
   Muted,
   Notice,
+  Panel,
   Row,
   Section,
   Stack,
@@ -25,11 +27,13 @@ export function CleanupSettings() {
   return (
     <Data query={q}>
       {({ libraries }) => (
-        <Stack>
+        <Stack gap="lg">
           {only && <Notice>Turn off dry run to enable cleanup.</Notice>}
           {!libraries.length && <Notice>Choose a library folder first.</Notice>}
           {libraries.map((p) => (
-            <LibraryPlan key={p.root + p.path + p.revision} plan={p} only={!!only} />
+            <Panel key={p.root + p.path + p.revision}>
+              <LibraryPlan plan={p} only={!!only} />
+            </Panel>
           ))}
           <Disclosure title="How to restore a video">
             <Text>
@@ -92,16 +96,16 @@ function LibraryPlan({ plan: p, only }: { plan: CleanupPlan; only: boolean }) {
   return (
     <Section title={library}>
       <Stack>
-        <Muted>
-          {[
-            p.path + '/.arrtery-removed',
-            p.retained && count(p.retained, 'video'),
-            p.scheduled && p.scheduled + ' scheduled for deletion',
-            p.pending && p.pending + ' pending',
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </Muted>
+        <Muted>{p.path}/.arrtery-removed</Muted>
+        {(p.retained > 0 || p.scheduled > 0 || p.pending > 0) && (
+          <Facts
+            items={[
+              p.retained > 0 && ['In the bin', count(p.retained, 'video')],
+              p.scheduled > 0 && ['Scheduled for deletion', count(p.scheduled, 'video')],
+              p.pending > 0 && ['Pending', count(p.pending, 'video')],
+            ]}
+          />
+        )}
         {p.problem && <Notice>{p.problem}</Notice>}
         <Toggle
           label="Move replaced videos to bin"
@@ -119,52 +123,56 @@ function LibraryPlan({ plan: p, only }: { plan: CleanupPlan; only: boolean }) {
         {purge || invalid ? (
           periodField
         ) : (
-          <Disclosure title={'Retention period · ' + count(period, 'day')}>{periodField}</Disclosure>
+          <Disclosure title="Retention period" value={count(period, 'day')}>
+            {periodField}
+          </Disclosure>
         )}
         {changed && (p.scheduled > 0 || p.pending > 0) && (
           <Notice>Saving cancels pending moves and deletion dates. Binned videos stay.</Notice>
         )}
-        <Row>
-          {review ? (
-            <ReviewButton
-              label={action}
-              variant="primary"
-              disabled={invalid || only || save.isPending}
-              detail={[
-                'Library folder “' + p.path + '”.',
-                recycle
-                  ? 'Move replaced arrtery videos to .arrtery-removed.'
-                  : 'Keep earlier copies in the library.',
-                purge
-                  ? 'Permanently delete new bin entries after ' +
-                    days +
-                    (period === 1 ? ' day.' : ' days.') +
-                    ' This includes manual moves. Recover videos before then. Deletion cannot be undone.'
-                  : 'Keep binned videos indefinitely.',
-              ].join(' ')}
-              run={submit}
-            />
-          ) : (
-            <Button
-              variant={changed ? 'primary' : 'outline'}
-              disabled={!changed || invalid}
-              busy={save.isPending}
-              onClick={() =>
-                save.mutate({
-                  root: p.root,
-                  path: p.path,
-                  revision: p.revision,
-                  recycle,
-                  purge,
-                  days: period,
-                  reviewed: false,
-                })
-              }
-            >
-              {action}
-            </Button>
-          )}
-        </Row>
+        {changed && (
+          <Row>
+            {review ? (
+              <ReviewButton
+                label={action}
+                variant="primary"
+                disabled={invalid || only || save.isPending}
+                detail={[
+                  'Library folder “' + p.path + '”.',
+                  recycle
+                    ? 'Move replaced arrtery videos to .arrtery-removed.'
+                    : 'Keep earlier copies in the library.',
+                  purge
+                    ? 'Permanently delete new bin entries after ' +
+                      days +
+                      (period === 1 ? ' day.' : ' days.') +
+                      ' This includes manual moves. Recover videos before then. Deletion cannot be undone.'
+                    : 'Keep binned videos indefinitely.',
+                ].join(' ')}
+                run={submit}
+              />
+            ) : (
+              <Button
+                variant="primary"
+                disabled={invalid}
+                busy={save.isPending}
+                onClick={() =>
+                  save.mutate({
+                    root: p.root,
+                    path: p.path,
+                    revision: p.revision,
+                    recycle,
+                    purge,
+                    days: period,
+                    reviewed: false,
+                  })
+                }
+              >
+                {action}
+              </Button>
+            )}
+          </Row>
+        )}
         {!review && <ErrorNote error={save.error} />}
       </Stack>
     </Section>

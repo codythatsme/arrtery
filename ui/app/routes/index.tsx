@@ -27,7 +27,7 @@ import {
 } from '../design'
 import { Shelf } from '../design/layout'
 import { count, day, duration } from '../format'
-import { Cover, TitleLink, TitleRow, bytes } from '../features/media'
+import { Cover, TitleLink, TitleRow, bytes, PlaybackFacts } from '../features/media'
 import type { Playback } from '../api/schema'
 
 export const Route = createFileRoute('/')({ component: Home })
@@ -60,17 +60,7 @@ function Playing({ p }: { p: Playback }) {
                 {duration(p.at_ms / 60000)} / {duration(p.length_ms / 60000)}
               </Muted>
               <Modal title={p.title.title} trigger={<Button variant="link">Details</Button>}>
-                <Stack>
-                  <Text>{p.unit_title}</Text>
-                  <Text>
-                    {p.player} · {p.address} · {p.away ? 'Remote' : 'Local'}
-                  </Text>
-                  <Text>
-                    Video {p.video} · Audio {p.sound} · {p.kbps} kbps
-                  </Text>
-                  <Muted>{p.why}</Muted>
-                  {p.captions && <Text>Subtitles · {p.captions}</Text>}
-                </Stack>
+                <PlaybackFacts play={p} />
               </Modal>
             </Row>
           </Stack>
@@ -165,7 +155,7 @@ function Home() {
                   }
                 >
                   {n.playbacks.length ? (
-                    <Grid>
+                    <Grid kind="playing">
                       {n.playbacks.map((p) => (
                         <Playing p={p} key={p.id} />
                       ))}

@@ -61,68 +61,35 @@ export function ArtistPanel({
   description,
   expanded,
   toggle,
-  action,
   children,
 }: {
   name: string
   description: ReactNode
   expanded: boolean
   toggle: () => void
-  action: ReactNode
   children: ReactNode
 }) {
   const id = useId()
   return (
     <section className="artist-panel">
-      <div className="artist-top">
-        <button
-          className="artist-open"
-          aria-expanded={expanded}
-          aria-controls={id}
-          onClick={toggle}
-          type="button"
-        >
-          <Sleeve name={name} />
-          <span className="artist-name">
-            <strong>{name}</strong>
-            {description}
-          </span>
-          <ChevronRight aria-hidden />
-        </button>
-        {action}
-      </div>
+      <button
+        className="artist-open"
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={toggle}
+        type="button"
+      >
+        <Sleeve name={name} />
+        <span className="artist-name">
+          <strong>{name}</strong>
+          {description}
+        </span>
+        <ChevronRight aria-hidden />
+      </button>
       <div id={id} hidden={!expanded} className="artist-releases">
         {expanded && children}
       </div>
     </section>
-  )
-}
-
-export function MusicLine({
-  title,
-  info,
-  status,
-  actions,
-  children,
-}: {
-  title: string
-  info: ReactNode
-  status: ReactNode
-  actions?: ReactNode
-  children?: ReactNode
-}) {
-  return (
-    <div className="music-line">
-      <div className="music-main">
-        <div>
-          <strong>{title}</strong>
-          {info}
-        </div>
-        {status}
-        <div className="music-actions">{actions}</div>
-      </div>
-      {children}
-    </div>
   )
 }
 

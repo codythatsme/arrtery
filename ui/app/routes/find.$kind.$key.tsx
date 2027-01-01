@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useRead, useWrite } from '../api/client'
 import { Kind, type Asked, type FoundWhole, type Choice } from '../api/schema'
 import { Data, Page, Stack, Grid, Poster, Text, Form, Select, ChoiceBox, Empty, Panel } from '../design'
+import { Synopsis } from '../design/inspector'
 import { count, duration } from '../format'
 import { kindName, TitleLink } from '../features/media'
 import { OptionalQuality } from '../features/choices'
@@ -38,7 +39,7 @@ function Add({ d }: { d: FoundWhole }) {
       <Grid kind="detail">
         <Poster item={d} />
         <Stack>
-          <Text>{d.about}</Text>
+          <Synopsis text={d.about} />
           {d.id ? (
             <TitleLink item={{ ...d, id: d.id }}>Open in library</TitleLink>
           ) : (

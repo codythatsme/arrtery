@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { LidarrLibrary } from './music-import'
 import { useRead, useSettingsDraft } from '../api/client'
 import type { MusicSettings } from '../api/schema'
-import { Browse } from './preferences'
-import { Button, Data, Field, Form, Link, Muted, Row, Stack, Toggle } from '../design'
+import { FolderField } from './preferences'
+import { Button, Data, Disclosure, Form, Link, Muted, Row, Stack, Toggle } from '../design'
 
 export function MusicPreferences() {
   const q = useRead('music/settings')
@@ -33,30 +33,39 @@ function MusicForm({ settings }: { settings: MusicSettings }) {
       />
       {value.enabled && (
         <Stack>
-          <Muted>
-            Find artists, albums and songs with MusicBrainz. Follow an artist for new studio albums and EPs
-            from today, or choose individual songs and albums.
-          </Muted>
-          <Field
+          <FolderField
             label="Music folder"
             value={value.folder}
             placeholder="/media/music"
             onValue={(folder) => change({ folder })}
-            hint="Optional. Leave blank to track releases without downloading. Use a separate folder for music."
+            hint="Use a separate folder for music. Leave blank to track without downloading."
           />
-          <Row>
-            <Browse path={value.folder} onChoose={(folder) => change({ folder })} />
-            {settings.enabled && <Link to="/music">Open Music</Link>}
-            {settings.enabled && !dirty && <Button onClick={() => show(true)}>Import from Lidarr</Button>}
-          </Row>
-          <Muted>
-            Songs go in Artist / Album (Year), or Artist / Singles when the album is unknown. Changing folders
-            leaves existing audio in place. Requests use your{' '}
-            <Link to="/settings/$section" params={{ section: 'connections' }}>
-              search sites and downloaders
-            </Link>
-            .
-          </Muted>
+          {settings.folder && value.folder.trim() !== settings.folder && (
+            <Muted>Changing folders leaves existing audio in place.</Muted>
+          )}
+          {settings.enabled && (
+            <Row>
+              <Link to="/music">Open Music</Link>
+              {!dirty && (
+                <Button variant="link" onClick={() => show(true)}>
+                  Import from Lidarr
+                </Button>
+              )}
+            </Row>
+          )}
+          <Disclosure title="How music tracking works">
+            <Muted>
+              Choose songs and albums on MusicBrainz, or follow an artist for new studio albums and EPs.
+            </Muted>
+            <Muted>
+              Songs go in Artist / Album (Year), or Artist / Singles when the album is unknown. Requests use
+              your{' '}
+              <Link to="/settings/$section" params={{ section: 'connections' }}>
+                search sites and downloaders
+              </Link>
+              .
+            </Muted>
+          </Disclosure>
         </Stack>
       )}
     </Form>

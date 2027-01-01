@@ -24,7 +24,7 @@ function Preference() {
         </Button>
       }
     >
-      {section === 'connections' ? (
+      {section === 'connections' || section === 'cleanup' ? (
         <Screen />
       ) : (
         <Panel>

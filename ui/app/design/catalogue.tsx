@@ -60,7 +60,8 @@ import { Print, type Illustration } from './illustrations'
 import { EpisodeInspector, SeasonList, SeasonPanel } from './seasons'
 import { VideoInspector } from './video'
 import { Introduction } from './intro'
-import { SetupSteps, SetupCard, SetupList, SetupRow, SetupModes, SetupFacts } from './setup'
+import { SetupSteps, SetupCard, SetupList, SetupRow, SetupModes } from './setup'
+import { Facts } from './inspector'
 import './catalogue.css'
 
 const colors = [
@@ -688,9 +689,7 @@ function SetupExamples() {
           description="This example leaves your library unchanged."
           back={() => go('folders')}
         >
-          <SetupFacts
-            items={[['Library', answer], ['Folder', folder], !manual && ['Import from', provider]]}
-          />
+          <Facts items={[['Library', answer], ['Folder', folder], !manual && ['Import from', provider]]} />
         </SetupCard>
       )}
       <SetupSteps

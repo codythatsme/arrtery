@@ -1,7 +1,22 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type ReactElement } from 'react'
+import type { Decision } from '../api/review'
+import { useReview, ReviewContent } from './reviews'
 import type { Choice, Quality, UnitName } from '../api/schema'
-import { Select, Muted, Grid, Stack, ChoiceBox, Button, Modal, Form } from '../design'
+import {
+  Select,
+  Muted,
+  Grid,
+  Stack,
+  ChoiceBox,
+  Button,
+  Modal,
+  Form,
+  Disclosure,
+  Text,
+  InlineWarning,
+} from '../design'
 import { useRead } from '../api/client'
+import { ChoiceList } from '../design/inspector'
 import { ArrowRight } from '../design/icons'
 
 export const splitWords = (s: string) =>
@@ -32,7 +47,7 @@ export function QualityPicker({
   const size = choices?.find((c) => c.size === value.size && c.resolution === value.resolution)
   return (
     <Stack gap="sm">
-      <Grid kind="split">
+      <Grid kind="fields">
         <Select
           label={label ? label + ' resolution' : 'Resolution'}
           value={value.resolution}
@@ -79,62 +94,131 @@ export function OptionalQuality({
     </Stack>
   )
 }
-export function UnitsPicker({
-  items,
-  action,
-  onSave,
-  initial = [],
-  inline = false,
-  link = false,
-}: {
-  inline?: boolean
-  link?: boolean
-  items: UnitName[]
+type PickerOptions = {
+  items: (UnitName & { season?: number })[]
   action: string
-  onSave: (ids: number[]) => Promise<unknown>
+  onSave: (ids: number[], present: (decision: Decision) => void) => Promise<unknown>
   initial?: number[]
+  disabled?: boolean
+}
+
+export function UnitsPicker({
+  inline,
+  trigger,
+  children,
+  ...options
+}: PickerOptions & {
+  inline?: boolean
+  trigger?: ReactElement
+  children?: ReactNode
 }) {
-  const [open, set] = useState(false),
-    [chosen, select] = useState(initial),
-    [pending, wait] = useState(false),
-    [error, fail] = useState<Error | null>(null)
-  async function submit() {
-    wait(true)
-    try {
-      await onSave(chosen)
-      set(false)
-    } catch (e) {
-      if (e instanceof Error) fail(e)
-    } finally {
-      wait(false)
-    }
-  }
-  const form = (
-    <Form pending={pending} error={error} disabled={!chosen.length} action={action} submit={submit}>
-      {items.map((i) => (
-        <ChoiceBox
-          key={i.unit}
-          label={[i.label, i.title, i.here ? 'Available' : ''].filter(Boolean).join(' · ')}
-          checked={chosen.includes(i.unit)}
-          onChange={(on) => select(on ? [...chosen, i.unit] : chosen.filter((id) => id !== i.unit))}
-        />
-      ))}
-    </Form>
-  )
-  if (inline) return form
+  const [open, set] = useState(false)
+  if (inline) return <EpisodeChoices {...options} />
   return (
     <Modal
       open={open}
       onOpenChange={set}
       title="Select episodes"
       trigger={
-        <Button variant={link ? 'link' : 'outline'}>
-          {action}
-          {link && <ArrowRight aria-hidden />}
-        </Button>
+        trigger ?? (
+          <Button variant="link">
+            {options.action}
+            <ArrowRight aria-hidden />
+          </Button>
+        )
       }
     >
-      {form}
+      {children}
+      <EpisodeChoices {...options} done={() => set(false)} />
     </Modal>
+  )
+}
+
+function EpisodeChoices({
+  items,
+  initial = [],
+  action,
+  onSave,
+  disabled,
+  done,
+}: PickerOptions & { done?: () => void }) {
+  const [chosen, select] = useState(initial)
+  const [pending, wait] = useState(false)
+  const [error, fail] = useState<Error | null>(null)
+  const { decision, present, finish } = useReview()
+  const trigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (error?.name === 'AbortError' && !pending) trigger.current?.focus()
+  }, [error, pending])
+  async function submit() {
+    wait(true)
+    fail(null)
+    try {
+      await onSave(chosen, present)
+      done?.()
+    } catch (e) {
+      if (e instanceof Error) fail(e)
+    } finally {
+      wait(false)
+    }
+  }
+  const groups = new Map<number | undefined, typeof items>()
+  for (const item of items) {
+    const group = groups.get(item.season)
+    if (group) group.push(item)
+    else groups.set(item.season, [item])
+  }
+  return (
+    <Form
+      pending={pending}
+      error={error}
+      disabled={disabled || !chosen.length}
+      submitRef={trigger}
+      action={decision ? null : action}
+      submit={submit}
+    >
+      <Stack gap="none">
+        {[...groups].map(([season, units], index) => {
+          const choices = (
+            <ChoiceList key={season ?? 'ungrouped'}>
+              {units.map((i) => (
+                <ChoiceBox
+                  key={i.unit}
+                  label={
+                    <>
+                      <Stack as="span" gap="xs">
+                        <Text strong>{i.title || i.label}</Text>
+                        {i.title && <Muted>{i.label}</Muted>}
+                      </Stack>
+                      {i.here && <Muted>Available</Muted>}
+                    </>
+                  }
+                  disabled={pending || disabled}
+                  checked={chosen.includes(i.unit)}
+                  onChange={(on) => select(on ? [...chosen, i.unit] : chosen.filter((id) => id !== i.unit))}
+                />
+              ))}
+            </ChoiceList>
+          )
+          if (season == null) return choices
+          const selected = units.filter((u) => chosen.includes(u.unit)).length
+          return (
+            <Disclosure
+              key={season}
+              title={season ? 'Season ' + season : 'Specials'}
+              value={selected ? selected + ' selected' : undefined}
+              open={initial.length ? units.some((u) => initial.includes(u.unit)) : index === 0}
+            >
+              {choices}
+            </Disclosure>
+          )
+        })}
+      </Stack>
+      {decision && (
+        <InlineWarning {...decision.prompt}>
+          <ReviewContent decision={decision} inline finish={finish} />
+        </InlineWarning>
+      )}
+    </Form>
   )
 }
