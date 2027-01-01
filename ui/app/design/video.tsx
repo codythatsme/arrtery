@@ -11,7 +11,7 @@ import {
   MonitorPlay,
 } from 'lucide-react'
 import { Avatar, Disclosure, IconButton, Modal, Row, Stack } from './index'
-import { Actions, FileName, Inspector } from './inspector'
+import { Actions, FileName, InspectorItem } from './inspector'
 import './video.css'
 
 export function VideoChoice({
@@ -33,10 +33,10 @@ export function VideoChoice({
   )
   if (showName && !actions) return summary
   return (
-    <Inspector summary={summary}>
+    <InspectorItem summary={summary}>
       {!showName && <FileName name={name} />}
       {actions && <Actions>{actions}</Actions>}
-    </Inspector>
+    </InspectorItem>
   )
 }
 

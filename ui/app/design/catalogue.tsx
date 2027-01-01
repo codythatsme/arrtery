@@ -159,7 +159,7 @@ const symbols = [
   'watching',
   'activity',
   'requests',
-  'questions',
+  'review',
   'recognition',
   'health',
   'settings',

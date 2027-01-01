@@ -70,8 +70,8 @@ function DownloadQuestion({ job }: { job: MusicJob }) {
   if (job.closing || !job.question) return null
   return (
     <Row>
-      <Link to="/questions" search={{ question: job.question }}>
-        Answer question
+      <Link to="/review" search={{ question: job.question }}>
+        Review download
       </Link>
     </Row>
   )

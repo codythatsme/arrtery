@@ -2,7 +2,6 @@ export {
   Activity,
   ArrowLeft,
   ArrowRight,
-  ArrowRightLeft,
   Archive,
   Captions,
   CircleSlash,

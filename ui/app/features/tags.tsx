@@ -1,5 +1,5 @@
-import { Actions, ActionRow } from '../design/inspector'
-import { Tags as TagIcon, Trash2 } from '../design/icons'
+import { Actions, ActionRow, TitleValue } from '../design/inspector'
+import { Trash2 } from '../design/icons'
 import { ReviewButton } from './reviews'
 import { useState } from 'react'
 import { useDraft, useRead, useWrite } from '../api/client'
@@ -144,13 +144,11 @@ export function TitleTags({ title }: { title: TitleDetail }) {
       open={open}
       onOpenChange={show}
       trigger={
-        <ActionRow
-          icon={TagIcon}
+        <TitleValue
+          label="Tags"
           aria-label="Edit tags"
           value={tags.length > 2 ? tags.length + ' tags' : tags.join(', ') || 'None'}
-        >
-          Tags
-        </ActionRow>
+        />
       }
     >
       <TagChoices title={title} done={() => show(false)} />

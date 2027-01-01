@@ -25,17 +25,17 @@ import { FileVideo, Folder } from '../design/icons'
 import { count } from '../format'
 import { TitleLink } from '../features/media'
 import { UnitsPicker } from '../features/choices'
-export const Route = createFileRoute('/questions')({
-  component: Questions,
+export const Route = createFileRoute('/review')({
+  component: Review,
   validateSearch: (q: Record<string, unknown>): { question?: string } => ({
     question: typeof q.question === 'string' ? q.question : undefined,
   }),
 })
-function Questions() {
+function Review() {
   const q = useRead('questions')
   const { question } = Route.useSearch()
   return (
-    <Page narrow title="Questions">
+    <Page narrow title="Needs review">
       <Data query={q}>
         {(d) =>
           d.questions.length ? (
@@ -47,7 +47,7 @@ function Questions() {
                 ))}
             </Panel>
           ) : (
-            <Empty title="No unanswered questions" />
+            <Empty title="Nothing needs review" />
           )
         }
       </Data>

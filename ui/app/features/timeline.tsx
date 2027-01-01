@@ -407,7 +407,7 @@ function EventDetails({ event: e, related }: { event: HistoryEvent; related: Cha
         )}
         {e.action === 'question.raised' && (
           <Button size="sm" variant="ghost" asChild>
-            <Link to="/questions">Review questions</Link>
+            <Link to="/review">Review files and downloads</Link>
           </Button>
         )}
         {e.action === 'request.created' && e.outcome === 'pending' && (
