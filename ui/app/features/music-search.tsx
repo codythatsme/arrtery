@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { send, useAction, useRead } from '../api/client'
-import { Button, ErrorNote, Field, Form, Grow, List, Muted, Row, Select, Stack, Text } from '../design'
+import { ErrorNote, Field, Form, List, Muted, Select, Stack } from '../design'
+import { ActionRow, Actions, Facts, Inspector, ItemHeading } from '../design/inspector'
+import { Music, Plus } from '../design/icons'
 import { Sleeve } from '../design/music'
 import { AlbumTracks, howSongsWork, songLength, songName, SongStatus, type AlbumChoice } from './music-tracks'
 
@@ -65,13 +67,7 @@ export function MusicSearch({ initial, added }: { initial: string; added: (artis
             change(value)
           }}
         />
-        <Muted>
-          {kind === 'artist'
-            ? 'Follow for new albums and EPs from today, or add an artist to pick releases yourself.'
-            : kind === 'album'
-              ? 'Request the whole album or pick individual tracks.'
-              : howSongsWork}
-        </Muted>
+        {kind === 'song' && !matches && <Muted>{howSongsWork}</Muted>}
       </Form>
       <ErrorNote error={add.error} />
       {matches && (
@@ -80,94 +76,99 @@ export function MusicSearch({ initial, added }: { initial: string; added: (artis
             <Muted>No matches. Try another spelling.</Muted>
           )}
           {matches.artists.map((a) => (
-            <Row key={a.mbid} spread>
-              <Grow>
-                <Row nowrap>
-                  <Sleeve name={a.name} />
-                  <Stack gap="xs">
-                    <Text strong>{a.name}</Text>
-                    {a.detail && <Muted>{a.detail}</Muted>}
-                  </Stack>
-                </Row>
-              </Grow>
-              <Row>
-                <Button
-                  size="sm"
-                  disabled={add.isPending}
-                  onClick={() => add.mutate({ mbid: a.mbid, follow: false })}
-                >
-                  Add only
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
+            <Inspector
+              key={a.mbid}
+              open={matches.artists.length === 1}
+              summary={<ItemHeading art={<Sleeve name={a.name} />} name={a.name} detail={a.detail} />}
+            >
+              <Actions>
+                <ActionRow
+                  direct
+                  icon={Plus}
+                  aria-label="Follow"
+                  value="New albums and EPs"
                   disabled={add.isPending}
                   onClick={() => add.mutate({ mbid: a.mbid, follow: true })}
                 >
                   Follow
-                </Button>
-              </Row>
-            </Row>
+                </ActionRow>
+                <ActionRow
+                  direct
+                  icon={Music}
+                  aria-label="Add only"
+                  value="Choose releases yourself"
+                  disabled={add.isPending}
+                  onClick={() => add.mutate({ mbid: a.mbid, follow: false })}
+                >
+                  Add only
+                </ActionRow>
+              </Actions>
+            </Inspector>
           ))}
           {matches.albums.map(({ artist, album }) => (
-            <Row key={album.mbid} spread>
-              <Grow>
-                <Stack gap="xs">
-                  <Text strong>{album.title}</Text>
-                  <Muted>
-                    {[artist.name, album.kind, album.released.slice(0, 4)].filter(Boolean).join(' · ')}
-                  </Muted>
-                </Stack>
-              </Grow>
-              <Row>
-                <Button
-                  size="sm"
+            <Inspector
+              key={album.mbid}
+              open={matches.albums.length === 1}
+              summary={
+                <ItemHeading
+                  name={album.title}
+                  detail={[artist.name, album.kind, album.released.slice(0, 4)].filter(Boolean).join(' · ')}
+                />
+              }
+            >
+              <Actions>
+                <ActionRow
+                  icon={Music}
                   disabled={add.isPending}
                   aria-label={'Tracks on ' + album.title}
                   onClick={() => show({ mbid: album.mbid, title: album.title, artist: artist.name })}
                 >
-                  Tracks
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
+                  Choose songs
+                </ActionRow>
+                <ActionRow
+                  direct
+                  icon={Plus}
                   disabled={add.isPending}
                   onClick={() => add.mutate({ mbid: album.mbid })}
                 >
                   Request album
-                </Button>
-              </Row>
-            </Row>
+                </ActionRow>
+              </Actions>
+            </Inspector>
           ))}
           {matches.songs.map(({ artist, song, album }) => {
             const previous = matches.states.find((s) => s.mbid === song.mbid)
             return (
-              <Row key={song.mbid} spread>
-                <Grow>
-                  <Stack gap="xs">
-                    <Text strong>{songName(song)}</Text>
-                    <Muted>
-                      {[artist.name, album?.title, song.released.slice(0, 4), songLength(song.length_ms)]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Muted>
-                  </Stack>
-                </Grow>
-                <SongStatus song={previous} />
+              <Inspector
+                key={song.mbid}
+                open={matches.songs.length === 1}
+                summary={
+                  <ItemHeading
+                    name={songName(song)}
+                    detail={[artist.name, album?.title, songLength(song.length_ms)]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    status={(previous?.here || previous?.wanted) && <SongStatus song={previous} />}
+                  />
+                }
+              >
+                <Facts items={[['Released', song.released || 'Date unknown']]} />
                 {!previous?.wanted && (
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={add.isPending}
-                    aria-label={
-                      (previous?.here ? 'Track ' : 'Request ') + songName(song) + ' by ' + artist.name
-                    }
-                    onClick={() => add.mutate({ song: song.mbid })}
-                  >
-                    {previous?.here ? 'Track song' : 'Request song'}
-                  </Button>
+                  <Actions>
+                    <ActionRow
+                      direct
+                      icon={Plus}
+                      disabled={add.isPending}
+                      aria-label={
+                        (previous?.here ? 'Track ' : 'Request ') + songName(song) + ' by ' + artist.name
+                      }
+                      onClick={() => add.mutate({ song: song.mbid })}
+                    >
+                      {previous?.here ? 'Track song' : 'Request song'}
+                    </ActionRow>
+                  </Actions>
                 )}
-              </Row>
+              </Inspector>
             )
           })}
         </List>

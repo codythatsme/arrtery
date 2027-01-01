@@ -47,40 +47,42 @@ export function NotificationEvents({
   })
   return (
     <Stack gap="sm">
-      <Select
-        label="Event preset"
-        options={current ? presets : [['', 'Custom events'], ...presets]}
-        value={current?.[0] ?? ''}
-        onValue={change}
-      />
-      <Select
-        label="New requests"
-        value={requests.find((id) => selected.has(id)) ?? ''}
-        options={[
-          ['request.pending', 'Only those needing approval'],
-          ['request.created', 'All new requests'],
-          ['', 'Off'],
-        ]}
-        onValue={(v) => replace(requests, v)}
-      />
-      {groups.map(([group, prefixes]) => {
-        const choices = options.filter(
-          (o) => prefixes.some((p) => o.id.startsWith(p + '.')) && !requests.includes(o.id),
-        )
-        const count = choices.filter((o) => selected.has(o.id)).length
-        return (
-          <Disclosure key={group} title={count ? group + ' · ' + count + ' selected' : group}>
-            {choices.map((o) => (
-              <ChoiceBox
-                key={o.id}
-                label={o.label}
-                checked={selected.has(o.id)}
-                onChange={(on) => replace([o.id], on ? o.id : '')}
-              />
-            ))}
-          </Disclosure>
-        )
-      })}
+      <Disclosure title="Events" value={current?.[1] ?? selected.size + ' selected'}>
+        <Select
+          label="Event preset"
+          options={current ? presets : [['', 'Custom events'], ...presets]}
+          value={current?.[0] ?? ''}
+          onValue={change}
+        />
+        <Select
+          label="New requests"
+          value={requests.find((id) => selected.has(id)) ?? ''}
+          options={[
+            ['request.pending', 'Only those needing approval'],
+            ['request.created', 'All new requests'],
+            ['', 'Off'],
+          ]}
+          onValue={(v) => replace(requests, v)}
+        />
+        {groups.map(([group, prefixes]) => {
+          const choices = options.filter(
+            (o) => prefixes.some((p) => o.id.startsWith(p + '.')) && !requests.includes(o.id),
+          )
+          const count = choices.filter((o) => selected.has(o.id)).length
+          return (
+            <Disclosure key={group} title={group} value={count ? count + ' selected' : undefined}>
+              {choices.map((o) => (
+                <ChoiceBox
+                  key={o.id}
+                  label={o.label}
+                  checked={selected.has(o.id)}
+                  onChange={(on) => replace([o.id], on ? o.id : '')}
+                />
+              ))}
+            </Disclosure>
+          )
+        })}
+      </Disclosure>
       {!selected.size && <Notice>Choose at least one event.</Notice>}
       <Muted>Messages may include titles and requester names.</Muted>
     </Stack>

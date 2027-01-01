@@ -9,7 +9,6 @@ import {
   Button,
   Disclosure,
   Data,
-  Grid,
   Page,
   Panel,
   Poster,
@@ -27,6 +26,18 @@ import {
   List,
   Empty,
 } from '../design'
+import { ActionRow, Actions, Synopsis, TitleOverview } from '../design/inspector'
+import {
+  Activity,
+  ArrowLeft,
+  Captions,
+  MonitorPlay,
+  Search,
+  CircleStop,
+  Folder,
+  Trash2,
+  Archive,
+} from '../design/icons'
 import { count, duration, resolution } from '../format'
 import { bytes, kindName, StatusTag } from '../features/media'
 import { OptionalQuality, splitWords, languageName, sizeNames } from '../features/choices'
@@ -48,6 +59,16 @@ function Details({ t }: { t: TitleDetail }) {
   const monitoringAll =
     t.monitor === 'all' &&
     !t.seasons.some((s) => s.number !== 0 && s.units.some((u) => u.listed && !u.monitored))
+  const monitoring =
+    t.monitor === 'none'
+      ? 'Off'
+      : t.kind === 'film'
+        ? 'On'
+        : monitoringAll
+          ? 'All episodes'
+          : t.monitor === 'new'
+            ? 'New episodes'
+            : 'Selected episodes'
   const monitor = useWrite('POST titles/:id/monitor', { id })
   const only = useRead('state').data?.dry_run
   const plan = useRead('cleanup').data?.libraries.find((p) => p.root === (t.kind === 'film' ? 'films' : 'tv'))
@@ -69,87 +90,87 @@ function Details({ t }: { t: TitleDetail }) {
         .join(' · ')}
       actions={
         <Row>
-          <Button asChild>
-            <Link to="/activity" search={{ title: t.id }}>
-              View activity
+          <Button asChild variant="link">
+            <Link to="/library">
+              <ArrowLeft aria-hidden /> View library
             </Link>
           </Button>
-          <Button asChild>
-            <Link to="/library">View library</Link>
+          <Button asChild variant="link">
+            <Link to="/activity" search={{ title: t.id }}>
+              <Activity aria-hidden /> View activity
+            </Link>
           </Button>
         </Row>
       }
     >
-      <Grid kind="detail">
+      <TitleOverview>
         <Poster item={t} />
-        <Stack>
-          {t.kind === 'show' && (t.status === 'suspect' || t.status === 'here') && t.said ? (
-            t.status === 'suspect' ? (
-              <Notice>{t.said}</Notice>
-            ) : (
-              <Text strong>{t.said}</Text>
-            )
+        <Stack gap="sm">
+          {t.status === 'suspect' && t.said ? (
+            <Notice>{t.said}</Notice>
+          ) : t.kind === 'show' && t.said ? (
+            <Text strong>{t.said}</Text>
           ) : (
             <Row>
               <StatusTag status={t.status} />
               {t.said && <Muted>{t.said}</Muted>}
             </Row>
           )}
-          {t.about && <Text>{t.about}</Text>}
-          <TitleTags title={t} />
-          <Muted>
-            {resolution(t.quality.resolution)} · {sizeNames[t.quality.size]} ·{' '}
-            {t.languages.subtitles.length
-              ? t.languages.subtitles.map(languageName).join(', ') + ' subtitles'
-              : 'No subtitles'}
-          </Muted>
+          <Synopsis text={t.about} />
+          {!!t.asked_by.length && <Muted>Requested by {t.asked_by.join(', ')}</Muted>}
           {t.quality.hold && <Notice>{t.quality.hold}</Notice>}
           {!!t.quality.allowed.length && (
             <Text>Allowed resolutions · {t.quality.allowed.map(resolution).join(', ')}</Text>
           )}
-          {!!t.asked_by.length && <Text>Requested by {t.asked_by.join(', ')}</Text>}
-          <Text strong>
-            {t.monitor === 'none'
-              ? 'Monitoring off'
-              : t.kind === 'film'
-                ? 'Monitoring on'
-                : monitoringAll
-                  ? 'Monitoring all episodes'
-                  : t.monitor === 'new'
-                    ? 'Monitoring new episodes'
-                    : 'Monitoring selected episodes'}
-          </Text>
-          <Row>
-            {!monitoringAll && (
-              <Button
-                variant="primary"
-                busy={monitor.isPending}
-                onClick={() => monitor.mutate({ monitor: 'all' })}
-              >
-                {t.kind === 'film' ? 'Monitor film' : 'Monitor all episodes'}
-              </Button>
-            )}
-            {t.kind === 'show' && t.monitor !== 'new' && (
-              <Button onClick={() => monitor.mutate({ monitor: 'new' })}>Monitor new episodes</Button>
-            )}
-            {t.status === 'not_out' && t.kind === 'film' && (
-              <Button onClick={() => monitor.mutate({ monitor: 'all', early: true })}>
-                Search before release
-              </Button>
-            )}
-            {t.monitor !== 'none' && (
-              <ReviewButton
-                label="Stop monitoring"
-                danger={false}
-                detail={`Stop searching for “${t.title}”. Files stay in your library. Downloads in progress may still finish.`}
-                run={(prompt) => monitor.mutateAsync({ monitor: 'none' }, prompt)}
-              />
-            )}
-          </Row>
-          <ErrorNote error={monitor.error} />
-          <Preferences t={t} />
         </Stack>
-      </Grid>
+        <Actions>
+          <Disclosure title="Monitoring" icon={Search} value={monitoring}>
+            <Actions>
+              {!monitoringAll && (
+                <ActionRow
+                  direct
+                  disabled={monitor.isPending}
+                  onClick={() => monitor.mutate({ monitor: 'all' })}
+                >
+                  {t.kind === 'film' ? 'Monitor film' : 'Monitor all episodes'}
+                </ActionRow>
+              )}
+              {t.kind === 'show' && t.monitor !== 'new' && (
+                <ActionRow
+                  direct
+                  disabled={monitor.isPending}
+                  onClick={() => monitor.mutate({ monitor: 'new' })}
+                >
+                  Monitor new episodes
+                </ActionRow>
+              )}
+              {t.status === 'not_out' && t.kind === 'film' && (
+                <ActionRow
+                  direct
+                  disabled={monitor.isPending}
+                  onClick={() => monitor.mutate({ monitor: 'all', early: true })}
+                >
+                  Search before release
+                </ActionRow>
+              )}
+              {t.monitor !== 'none' && (
+                <ReviewButton
+                  label="Stop monitoring"
+                  variant="row"
+                  disabled={monitor.isPending}
+                  icon={CircleStop}
+                  danger={false}
+                  detail={`Stop searching for “${t.title}”. Files stay in your library. Downloads in progress may still finish.`}
+                  run={(prompt) => monitor.mutateAsync({ monitor: 'none' }, prompt)}
+                />
+              )}
+            </Actions>
+          </Disclosure>
+          <ErrorNote error={monitor.directError} />
+          <Preferences t={t} />
+          <TitleTags title={t} />
+        </Actions>
+      </TitleOverview>
       <Matches t={t} />
       {t.unit && (
         <Panel>
@@ -164,11 +185,13 @@ function Details({ t }: { t: TitleDetail }) {
           <List>
             {t.folders.map((f) => (
               <Row key={f.path} spread>
-                <Muted>
-                  {f.path} · {count(f.videos, 'video')}
-                </Muted>
+                <Stack gap="xs">
+                  <Text>{f.path}</Text>
+                  <Muted>{count(f.videos, 'video')}</Muted>
+                </Stack>
                 <ReviewButton
                   label="Change match"
+                  variant="link"
                   danger={false}
                   detail="Remove this folder from the title and choose the correct match in Recognition."
                   run={(prompt) => unmatch.mutateAsync({ path: f.path }, prompt)}
@@ -180,15 +203,17 @@ function Details({ t }: { t: TitleDetail }) {
       )}
       <Disclosure title="Remove title">
         {only && <Muted>Dry run keeps videos on disk. Turn it off to move or delete them.</Muted>}
-        <Row>
+        <Actions>
           <ReviewButton
-            variant="outline"
+            variant="row"
+            icon={Folder}
             label="Remove from library"
             detail={`Remove “${t.title}” from your library and stop monitoring it. Keep its files on disk.`}
             run={(prompt) => remove.mutateAsync('keep', prompt)}
           />
           <ReviewButton
-            variant="outline"
+            variant="row"
+            icon={Archive}
             label="Move videos to bin"
             key={plan && plan.path + plan.revision}
             disabled={!!only || !plan}
@@ -205,12 +230,14 @@ function Details({ t }: { t: TitleDetail }) {
             run={(prompt) => remove.mutateAsync('bin', prompt)}
           />
           <ReviewButton
+            variant="row"
+            icon={Trash2}
             label="Delete videos permanently"
             disabled={!!only}
             detail={`Remove “${t.title}” from your library and permanently delete its videos, including scanned copies. This skips the bin and can’t be undone. Separate subtitle files stay in place.`}
             run={(prompt) => remove.mutateAsync('delete', prompt)}
           />
-        </Row>
+        </Actions>
       </Disclosure>
     </Page>
   )
@@ -218,20 +245,42 @@ function Details({ t }: { t: TitleDetail }) {
 function Preferences({ t }: { t: TitleDetail }) {
   const [open, show] = useState(false),
     [subs, showSubs] = useState(false)
+  const languages = t.languages.subtitles.map(languageName)
+  const summary =
+    languages.length > 2
+      ? languages[0] + ' + ' + (languages.length - 1) + ' more'
+      : languages.join(', ') || 'None'
   return (
-    <Row>
-      <Modal title="Video quality" open={open} onOpenChange={show} trigger={<Button>Change quality</Button>}>
+    <>
+      <Modal
+        title="Video quality"
+        open={open}
+        onOpenChange={show}
+        trigger={
+          <ActionRow
+            aria-label="Change quality"
+            icon={MonitorPlay}
+            value={resolution(t.quality.resolution) + ' · ' + sizeNames[t.quality.size]}
+          >
+            Quality
+          </ActionRow>
+        }
+      >
         <EditQuality t={t} done={() => show(false)} />
       </Modal>
       <Modal
         title="Subtitle languages"
         open={subs}
         onOpenChange={showSubs}
-        trigger={<Button>Change languages</Button>}
+        trigger={
+          <ActionRow aria-label="Change subtitle languages" icon={Captions} value={summary}>
+            Subtitles
+          </ActionRow>
+        }
       >
         <EditLanguages t={t} done={() => showSubs(false)} />
       </Modal>
-    </Row>
+    </>
   )
 }
 

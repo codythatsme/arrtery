@@ -113,12 +113,13 @@ export function Alternative() {
   )
 }
 export function Row({
+  as: Element = 'div',
   children,
   spread,
   nowrap,
   top,
-}: Content & { spread?: boolean; nowrap?: boolean; top?: boolean }) {
-  return <div className={clsx('row', { spread, nowrap, top })}>{children}</div>
+}: Content & { as?: 'span' | 'div'; spread?: boolean; nowrap?: boolean; top?: boolean }) {
+  return <Element className={clsx('row', { spread, nowrap, top })}>{children}</Element>
 }
 export function Grow({ children }: Content) {
   return <div className="grow">{children}</div>
@@ -127,7 +128,17 @@ export function Grid({
   children,
   kind = 'pair',
 }: Content & {
-  kind?: 'pair' | 'posters' | 'tiles' | 'summary' | 'detail' | 'settings' | 'split'
+  kind?:
+    | 'pair'
+    | 'posters'
+    | 'tiles'
+    | 'summary'
+    | 'detail'
+    | 'settings'
+    | 'split'
+    | 'fields'
+    | 'field-action'
+    | 'playing'
 }) {
   return <div className={'grid ' + kind}>{children}</div>
 }
@@ -390,7 +401,7 @@ export function ChoiceBox({
   onChange,
   disabled,
 }: {
-  label: string
+  label: ReactNode
   checked: boolean
   onChange: (v: boolean) => void
   disabled?: boolean
@@ -410,17 +421,21 @@ export function ChoiceBox({
 export function Form({
   children,
   submit,
+  submitRef,
   pending,
   error,
   action = 'Save changes',
+  variant = 'primary',
   disabled,
   saved,
   discard,
 }: Content & {
   submit: () => void
+  submitRef?: ComponentProps<'button'>['ref']
   pending?: boolean
   error?: Error | null
-  action?: string
+  action?: string | null
+  variant?: 'primary' | 'outline'
   disabled?: boolean
   saved?: boolean
   discard?: () => void
@@ -429,7 +444,9 @@ export function Form({
     <form
       onSubmit={(e) => {
         e.preventDefault()
-        if (!pending && !disabled && !discard) submit()
+        // A form inside a dialog can share a React ancestor with the page form.
+        e.stopPropagation()
+        if (action && !pending && !disabled && !discard) submit()
       }}
     >
       <Stack>
@@ -448,17 +465,25 @@ export function Form({
         ) : (
           <ErrorNote error={error ?? null} />
         )}
-        <Row>
-          <Button type="submit" variant="primary" busy={pending} disabled={disabled || !!discard}>
-            {action}
-          </Button>
-          {saved && (
-            <Badge tone="success">
-              <Check />
-              Saved
-            </Badge>
-          )}
-        </Row>
+        {action && (
+          <Row>
+            <Button
+              ref={submitRef}
+              type="submit"
+              variant={variant}
+              busy={pending}
+              disabled={disabled || !!discard}
+            >
+              {action}
+            </Button>
+            {saved && (
+              <Badge tone="success">
+                <Check />
+                Saved
+              </Badge>
+            )}
+          </Row>
+        )}
       </Stack>
     </form>
   )
@@ -621,7 +646,7 @@ export function TabSet({
   onChange?: (value: string) => void
 }) {
   return (
-    <Tabs.Root value={value} onValueChange={onChange} defaultValue={items[0]?.[0]}>
+    <Tabs.Root className="tab-set" value={value} onValueChange={onChange} defaultValue={items[0]?.[0]}>
       <Tabs.List className="tabs">
         {items.map(([label]) => (
           <Tabs.Trigger key={label} value={label}>

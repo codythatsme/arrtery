@@ -2,7 +2,7 @@ import { ReviewButton, ReviewContent, useReview } from './reviews'
 import { useRef, useState } from 'react'
 import { ReleaseActions, Unblock } from './blocklist'
 import { useRead, useWrite } from '../api/client'
-import { day, resolution } from '../format'
+import { count, day, resolution } from '../format'
 import type { Unit, Season, TitleDetail, Track, Verdict } from '../api/schema'
 import {
   Row,
@@ -12,7 +12,6 @@ import {
   Muted,
   Panel,
   Button,
-  Section,
   Data,
   Select,
   List,
@@ -24,10 +23,13 @@ import {
   Notice,
   Badge,
 } from '../design'
+import { Actions, ActionRow, FileName, Inspector, ItemHeading } from '../design/inspector'
 import { EpisodeInspector, SeasonList, SeasonPanel } from '../design/seasons'
 import { VideoChoice, VideoInspector } from '../design/video'
 import {
+  Trash2,
   CircleCheck,
+  CircleSlash,
   CalendarDays,
   Search,
   Download,
@@ -44,7 +46,8 @@ export function names(t: TitleDetail) {
   return t.seasons.flatMap((s) =>
     s.units.map((u) => ({
       unit: u.id,
-      label: u.episode == null ? 'Extra' : 'Season ' + s.number + ', episode ' + u.episode,
+      season: s.number,
+      label: u.episode == null ? 'Extra' : 'Episode ' + u.episode,
       title: u.title,
       here: u.status === 'here',
     })),
@@ -84,6 +87,8 @@ function Offers({ id }: { id: number }) {
               {visible.map((o) => (
                 <VideoChoice
                   key={o.id}
+                  name={o.name}
+                  showName={!!term && o.name.toLowerCase().includes(term)}
                   actions={
                     o.verdict !== 'here' &&
                     o.verdict !== 'coming' &&
@@ -98,8 +103,8 @@ function Offers({ id }: { id: number }) {
                     ))
                   }
                 >
-                  <Row>
-                    <Text strong>{resolution(o.resolution)}</Text>
+                  <Row as="span">
+                    <Text strong>{resolution(o.resolution ?? 'unknown')}</Text>
                     <Muted>{bytes(o.bytes)}</Muted>
                     {o.verdict !== 'fine' && (
                       <Badge tone={o.verdict === 'no' || o.block ? 'warning' : 'muted'}>
@@ -107,7 +112,6 @@ function Offers({ id }: { id: number }) {
                       </Badge>
                     )}
                   </Row>
-                  <Text>{o.name}</Text>
                   <Muted>{[o.source, o.way].filter(Boolean).join(' · ')}</Muted>
                   {o.verdict !== 'coming' && o.verdict !== 'here' && o.said && <Muted>{o.said}</Muted>}
                 </VideoChoice>
@@ -162,7 +166,7 @@ function Subtitles({ id }: { id: number }) {
               Search again
             </Button>
           </Row>
-          <ErrorNote error={take.error} />
+          <ErrorNote error={take.directError} />
           {d.looking && <Muted>Searching for subtitles…</Muted>}
           {d.problem && <Notice>{d.problem.said}</Notice>}
           {take.isSuccess && <Notice tone="success">Subtitles requested.</Notice>}
@@ -171,9 +175,11 @@ function Subtitles({ id }: { id: number }) {
             {d.found.map((x) => (
               <VideoChoice
                 key={x.id}
+                name={x.name}
                 actions={
                   x.verdict !== 'here' && (
                     <ReviewButton
+                      variant="row"
                       label="Use subtitles"
                       icon={Download}
                       danger={false}
@@ -185,17 +191,15 @@ function Subtitles({ id }: { id: number }) {
                   )
                 }
               >
-                <Text strong>{x.name}</Text>
-                <Muted>
-                  {x.source} · {x.said}
-                </Muted>
-                {x.verdict !== 'fine' && (
-                  <Row>
+                <Text strong>{x.said || x.source}</Text>
+                <Row as="span">
+                  {x.said && <Muted>{x.source}</Muted>}
+                  {x.verdict !== 'fine' && (
                     <Badge tone={x.verdict === 'no' ? 'warning' : 'muted'}>
                       {x.verdict === 'here' ? 'In use' : verdicts[x.verdict]}
                     </Badge>
-                  </Row>
-                )}
+                  )}
+                </Row>
               </VideoChoice>
             ))}
           </List>
@@ -352,10 +356,9 @@ export function Video({ t, u }: { t: TitleDetail; u: Unit }) {
           subtitles: trackNames(subtitles),
           assignment: show && (
             <UnitsPicker
-              link
               action="Change episode"
               items={names(t)}
-              onSave={(units) => match.mutateAsync({ name: file.path, units })}
+              onSave={(units, present) => match.mutateAsync({ name: file.path, units }, present)}
             />
           ),
         }
@@ -423,7 +426,7 @@ function SavedSubtitles({ track }: { track: Track }) {
         <Muted>From arrtery</Muted>
       </Stack>
       <ReviewButton
-        variant="link"
+        icon={Trash2}
         label="Remove subtitles"
         detail="Delete this track and look for a different one. This cannot be undone."
         run={(prompt) => wrong.mutateAsync({ do: 'wrong' }, prompt)}
@@ -434,55 +437,86 @@ function SavedSubtitles({ track }: { track: Track }) {
 
 export function Matches({ t }: { t: TitleDetail }) {
   const match = useWrite('POST titles/:id/match', { id: t.id })
-  return t.unsure.map((group, i) => (
-    <Panel key={i}>
-      <Section title={group.season ? 'Match season ' + group.season + ' episodes' : 'Match episodes'}>
-        <Notice>{group.said}</Notice>
-        {group.videos.every((v) => v.likely.length) && (
-          <Row>
-            <Button
-              busy={match.isPending}
-              onClick={() =>
-                match.mutate({
-                  all: group.videos.map((v) => ({ name: v.name, units: v.likely.map((u) => u.unit) })),
-                })
-              }
-            >
-              Accept all suggested matches
-            </Button>
-          </Row>
-        )}
-        <ErrorNote error={match.error} />
-        <List>
-          {group.videos.map((v) => (
-            <Stack key={v.name}>
-              <Text strong>{v.name}</Text>
-              {v.said !== group.said && <Muted>{v.said}</Muted>}
-              {v.likely.length > 0 && (
-                <Text>Suggested · {v.likely.map((l) => l.label + ' ' + (l.title ?? '')).join(', ')}</Text>
-              )}
-              <Row>
-                <UnitsPicker
-                  action="Match episodes"
-                  initial={v.likely.map((l) => l.unit)}
-                  items={names(t)}
-                  onSave={(units) => match.mutateAsync({ name: v.name, units })}
-                />
-                {v.name.includes('/') && (
-                  <Button onClick={() => match.mutate({ name: v.name, unlisted: true })}>
-                    Mark unlisted
-                  </Button>
-                )}
-                <ReviewButton
-                  label="Ignore video"
-                  detail="This video will no longer be matched."
-                  run={(prompt) => match.mutateAsync({ name: v.name, never: true }, prompt)}
-                />
-              </Row>
-            </Stack>
-          ))}
-        </List>
-      </Section>
+  if (!t.unsure.length) return null
+  const episodes = names(t)
+  return (
+    <Panel>
+      {t.unsure.map((group) => (
+        <Inspector
+          key={group.season ?? group.videos[0]?.name ?? group.said}
+          summary={
+            <ItemHeading
+              name={group.season ? 'Match season ' + group.season + ' episodes' : 'Match episodes'}
+              detail={group.said}
+              status={count(group.videos.length, 'video')}
+            />
+          }
+        >
+          {group.videos.every((v) => v.likely.length) && (
+            <Row>
+              <Button
+                busy={match.isPending}
+                onClick={() =>
+                  match.mutate({
+                    all: group.videos.map((v) => ({ name: v.name, units: v.likely.map((u) => u.unit) })),
+                  })
+                }
+              >
+                Accept all suggested matches
+              </Button>
+            </Row>
+          )}
+          <Actions>
+            {group.videos.map((v) => (
+              <UnitsPicker
+                key={v.name}
+                action="Match episodes"
+                initial={v.likely.map((l) => l.unit)}
+                items={episodes}
+                disabled={match.isPending}
+                onSave={(units, present) => match.mutateAsync({ name: v.name, units }, present)}
+                trigger={
+                  <ActionRow disabled={match.isPending} onClick={() => match.reset()}>
+                    <Stack as="span" gap="xs">
+                      <FileName name={v.name.split(/[/\\]/).at(-1)!} />
+                      {v.said && v.said !== group.said && <Muted>{v.said}</Muted>}
+                      {v.likely.map((l) => (
+                        <Muted key={l.unit}>
+                          Suggested · {l.label} {l.title}
+                        </Muted>
+                      ))}
+                    </Stack>
+                  </ActionRow>
+                }
+              >
+                <FileName name={v.name} />
+                <ErrorNote error={match.directError} />
+                <Disclosure title="File options">
+                  <Actions>
+                    {v.name.includes('/') && (
+                      <ActionRow
+                        disabled={match.isPending}
+                        onClick={() => match.mutate({ name: v.name, unlisted: true })}
+                      >
+                        Mark unlisted
+                      </ActionRow>
+                    )}
+                    <ReviewButton
+                      icon={CircleSlash}
+                      variant="row"
+                      label="Ignore video"
+                      disabled={match.isPending}
+                      detail="This video will no longer be matched."
+                      run={(prompt) => match.mutateAsync({ name: v.name, never: true }, prompt)}
+                    />
+                  </Actions>
+                </Disclosure>
+              </UnitsPicker>
+            ))}
+          </Actions>
+        </Inspector>
+      ))}
+      <ErrorNote error={match.directError} />
     </Panel>
-  ))
+  )
 }

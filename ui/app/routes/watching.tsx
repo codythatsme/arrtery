@@ -16,13 +16,12 @@ import {
   Poster,
   Stack,
   More,
-  Grow,
-  Disclosure,
   Empty,
   Button,
 } from '../design'
 import { count, day, duration } from '../format'
-import { TitleLink, date } from '../features/media'
+import { ItemHeading, Inspector } from '../design/inspector'
+import { PlaybackFacts, date } from '../features/media'
 export const Route = createFileRoute('/watching')({ component: Watching })
 function Watching() {
   const people = useRead('people')
@@ -111,28 +110,28 @@ function Watching() {
                 {pages
                   .flatMap((p) => p.plays)
                   .map((p) => (
-                    <Row key={p.id} nowrap>
-                      <Poster item={p.title} size="sm" />
-                      <Grow>
-                        <Stack gap="xs">
-                          <TitleLink item={p.title} />
-                          {(p.label || p.unit_title) && (
-                            <Muted>{[p.label, p.unit_title].filter(Boolean).join(' · ')}</Muted>
-                          )}
-                          <Disclosure title={p.who.name + ' · ' + date(p.began)}>
-                            <Text>
-                              {p.player} · {p.video} {p.why}
-                            </Text>
-                            <Muted>
-                              {p.address} {p.captions}
-                            </Muted>
-                          </Disclosure>
-                        </Stack>
-                      </Grow>
-                      <Muted>
-                        {duration(p.watched_ms / 60000)} {p.finished ? '· Finished' : ''}
-                      </Muted>
-                    </Row>
+                    <Inspector
+                      key={p.id}
+                      summary={
+                        <ItemHeading
+                          art={<Poster item={p.title} size="sm" />}
+                          name={p.title.title}
+                          detail={
+                            <Stack as="span" gap="xs">
+                              {(p.label || p.unit_title) && (
+                                <Text>{[p.label, p.unit_title].filter(Boolean).join(' · ')}</Text>
+                              )}
+                              <Text>
+                                {p.who.name} · {date(p.began)}
+                              </Text>
+                            </Stack>
+                          }
+                          status={duration(p.watched_ms / 60000) + (p.finished ? ' · Finished' : '')}
+                        />
+                      }
+                    >
+                      <PlaybackFacts play={p} />
+                    </Inspector>
                   ))}
               </List>
               <More query={history} />

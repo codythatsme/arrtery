@@ -16,10 +16,11 @@ import {
   Text,
   Disclosure,
 } from '../design'
-import { SetupCard, SetupList, SetupFacts } from '../design/setup'
+import { SetupCard, SetupList } from '../design/setup'
+import { Facts, FileName } from '../design/inspector'
 import { count, resolution } from '../format'
 import { date } from './media'
-import { Browse } from './preferences'
+import { FolderField } from './preferences'
 import { Examples } from './naming'
 import { poll, type ImportSession } from './import-session'
 import {
@@ -265,7 +266,7 @@ export function ImportSummary({ plan, edit }: { plan: ImportPlan; edit?: () => v
           )
         }
       >
-        <SetupFacts
+        <Facts
           items={[
             !!c.root && [
               app === 'lidarr' ? 'Artists' : app === 'sonarr' ? 'TV shows' : 'Films',
@@ -286,10 +287,10 @@ export function ImportSummary({ plan, edit }: { plan: ImportPlan; edit?: () => v
                 'Monitoring',
                 app === 'lidarr'
                   ? c.upcoming
-                    ? count(following, 'artist') + ' · New albums'
+                    ? 'New albums for ' + count(following, 'artist')
                     : 'Upcoming albums off'
                   : following
-                    ? count(following, 'title') + ' · Upcoming releases'
+                    ? 'Upcoming releases for ' + count(following, 'title')
                     : 'Upcoming releases off',
               ],
             !!c.root &&
@@ -327,7 +328,7 @@ export function ImportSummary({ plan, edit }: { plan: ImportPlan; edit?: () => v
       </Section>
       <Section title="Not importing">
         <Stack gap="sm">
-          {!!notImported.length && <Muted>{notImported.join(' · ')}</Muted>}
+          {!!notImported.length && <Muted>{notImported.join(', ')}</Muted>}
           {skippedTags > 0 && <Muted>Some tags on {count(skippedTags, 'title')} are unavailable.</Muted>}
           {held > 0 && !plan.reviewed && <Muted>Review unmatched rules in Quality before you finish.</Muted>}
           <SetupList>
@@ -458,7 +459,7 @@ function ImportPreviewCard({
               />
               {c.root && (
                 <>
-                  <Field
+                  <FolderField
                     label="Local folder"
                     value={c.local}
                     onValue={(local) => set({ local })}
@@ -468,9 +469,6 @@ function ImportPreviewCard({
                         : 'Use the path as it appears on the arrtery server.'
                     }
                   />
-                  <Row>
-                    <Browse path={c.local} onChoose={(local) => set({ local })} />
-                  </Row>
                   <Toggle
                     label="Import monitoring"
                     checked={c.tracking}
@@ -572,11 +570,14 @@ function ImportPreviewCard({
                           {date(p.history.first)} to {date(p.history.last)}
                         </Muted>
                       )}
-                      <Muted>
-                        {count(p.history.failures, 'failed download')} · {p.history.skipped} unsupported or
-                        invalid · {count(p.history.duplicates, 'duplicate')} · {p.history.older} beyond the
-                        limit
-                      </Muted>
+                      <Facts
+                        items={[
+                          ['Failed downloads', p.history.failures],
+                          ['Invalid or unsupported', p.history.skipped],
+                          ['Duplicates', p.history.duplicates],
+                          ['Beyond the limit', p.history.older],
+                        ]}
+                      />
                       <Muted>
                         Only new events are added. They link to matching titles without starting downloads or
                         sending alerts.
@@ -630,7 +631,12 @@ function ImportLinks({ plan, change }: PlanProps) {
         return (
           <Stack key={index} gap="sm">
             <ChoiceBox
-              label={l.name + ' · ' + l.address}
+              label={
+                <Stack as="span" gap="xs">
+                  <Text strong>{l.name}</Text>
+                  <Muted>{l.address}</Muted>
+                </Stack>
+              }
               checked={!!link}
               onChange={(on) =>
                 set({
@@ -642,7 +648,9 @@ function ImportLinks({ plan, change }: PlanProps) {
             />
             {link && (
               <>
-                {(l.user || l.category) && <Muted>{[l.user, l.category].filter(Boolean).join(' · ')}</Muted>}
+                {(l.user || l.category) && (
+                  <Facts items={[!!l.user && ['User', l.user], !!l.category && ['Category', l.category]]} />
+                )}
                 {app !== 'prowlarr' && (
                   <>
                     <Field
@@ -699,21 +707,32 @@ function NotificationChoices({ plan, change }: PlanProps) {
             return (
               <Stack key={index} gap="sm">
                 <ChoiceBox
-                  label={item.name + ' · ' + item.service}
+                  label={
+                    <Stack as="span" gap="xs">
+                      <Text strong>{item.name}</Text>
+                      <Muted>{item.service}</Muted>
+                    </Stack>
+                  }
                   checked={selected.includes(index)}
                   onChange={(on) =>
                     set({ notifications: on ? [...selected, index] : selected.filter((n) => n !== index) })
                   }
                 />
                 {selected.includes(index) && (
-                  <>
-                    <Text>All folders · {item.events.join(' · ')}</Text>
-                    <Muted>
-                      {item.origin ||
-                        (item.needs_key ? 'Enter address and key after setup' : 'Enter address after setup')}
-                    </Muted>
-                    {!!item.skipped.length && <Muted>Skipped · {item.skipped.join(', ')}</Muted>}
-                  </>
+                  <Facts
+                    items={[
+                      ['Scope', 'All folders'],
+                      ['Events', item.events.join(', ')],
+                      [
+                        'Destination',
+                        item.origin ||
+                          (item.needs_key
+                            ? 'Enter address and key after setup'
+                            : 'Enter address after setup'),
+                      ],
+                      !!item.skipped.length && ['Skipped', item.skipped.join(', ')],
+                    ]}
+                  />
                 )}
               </Stack>
             )
@@ -746,7 +765,9 @@ export function QualityRules({ plan, change }: PlanProps) {
               <Stack key={key} gap="sm">
                 <Disclosure title={first.profile || 'Unknown profile'} value={count(group.length, 'title')}>
                   <Text strong>Rules that won’t transfer</Text>
-                  <Text>{first.warnings.join(' · ')}</Text>
+                  {first.warnings.map((warning, i) => (
+                    <Text key={i}>{warning}</Text>
+                  ))}
                   {details?.map((d, i) => (
                     <Muted key={i}>{d}</Muted>
                   ))}
@@ -857,29 +878,48 @@ function TitleChoices({ plan, change }: PlanProps) {
       )}
       {!visible.length && <Muted>{music ? 'No matching artists' : 'No matching titles'}</Muted>}
       {visible.slice(page * pageSize, (page + 1) * pageSize).map((t) => (
-        <Disclosure key={t.id} title={t.name + ' · ' + t.missing + ' missing'}>
-          <Muted>
-            {music ? (
-              [
-                count(t.present, 'album') + ' reported on disk',
-                t.upcoming + ' upcoming',
-                t.unknown ? t.unknown + ' skipped or undated' : '',
-                t.monitored ? (t.future ? 'New albums on' : 'New albums off') : 'Unmonitored',
-              ]
-                .filter(Boolean)
-                .join(' · ')
-            ) : (
-              <>
-                {t.present} present · {t.upcoming} upcoming · {t.profile} · {t.allowed.join(', ')}
-              </>
-            )}
-          </Muted>
-          {t.seasons.map((s) => (
-            <Muted key={s.number}>
-              Season {s.number} · {s.monitored ? 'Monitored' : 'Unmonitored'} · {s.exceptions} exceptions
+        <Disclosure key={t.id} title={t.name} value={t.missing + ' missing'}>
+          {!music && (
+            <Muted>
+              {t.present} present · {t.upcoming} upcoming
             </Muted>
-          ))}
-          {t.warnings.length > 0 && <Muted>Skipped rules · {t.warnings.join(' · ')}</Muted>}
+          )}
+          <Facts
+            items={[
+              music && ['Albums', count(t.present, 'album') + ' reported on disk'],
+              music && ['Upcoming', t.upcoming],
+              music && !!t.unknown && ['Skipped or undated', t.unknown],
+              music && [
+                'Monitoring',
+                t.monitored ? (t.future ? 'New albums on' : 'New albums off') : 'Unmonitored',
+              ],
+              !music && [
+                'Quality',
+                [t.profile, t.allowed.map(resolution).join(', ')].filter(Boolean).join(' · ') ||
+                  'Unspecified',
+              ],
+              !!t.warnings.length && ['Skipped rules', t.warnings.join(', ')],
+            ]}
+          />
+          {!!t.seasons.length && (
+            <Disclosure
+              title="Seasons"
+              value={t.seasons.filter((s) => s.monitored).length + ' of ' + t.seasons.length + ' monitored'}
+            >
+              <Facts
+                items={t.seasons.map(
+                  (s) =>
+                    [
+                      'Season ' + s.number,
+                      <Stack as="span" gap="xs">
+                        <Text>{s.monitored ? 'Monitored' : 'Unmonitored'}</Text>
+                        {!!s.exceptions && <Muted>{count(s.exceptions, 'exception')}</Muted>}
+                      </Stack>,
+                    ] as const,
+                )}
+              />
+            </Disclosure>
+          )}
           {t.tagged && <Muted>Tags will transfer with this title.</Muted>}
           {t.skipped_tags && <Notice>Some tags are unavailable. Add them after import.</Notice>}
           {c.tracking && t.monitored && (
@@ -973,7 +1013,7 @@ function ReviewBlocks({
   if (!releases.length) return <Muted>No blocked releases in this folder.</Muted>
   const visible = filtered.slice(page * pageSize, (page + 1) * pageSize)
   return (
-    <Disclosure title={`Blocked releases · ${ids.length} of ${releases.length} selected`}>
+    <Disclosure title="Blocked releases" value={`${ids.length} of ${releases.length} selected`}>
       <Notice>Blocks this exact release name and download method for this title on every site.</Notice>
       <Field
         label="Filter blocked releases"
@@ -998,17 +1038,20 @@ function ReviewBlocks({
         />
       )}
       {visible.map((b) => (
-        <Stack gap="xs" key={b.index}>
-          <ChoiceBox
-            label={b.release}
-            checked={selected.has(b.index)}
-            onChange={(on) => change(on ? [...ids, b.index] : ids.filter((i) => i !== b.index))}
-          />
-          <Muted>{[b.name, b.way, b.site].filter(Boolean).join(' · ')}</Muted>
-          <Text>
-            {b.reason} · {b.at ? date(b.at) : 'Date unknown'}
-          </Text>
-        </Stack>
+        <ChoiceBox
+          key={b.index}
+          label={
+            <Stack as="span" gap="xs">
+              <Text strong>{b.name}</Text>
+              <FileName name={b.release} />
+              <Muted>{[b.way, b.site].filter(Boolean).join(' · ')}</Muted>
+              <Text>{b.reason}</Text>
+              <Muted>{b.at ? date(b.at) : 'Date unknown'}</Muted>
+            </Stack>
+          }
+          checked={selected.has(b.index)}
+          onChange={(on) => change(on ? [...ids, b.index] : ids.filter((i) => i !== b.index))}
+        />
       ))}
       <Pagination page={page} go={go} total={filtered.length} />
     </Disclosure>

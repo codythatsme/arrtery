@@ -5,22 +5,21 @@ import type { Request, Choice } from '../api/schema'
 import {
   Page,
   Panel,
-  Grid,
   Poster,
-  Stack,
   Row,
   Muted,
   Text,
   Button,
   Select,
   Avatar,
-  Disclosure,
   Data,
   Empty,
   ErrorNote,
 } from '../design'
+import { Inspector, ItemHeading, Synopsis } from '../design/inspector'
 import { bytes, date, kindName } from '../features/media'
-import { OptionalQuality } from '../features/choices'
+import { OptionalQuality, sizeNames } from '../features/choices'
+import { resolution } from '../format'
 export const Route = createFileRoute('/requests')({ component: Requests })
 const states: Record<string, string> = { asked: 'Pending', approved: 'Approved', declined: 'Declined' }
 function Requests() {
@@ -28,6 +27,7 @@ function Requests() {
   const q = useRead('requests', { state })
   return (
     <Page
+      narrow
       title="Requests"
       actions={
         <Select
@@ -42,7 +42,11 @@ function Requests() {
       <Data query={q}>
         {(d) =>
           d.requests.length ? (
-            d.requests.map((item) => <Review item={item} key={item.id} showStatus={!state} />)
+            <Panel>
+              {d.requests.map((item) => (
+                <Review item={item} key={item.id} showStatus={!state} single={d.requests.length === 1} />
+              ))}
+            </Panel>
           ) : (
             <Empty title={state ? 'No ' + states[state]?.toLowerCase() + ' requests' : 'No requests'} />
           )
@@ -51,63 +55,74 @@ function Requests() {
     </Page>
   )
 }
-function Review({ item: x, showStatus }: { item: Request; showStatus: boolean }) {
+function Review({ item: x, showStatus, single }: { item: Request; showStatus: boolean; single: boolean }) {
   const action = useWrite('POST requests/:id', { id: x.id })
   const [quality, choose] = useState<Choice | null>(null),
     [only, set] = useState<'' | 'new' | 'latest'>('')
+  const selection = [
+    only === 'latest' ? 'Latest season' : only === 'new' ? 'New episodes' : '',
+    quality && resolution(quality.resolution),
+    quality && sizeNames[quality.size],
+  ]
+    .filter(Boolean)
+    .join(' · ')
   return (
-    <Panel>
-      <Grid kind="detail">
-        <Poster item={x.title} />
-        <Stack>
+    <Inspector
+      open={single}
+      summary={
+        <ItemHeading
+          art={<Poster size="sm" item={x.title} />}
+          name={x.title.title}
+          detail={[kindName(x.title.kind), x.title.year, x.label].filter(Boolean).join(' · ')}
+          status={[x.who.name, showStatus && states[x.state], selection || bytes(x.about_bytes)]
+            .filter(Boolean)
+            .join(' · ')}
+        />
+      }
+    >
+      <Row>
+        <Avatar name={x.who.name} />
+        <Text strong>{x.who.name}</Text>
+        <Muted>{date(x.at)}</Muted>
+      </Row>
+      {x.much && <Text>{x.much}</Text>}
+      <Synopsis text={x.about} />
+      {x.state !== 'approved' && x.part === 'all' && x.title.kind === 'show' && (
+        <Select
+          label="Episodes"
+          value={only}
+          onValue={set}
+          options={[
+            ['', 'All episodes'],
+            ['new', 'New episodes'],
+            ['latest', 'Latest season'],
+          ]}
+        />
+      )}
+      {x.state !== 'approved' && <OptionalQuality value={quality} onChange={choose} kind={x.title.kind} />}
+      {x.state !== 'approved' && (
+        <>
           <Row>
-            <Avatar name={x.who.name} />
-            <Text strong>{x.who.name}</Text>
-            <Muted>
-              {date(x.at)}
-              {showStatus && ' · ' + states[x.state]}
-            </Muted>
+            <Button
+              variant="primary"
+              busy={action.isPending}
+              onClick={() => action.mutate({ do: 'approve', only: only || undefined, ...quality })}
+            >
+              Approve
+            </Button>
+            {x.state === 'asked' && (
+              <Button
+                variant="ghost"
+                disabled={action.isPending}
+                onClick={() => action.mutate({ do: 'decline' })}
+              >
+                Decline
+              </Button>
+            )}
           </Row>
-          <Text strong>
-            {x.title.title} · {kindName(x.title.kind)} {x.title.year}
-          </Text>
-          {x.about && <Text>{x.about}</Text>}
-          <Muted>{[x.label, x.much, bytes(x.about_bytes)].filter(Boolean).join(' · ')}</Muted>
-          {x.state !== 'approved' && (
-            <>
-              <Disclosure title="Download options">
-                {x.part === 'all' && x.title.kind === 'show' && (
-                  <Select
-                    label="Episodes"
-                    value={only}
-                    onValue={set}
-                    options={[
-                      ['', 'All episodes'],
-                      ['new', 'New episodes'],
-                      ['latest', 'Latest season'],
-                    ]}
-                  />
-                )}
-                <OptionalQuality value={quality} onChange={choose} kind={x.title.kind} />
-              </Disclosure>
-              <Row>
-                <Button
-                  busy={action.isPending}
-                  onClick={() => action.mutate({ do: 'approve', only: only || undefined, ...quality })}
-                >
-                  Approve
-                </Button>
-                {x.state === 'asked' && (
-                  <Button disabled={action.isPending} onClick={() => action.mutate({ do: 'decline' })}>
-                    Decline
-                  </Button>
-                )}
-              </Row>
-              <ErrorNote error={action.error} />
-            </>
-          )}
-        </Stack>
-      </Grid>
-    </Panel>
+          <ErrorNote error={action.error} />
+        </>
+      )}
+    </Inspector>
   )
 }

@@ -471,23 +471,3 @@ export function SetupModes<K extends string>({
     </div>
   )
 }
-
-export function SetupFacts({
-  items,
-}: {
-  items: (readonly [string, ReactNode] | false | null | undefined)[]
-}) {
-  return (
-    <dl className="setup-facts">
-      {items.map(
-        (item) =>
-          item && (
-            <div key={item[0]}>
-              <dt>{item[0]}</dt>
-              <dd>{item[1]}</dd>
-            </div>
-          ),
-      )}
-    </dl>
-  )
-}

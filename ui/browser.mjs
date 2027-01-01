@@ -109,7 +109,7 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
         (all) =>
           Promise.all(
             [...document.images]
-              .filter((i) => all || i.getBoundingClientRect().y < innerHeight)
+              .filter((i) => i.getClientRects().length && (all || i.getBoundingClientRect().y < innerHeight))
               .map((i) => {
                 if (all) i.loading = 'eager'
                 return i.decode().catch(() => {})
@@ -222,6 +222,8 @@ const screens = [
     'password',
   ].map((k) => 'settings/' + k),
 ]
+const inspect = (root, name) => root.locator('.inspector > summary').filter({ hasText: name }).first().click()
+
 async function review({ goto, shoot, page, button, base, context, see }, prefix) {
   for (const route of screens) {
     await goto(route)
@@ -240,14 +242,17 @@ async function review({ goto, shoot, page, button, base, context, see }, prefix)
   await page.getByRole('checkbox', { name: 'Family' }).waitFor()
   await shoot(prefix + '-title-tags')
   await goto('settings/tags')
-  const family = page.locator('.list > div').filter({ hasText: 'Family' })
-  await button('Delete tag', family)
+  const family = page.getByRole('button', { name: 'Edit Family' })
+  await family.click()
+  await button('Delete tag')
   const dialog = page.getByRole('dialog')
-  await dialog.waitFor()
+  await dialog.getByRole('group', { name: 'Delete tag' }).waitFor()
+  assert.equal(await dialog.count(), 1)
   await shoot(prefix + '-review-removal')
   await button('Cancel', dialog)
-  await dialog.waitFor({ state: 'hidden' })
-  await family.waitFor()
+  await dialog.getByRole('button', { name: 'Delete tag' }).and(page.locator(':focus')).waitFor()
+  await button('Close', dialog)
+  await family.and(page.locator(':focus')).waitFor()
 
   await goto('settings/folders')
   await button('Swap folders')
@@ -285,7 +290,7 @@ async function review({ goto, shoot, page, button, base, context, see }, prefix)
 async function reviewActivity({ goto, page, shoot, button, see, fill, loc }, prefix) {
   await page.clock.install()
   await goto('activity')
-  await see('Queued with downloader · Salt and Satellites')
+  await loc('button', /Queued with downloader.*Salt and Satellites/).waitFor()
   await shoot(prefix + '-timeline')
   await button(/Send to downloader.*attempt 2/)
   await see(/POST 503/)
@@ -317,29 +322,34 @@ async function reviewActivity({ goto, page, shoot, button, see, fill, loc }, pre
   await button('Clear filters')
   await button('Filters')
   await loc('combobox', /Source/).selectOption('sonarr')
-  await see('Renamed file · Series #9 · The Lantern Keepers')
+  await loc('button', /Renamed file.*Series #9.*The Lantern Keepers/).waitFor()
   await loc('button', /Send to downloader/).waitFor({ state: 'hidden' })
   await shoot(prefix + '-activity-filters')
   await goto('activity?event=46')
   await see(/POST 503/)
-  await button('Job · download:7')
-  await see('Queued with downloader · Salt and Satellites')
+  await page.getByText('Event details', { exact: true }).first().click()
+  await button('download:7')
+  await loc('button', /Queued with downloader.*Salt and Satellites/).waitFor()
   await loc('button', /Renamed file/).waitFor({ state: 'hidden' })
   assert.equal(new URL(page.url()).searchParams.get('job'), 'download:7')
   await page.goBack()
   await see(/POST 503/)
   await loc('tab', 'Downloads').click()
-  await see('Cancel download')
+  await page.getByText('The Lantern Keepers', { exact: true }).first().waitFor()
+  assert.equal(await loc('button', 'Cancel download').count(), 0)
   await shoot(prefix + '-activity-downloads')
+  await inspect(page, 'The Lantern Keepers')
+  await loc('button', 'Cancel download').waitFor()
+  await shoot(prefix + '-activity-transfer')
   await page.route('**/api/history?limit=40', (route) => route.abort(), { times: 1 })
   await goto('activity')
   await see(/Cannot reach arrtery/)
   await button('Try again')
-  await see('Queued with downloader · Salt and Satellites')
+  await loc('button', /Queued with downloader.*Salt and Satellites/).waitFor()
   await goto('title/12')
   await shoot(prefix + '-activity-title')
   await loc('link', 'View activity').click()
-  await see('Download imported · The Lantern Keepers')
+  await loc('button', /Download imported.*The Lantern Keepers/).waitFor()
   assert.equal(new URL(page.url()).searchParams.get('title'), '12')
 }
 const setupCard = (page) => page.locator('.step-slide:not([inert])')
@@ -555,6 +565,7 @@ async function sheets({ page, context, goto, loc, button, shoot }) {
 
   await goto('title/14')
   await button('Video quality')
+  await inspect(dialog, '1080p')
   await loc('button', 'Download release').waitFor()
   await checkSheet()
   await page.setViewportSize({ width: phone.height, height: phone.width })
@@ -821,6 +832,7 @@ async function titleSearch({ page, context, base, goto, loc, see, button, sectio
 
   await goto('activity?view=untracked')
   await page.route('**/api/find?*', (route) => route.abort())
+  await inspect(page, 'Low Tide Radio')
   await button('Match manually', section(/Low.Tide.Radio/))
   const match = loc('dialog', 'Match download')
   await match.getByText(/Catalogue search failed/).waitFor()
@@ -851,6 +863,161 @@ async function titleSearch({ page, context, base, goto, loc, see, button, sectio
   await section(/Low.Tide.Radio/)
     .getByText('Import failed.')
     .waitFor()
+}
+
+async function inspectors({ page, goto, loc, see, button, api, shoot }) {
+  const dialog = page.getByRole('dialog')
+  const row = (text) =>
+    page
+      .locator('.inspector')
+      .filter({ has: page.locator('summary').filter({ hasText: text }) })
+      .first()
+  await goto('activity?view=untracked')
+  const first = row('Low Tide Radio')
+  const heading = first.locator('summary')
+  await row('backup-photos-2019').scrollIntoViewIfNeeded()
+  assert.ok(await heading.evaluate((el) => el.getBoundingClientRect().top >= 0))
+  assert.equal(await first.getByRole('button').count(), 0)
+  assert.equal(await heading.locator('a,button').count(), 0)
+  assert.ok(
+    await first
+      .getByText(/WEB.H264/)
+      .first()
+      .isHidden(),
+  )
+  await heading.press('Enter')
+  await loc('button', 'Import file', first).waitFor()
+  await loc('link', 'Low Tide Radio', first).waitFor()
+  await shoot('inspect-untracked')
+  await button('Ignore download', first)
+  await button('Cancel', dialog)
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal((await api('untracked-downloads')).untracked_downloads.length, 3)
+  await heading.press('Space')
+  assert.ok(await loc('button', 'Import file', first).isHidden())
+  await row('Nine Quiet Miles').locator('summary').tap()
+  assert.equal(await loc('button', 'Import file').count(), 0)
+  await button('Match manually')
+  await dialog.getByRole('searchbox').fill('Lantern')
+  await button(/The Lantern Keepers.*Select/, dialog)
+  await dialog.getByRole('checkbox', { name: /Return Passage/ }).check()
+  const submit = loc('button', 'Import episodes', dialog)
+  assert.ok(
+    await submit.evaluate((button) => {
+      const bounds = button.closest('[role=dialog]').getBoundingClientRect()
+      const footer = button.parentElement.getBoundingClientRect()
+      return (
+        Math.abs(footer.bottom - bounds.bottom) < 2 && button.getBoundingClientRect().bottom <= innerHeight
+      )
+    }),
+    'no episodes show underneath the pinned submit button',
+  )
+  await dialog.locator('summary').filter({ hasText: 'Season 1' }).click()
+  await dialog.getByRole('checkbox', { name: /A Light Left On/ }).check()
+  await dialog.locator('summary').filter({ hasText: 'Season 2' }).click()
+  assert.ok(await dialog.getByRole('checkbox', { name: /A Light Left On/ }).isChecked())
+  const request = page.waitForRequest('**/api/untracked-downloads/*')
+  await button('Import episodes', dialog)
+  assert.deepEqual((await request).postDataJSON(), { do: 'file', units: [1210, 1200] })
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal((await api('untracked-downloads')).untracked_downloads.length, 2)
+
+  await page.route('**/api/untracked-downloads', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    const copy = data.untracked_downloads.find((item) => item.title)
+    data.untracked_downloads.push(
+      { ...copy, id: 'same-source', name: 'Low.Tide.Radio.S03E01.1080p.WEB.AV1' },
+      { ...copy, id: 'other-source', name: 'Low.Tide.Radio.S03E01.720p', downloader: 'Second client' },
+    )
+    await route.fulfill({ response, json: data })
+  })
+  await goto('activity?view=untracked')
+  const copies = page.locator('summary').filter({ hasText: 'Low Tide Radio' })
+  await copies.filter({ hasText: 'AV1' }).waitFor()
+  assert.equal(await copies.count(), 3)
+  assert.equal(await copies.filter({ hasText: 'SABnzbd' }).count(), 2)
+  assert.equal(await copies.filter({ hasText: 'Second client' }).filter({ hasText: '720p' }).count(), 0)
+  await page.unroute('**/api/untracked-downloads')
+
+  await goto('questions')
+  const question = row('Kitchen for Strangers')
+  assert.equal(await loc('button', 'Choose episodes', question).count(), 0)
+  await page.route('**/api/downloads', async (route) => {
+    const response = await route.fetch()
+    const downloads = await response.json()
+    downloads.now[0].question = 'e38-f5120'
+    await route.fulfill({ response, json: downloads })
+  })
+  await goto('activity?view=downloads')
+  await loc('link', 'Answer question').click()
+  await loc('button', 'Choose episodes', question).waitFor()
+  assert.ok(
+    await page
+      .locator('.inspector')
+      .first()
+      .evaluate((el) => el.open && el.textContent.includes('Kitchen for Strangers')),
+  )
+  await page.unroute('**/api/downloads')
+  await button('Choose episodes', question)
+  const choice = dialog.getByRole('checkbox', { name: /The Long Table/ })
+  await choice.check()
+  await page.route('**/api/reviews', (route) =>
+    route.fulfill({
+      json: {
+        changes: [],
+        deferred: [],
+        effects: [{ kind: 'match', said: 'Review the selected episodes.' }],
+        review: { id: 'episode-review', expires_in_s: 300 },
+      },
+    }),
+  )
+  const answers = []
+  page.on('request', (req) => {
+    if (req.url().endsWith('/api/questions/e38-f5120')) answers.push(req)
+  })
+  await button('Match episodes', dialog)
+  const review = loc('group', 'Apply answer', dialog)
+  await review.waitFor()
+  assert.equal(await dialog.count(), 1)
+  await button('Cancel', review)
+  await loc('button', 'Match episodes', dialog).and(page.locator(':focus')).waitFor()
+  assert.equal(answers.length, 0)
+  assert.ok(await choice.isChecked())
+  await dialog.getByRole('checkbox', { name: /Table for Nobody/ }).check()
+  await button('Match episodes', dialog)
+  await button('Apply answer', review)
+  await question.waitFor({ state: 'detached' })
+  assert.equal(answers.length, 1)
+  assert.deepEqual(answers[0].postDataJSON(), { units: [2705, 2406] })
+  assert.equal(answers[0].headers()['x-arrtery-review'], 'episode-review')
+  await page.unroute('**/api/reviews')
+
+  await goto('title/24')
+  const group = row('Match season 2')
+  await group.locator('summary').tap()
+  await button(/Salt & Smoke/, group)
+  assert.ok(await dialog.getByRole('checkbox', { name: /Salt and Smoke/ }).isChecked())
+  await dialog.getByRole('checkbox', { name: /Salt and Smoke/ }).uncheck()
+  assert.ok(await loc('button', 'Match episodes', dialog).isDisabled())
+  await page.keyboard.press('Escape')
+  await button(/Salt & Smoke/, group)
+  assert.ok(await dialog.getByRole('checkbox', { name: /Salt and Smoke/ }).isChecked())
+  await page.keyboard.press('Escape')
+  await goto('settings/people')
+  assert.equal(await loc('button', 'Always approve').count(), 0)
+  await inspect(page, 'Noor')
+  assert.equal(await page.getByRole('combobox', { name: 'Merge with' }).count(), 1)
+  await loc('combobox', 'Merge with').selectOption({ index: 1 })
+  await button('Merge people')
+  await button('Cancel', dialog)
+  await see('Noor')
+  await goto('settings/keys')
+  assert.equal(await loc('button', 'Revoke key').count(), 0)
+  await inspect(page, 'Kitchen screen')
+  await button('Revoke key')
+  await button('Cancel', dialog)
+  assert.equal((await api('keys')).keys.length, 2)
 }
 
 async function titleActions({ page, goto, loc, see, button }) {
@@ -889,6 +1056,7 @@ async function titleActions({ page, goto, loc, see, button }) {
       },
     })
   })
+  await page.locator('summary').filter({ hasText: 'Monitoring' }).first().click()
   for (const [action, title] of [
     ['Stop monitoring', 'Stop monitoring?'],
     ['Monitor new episodes', 'Change monitoring?'],
@@ -896,6 +1064,9 @@ async function titleActions({ page, goto, loc, see, button }) {
     await button(action)
     const dialog = loc('dialog', title)
     await dialog.getByText(/declines pending and approved requests from Sam/).waitFor()
+    assert.equal(await dialog.getByText('Affected requests').isVisible(), false)
+    await dialog.locator('summary').filter({ hasText: 'Monitoring details' }).click()
+    await dialog.getByText('Affected requests').waitFor()
     await button('Cancel', dialog)
     await dialog.waitFor({ state: 'hidden' })
   }
@@ -984,10 +1155,10 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   const film = loc('link', /Salt and Satellites/)
   assert.equal(await film.getAttribute('href'), '/title/14')
   await film.click()
-  await see('Change quality')
+  await loc('button', 'Change quality').waitFor()
   assert.equal(page.url(), base + 'title/14')
   assert.ok((await page.reload())?.ok())
-  await see('Change quality')
+  await loc('button', 'Change quality').waitFor()
   assert.equal(await page.title(), 'Salt and Satellites · arrtery')
   await button('Video quality')
   await see('Available releases')
@@ -999,7 +1170,7 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await see('Recently added')
   assert.equal(page.url(), base)
   await page.goForward()
-  await see('Change quality')
+  await loc('button', 'Change quality').waitFor()
   assert.equal(page.url(), base + 'title/14')
   await page.goBack()
   await see('Recently added')
@@ -1020,7 +1191,10 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   })
   await add('The Moth Department')
   assert.equal(searches, 2)
-  await see(/Monitoring (all|selected|new) episodes/)
+  await page
+    .locator('summary')
+    .filter({ hasText: /Monitoring.*(All|Selected|New) episodes/ })
+    .waitFor()
   await goto('library')
   await fill('Filter by title', 'blue comet')
   await see('No matching titles')
@@ -1031,10 +1205,13 @@ async function examples({ page, goto, button, loc, see, fill, confirm, section, 
   await loc('link', /The Moth Department/).waitFor()
   await goto('activity')
   await loc('tab', 'Downloads').click()
-  await confirm('Cancel download', section('The Lantern Keepers'))
-  await page.getByText(/The.Lantern.Keepers.S02E05/).waitFor({ state: 'hidden' })
+  const transfer = page.locator('.inspector').filter({ hasText: 'The Lantern Keepers' })
+  await transfer.locator('summary').click()
+  await confirm('Cancel download', transfer)
+  await transfer.waitFor({ state: 'detached' })
   await goto('requests')
-  await button('Approve', section('Moth Season'))
+  await inspect(page, 'Moth Season')
+  await button('Approve')
   await page.getByText(/Moth Season/).waitFor({ state: 'hidden' })
   await goto('settings/quality')
   await page.getByLabel('TV episode resolution').selectOption('4k')
@@ -1140,6 +1317,7 @@ async function seasons({ page, goto, button, loc, see, shoot }, prefix) {
   await loc('button', 'Subtitles', season).and(page.locator(':focus')).waitFor()
   assert.equal(await loc('button', 'Find another copy', season).count(), 0)
   await button('Video quality', season)
+  await inspect(season, '1080p')
   await loc('button', 'Download release', season).waitFor()
   await button('Find another copy', season)
   await button('Cancel', loc('group', 'Find another copy', season))
@@ -1212,7 +1390,8 @@ async function tags({ page, context, base, api, goto, button, fill, see, loc, co
   await button('Save tags')
   assert.deepEqual((await request).postDataJSON(), { tags: [2, 3], create: ['Meadow'] })
   await dialog.waitFor({ state: 'hidden' })
-  await see('Meadow')
+  await see('3 tags')
+  assert.deepEqual(await assigned(), ['Family', 'Meadow', 'Rainy days'])
 
   // A second session assigns Weekend and deletes Rainy days while we edit Family.
   const headers = { 'X-Arrtery': '1' }
@@ -1257,14 +1436,16 @@ async function tags({ page, context, base, api, goto, button, fill, see, loc, co
   await goto('settings/tags')
   await fill('New tag', 'Garden')
   await button('Create tag')
-  await button('Rename Garden')
+  await button('Edit Garden')
   await fill('Tag name', 'Friends', dialog)
   await button('Save name')
   await see('Friends')
-  const row = page.locator('.list > div').filter({ hasText: 'Friends' })
-  await button('Delete tag', row)
+  const row = loc('button', 'Edit Friends')
+  await row.click()
+  await button('Delete tag', dialog)
   await button('Cancel', dialog)
-  await confirm('Delete tag', row)
+  await confirm('Delete tag', dialog)
+  await dialog.waitFor({ state: 'hidden' })
   await row.waitFor({ state: 'hidden' })
   assert.ok(!(await api('tags')).tags.some((t) => t.name === 'Friends'))
 }
@@ -1277,6 +1458,7 @@ async function naming({ page, goto, see, shoot, button, api, loc }, prefix) {
   await shoot(prefix + '-film-names', { fullPage: true })
   await loc('tab', 'TV shows').click()
   await page.getByLabel('Season folder').selectOption('short')
+  await page.locator('summary').filter({ hasText: 'Multiple episodes and specials' }).click()
   await loc('switch', 'Put season 0 in Specials').click()
   await page.getByLabel('Multiple episodes').selectOption('repeat')
   await page.getByLabel('Start episode names with').selectOption('none')
@@ -1313,15 +1495,27 @@ async function namingImport(p, prefix) {
 }
 
 async function reviewLibrarySettings({ goto, page, loc, button, fill, see, shoot }, prefix) {
+  const dialog = page.getByRole('dialog')
+  await goto('settings/folders')
+  await button('Browse films folder')
+  await dialog.locator('summary').filter({ hasText: 'New folder' }).click()
+  const name = loc('textbox', 'New folder name', dialog)
+  await name.fill('Premieres')
+  await name.press('Enter')
+  await dialog.getByText('/media/films/Premieres', { exact: true }).waitFor()
+  await button('Use this folder', dialog)
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await page.getByLabel('Films folder', { exact: true }).inputValue(), '/media/films/Premieres')
+  assert.equal(await dialog.count(), 0)
   await goto('settings/connections')
   await button('Add destination')
-  const dialog = page.getByRole('dialog')
+  await dialog.locator('summary').filter({ hasText: 'Events' }).click()
   const preset = loc('combobox', /Event preset/, dialog)
   const requests = loc('combobox', /New requests/, dialog)
   assert.equal(await requests.inputValue(), 'request.pending')
   await preset.selectOption('request.ready')
   assert.equal(await requests.inputValue(), '')
-  await dialog.getByText(/Requests ·/).click()
+  await dialog.getByText('Requests', { exact: true }).click()
   await dialog.getByLabel('Ready to watch').uncheck()
   await see('Choose at least one event.')
   assert.ok(await loc('button', 'Send test message', dialog).isDisabled())
@@ -1349,6 +1543,7 @@ async function reviewLibrarySettings({ goto, page, loc, button, fill, see, shoot
 async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, prefix) {
   await goto('title/14')
   await button('Video quality')
+  await inspect(page.getByRole('dialog'), '1080p')
   await button('Block release')
   assert.equal(await page.getByRole('dialog').count(), 1)
   await fill('Reason (optional)', 'Commentary only')
@@ -1361,10 +1556,12 @@ async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, p
   await shoot(prefix + '-blocklist')
   await fill('Search blocked releases', 'commentary')
   await page.getByText('Wrong audio').waitFor({ state: 'hidden' })
+  await inspect(page, 'Commentary only')
   await confirm('Unblock release')
   await see('No matching releases')
   await goto('activity')
   await page.getByRole('tab', { name: 'Downloads' }).click()
+  await inspect(page, 'The Lantern Keepers')
   await button('Cancel download')
   await see('Block this release and stop searching for a replacement.')
   await shoot(prefix + '-cancel-release')
@@ -1375,7 +1572,7 @@ async function reviewBlockImport(p, prefix) {
   await create()
   await previewImport(p, 'Sonarr', /Preview blocked releases/)
   await button('Edit selection')
-  await expand(page, 'Blocked releases · 0 of 2 selected')
+  await expand(page, /Blocked releases.*0 of 2 selected/)
   const release = page.getByLabel(/Harbour.Lights.S04E03/)
   await release.check()
   await page.getByLabel('Filter blocked releases').evaluate((e) => e.scrollIntoView({ block: 'center' }))
@@ -1383,7 +1580,7 @@ async function reviewBlockImport(p, prefix) {
   await page.reload()
   await button('Review Sonarr')
   await button('Edit selection')
-  await expand(page, 'Blocked releases · 1 of 2 selected')
+  await expand(page, /Blocked releases.*1 of 2 selected/)
   assert.ok(await release.isChecked())
 }
 
@@ -1836,7 +2033,7 @@ async function setup(p) {
   await shoot('setup-import')
   await button('Keep selection')
   await previewImport(p, 'Prowlarr')
-  await page.getByLabel(/Example Index ·/).check()
+  await page.getByLabel(/Example Index/).check()
   await see('Site API key')
   assert.ok(await loc('button', 'Keep selection').isDisabled())
   assert.equal(await page.getByLabel(/Original folder/).count(), 0)
@@ -1848,24 +2045,24 @@ async function setup(p) {
   assert.equal(await activity.isChecked(), false)
   await activity.check()
   await expand(page, 'Review titles')
-  await expand(page, /Harbour Lights ·/)
+  await expand(page, /Harbour Lights/)
   await see('Tags will transfer with this title.')
   const gaps = page.getByLabel('Request missing releases')
   assert.ok(!(await gaps.isChecked()))
   await gaps.check()
   await expand(page, 'Notifications')
-  const destination = page.getByLabel(/Screening room ·/)
+  const destination = page.getByLabel(/Screening room/)
   assert.ok(!(await destination.isChecked()))
   await destination.check()
   await expand(page, 'Downloaders')
-  await page.getByLabel(/SABnzbd ·/).check()
+  await page.getByLabel(/SABnzbd/).check()
   await fill('Override address', 'http://other.example')
   await fill('Required credential', 'fixture value')
   await page.reload()
   await button('Review Sonarr')
   await button('Edit selection')
   await expand(page, 'Review titles')
-  await expand(page, /Harbour Lights ·/)
+  await expand(page, /Harbour Lights/)
   assert.ok(await gaps.isChecked())
   assert.ok(await destination.isChecked())
   assert.ok(await activity.isChecked())
@@ -1873,7 +2070,7 @@ async function setup(p) {
   assert.equal(await page.getByLabel('Override address').inputValue(), '')
   assert.equal(await page.getByLabel('Replacement credential').inputValue(), '')
   await expand(page, 'Downloaders')
-  await page.getByLabel(/SABnzbd ·/).uncheck()
+  await page.getByLabel(/SABnzbd/).uncheck()
   await button('Keep selection')
   await loc('radio', 'Choose folders').check()
   await button('Choose Films folder')
@@ -1942,7 +2139,7 @@ async function setup(p) {
   await button('Skip')
   await see('Step 8 of 8')
   await expand(page, 'Review titles')
-  await expand(page, /Harbour Lights ·/)
+  await expand(page, /Harbour Lights/)
   assert.ok(await loc('checkbox', 'Request missing releases').isChecked())
   await button('Continue')
   await see('Review setup')
@@ -1976,6 +2173,7 @@ async function basic({ loc }) {
 }
 const examplesOnly = {
   examples,
+  inspectors,
   navigation,
   titleSearch,
   titleActions,
@@ -2002,6 +2200,7 @@ try {
       ? args
       : [
           'examples',
+          'inspectors',
           'navigation',
           'titleSearch',
           'titleActions',
@@ -2073,7 +2272,7 @@ try {
           examplesOnly[name],
           name === 'setup' || name === 'setup-recovery' || name === 'introduction'
             ? { fresh: true, viewport: phone, colorScheme: 'dark' }
-            : name === 'sheets'
+            : name === 'sheets' || name === 'inspectors'
               ? { viewport: phone }
               : {},
         )
