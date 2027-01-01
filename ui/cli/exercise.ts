@@ -20,7 +20,7 @@ import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { commands, type Entry } from './catalogue.ts'
-import { reads, writes, type ParametersByEndpoint, type Write } from '../app/api/contract.ts'
+import { pairing, reads, writes, type ParametersByEndpoint, type Write } from '../app/api/contract.ts'
 import { forms, reviewable } from '../app/api/operations.ts'
 
 const exe = resolve(process.argv[2]!)
@@ -82,7 +82,8 @@ function expectFields(path: string, schema: unknown) {
     expectFields(path, schema.def.right)
   }
 }
-for (const [route, operation] of Object.entries(writes)) expectFields(route, operation.body)
+for (const [route, operation] of Object.entries(writes))
+  if (!(route in pairing)) expectFields(route, operation.body)
 function sent(path: string, value: unknown) {
   if (Array.isArray(value)) for (const row of value) sent(path + '[]', row)
   else if (value && typeof value === 'object')
@@ -678,7 +679,7 @@ async function recovery() {
       return true
     }
     if (route === 'GET keys') {
-      const record = { id: 1001, name: 'Lantern', made: 1, used: null, read_only: true }
+      const record = { id: 1001, name: 'Lantern', made: 1, used: null, read_only: true, music_only: false }
       const keys = [record]
       if (created)
         keys.push(

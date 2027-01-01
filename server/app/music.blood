@@ -84,7 +84,7 @@ priv fn music_apart(path: str, scanning: bool = false) -> bool needs { native.Db
     }
     ready
 }
-priv fn configure_music(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, RemovalGate, TaskSignals, ChangeFeed, DownloaderStates, std.sys.Fs } fails { native.DbError, ApiError } {
+priv fn configure_music(req: http.Request, home: str) -> http.Response needs { Pairings, native.Db, native.Disk, RemovalGate, TaskSignals, ChangeFeed, DownloaderStates, std.sys.Fs } fails { native.DbError, ApiError } {
     begin_removal()?
     defer RemovalGate.leave()
     let c = body_of<MusicChoice>(req)?
@@ -102,6 +102,7 @@ priv fn configure_music(req: http.Request, home: str) -> http.Response needs { n
         if mark != "" && store.roots()?.any({ r => r.mark == mark }) { fail bad("folder", "This disk folder is already used for films or shows.") }
     }
     if !store.set_music(c.enabled, path, mark)? { fail ApiError { status: 409, code: "busy", said: "Finish or stop the active music downloads before changing music settings." } }
+    if !c.enabled { Pairings.clear() }
     TaskSignals.wake("music")
     ChangeFeed.changed(["state", "music", "music/settings"])
     answer(music_choice()?)
@@ -127,7 +128,7 @@ priv fn music_jobs(running: Vec<core.Download>, names: Vec<arrtery.Pair>) -> Vec
     jobs
 }
 
-priv fn music_collection(req: http.Request) -> http.Response needs { native.Db, Now, DownloaderStates, DryRun } fails { native.DbError, ApiError } {
+priv fn music_collection(req: http.Request, music_only: bool) -> http.Response needs { native.Db, Now, DownloaderStates, DryRun } fails { native.DbError, ApiError } {
     let q = asked_in(req)?
     let filter = q.get_cloned("show") ?? "all"
     if !(filter is "all" | "songs" | "wanted" | "here" | "upcoming") { fail bad("show", "Choose all, songs, wanted, here or upcoming.") }
@@ -138,6 +139,14 @@ priv fn music_collection(req: http.Request) -> http.Response needs { native.Db, 
     if page > 1_000_000 { fail bad("page", "Invalid music page.") }
     let now = Now.seconds()
     let p = store.music_page(words, filter, artist, page, now)?
+    if music_only {
+        // Keep the collection shape without disclosing paths, provider errors or download controls.
+        for a in mut p.artists { a.problem = "" }
+        for b in mut p.albums { b.said = "" }
+        for t in mut p.songs { t.said = "" }
+        return answer(MusicSaid { total: p.total, page_size: store.MUSIC_PAGE_SIZE, artists: p.artists, albums: p.albums, songs: p.songs,
+            downloads: [], folder: "", scanned: 0, problem: "", waiting: "", today: store.music_day(now) })
+    }
     let s = store.music_settings()?
     let all = store.connections()?
     let names = all.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
@@ -178,15 +187,19 @@ priv fn resolve_songs(c: SongAsked) -> Vec<arrtery.Recording> needs { musicbrain
     songs
 }
 
-priv fn music_answers(route: u32, req: http.Request, home: str) -> Option<http.Response> needs { native.Db, native.Disk, RemovalGate, musicbrainz.Catalogue, Fetching, Now, ChangeFeed, std.sys.Fs } fails { native.DbError, ApiError } {
+priv fn require_music() needs { native.Db } fails { native.DbError, ApiError } {
+    if !store.music_enabled()? { fail ApiError { status: 409, code: "disabled", said: "Turn on music tracking in Settings first." } }
+}
+
+priv fn music_answers(route: u32, req: http.Request, home: str, music_only: bool) -> Option<http.Response> needs { Pairings, native.Db, native.Disk, RemovalGate, musicbrainz.Catalogue, Fetching, Now, ChangeFeed, std.sys.Fs } fails { native.DbError, ApiError } {
     if route < MUSIC || route > REQUEST_SONG { return .None }
     if route == MUSIC_SETTINGS { return .Some(answer(music_choice()?)) }
     if route == SET_MUSIC { return .Some(configure_music(req, home)?) }
-    if !store.music_enabled()? { fail ApiError { status: 409, code: "disabled", said: "Turn on music tracking in Settings first." } }
+    require_music()?
     let now = Now.seconds()
     let busy = ApiError { status: 409, code: "changed", said: "Refresh the collection and finish or stop any active music download before changing this." }
     let out = try { match route {
-        MUSIC => return .Some(music_collection(req)?)
+        MUSIC => return .Some(music_collection(req, music_only)?)
         MUSIC_FIND => {
             let q = asked_in(req)?
             let words = (q.get_cloned("q") ?? "").trim()

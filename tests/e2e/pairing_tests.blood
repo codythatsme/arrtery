@@ -1,0 +1,145 @@
+namespace tests
+
+priv const CLIENT_CODE: str = "/api/clients/code"
+priv const CHECK_CLIENT: str = "/api/clients/check"
+priv const PAIR_CLIENT: str = "/api/clients/pair"
+
+priv fn scan(c: Json) -> str needs { Effects } { "{code: ${quoted(c.text("code"))}, name: Murmur}" }
+priv fn check_scan(c: Json, cancel: bool = false) -> str needs { Effects } { "{ticket: ${quoted(c.text("ticket"))}, cancel: $cancel}" }
+priv fn cannot_pair(c: Json) needs { Effects } {
+    let a = another_browser("phone").ask("POST", PAIR_CLIENT, scan(c))
+    assert a.status == 410 && a.json().text("error/code") == "pairing_expired"
+    assert a.header("Cache-Control") == "no-store"
+}
+
+test "client pairing grants just music, survives restart and is revoked like any other key" { provide { TestEnv.Set } {
+    library()
+    let _ = choose_music(true)
+    assert ask("POST", CLIENT_CODE, "").status == 409
+    setup_is_done()
+    let _ = put("/api/dry-run", "{only:true}")
+    let issued = ask("POST", CLIENT_CODE, "")
+    assert issued.status == 200 && issued.header("Cache-Control") == "no-store"
+    let c = issued.json()
+    assert c.num("expires_in_s") == 120 && c.names("") == ["code", "ticket", "expires_in_s"]
+    assert c.text("code").len() == 64 && std.bytes.of_str(c.text("code")).all({ b => (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') })
+    assert get("/api/keys").all("keys").is_empty()
+    assert post(CHECK_CLIENT, check_scan(c)).is_null("key_id")
+    let r = another_browser("phone").ask("POST", PAIR_CLIENT, scan(c))
+    assert r.status == 200 && r.header("Cache-Control") == "no-store" && r.header("Set-Cookie") == ""
+    assert r.json().names("") == ["key"]
+    let token = r.json().text("key")
+    let phone = with_key(token)
+    cannot_pair(c)
+    let id = post(CHECK_CLIENT, check_scan(c)).num("key_id")
+    let keys = get("/api/keys")
+    assert keys.rows("keys","id | name | read_only | music_only") == ["$id | Murmur | false | true"]
+    assert !keys.encode().contains(token) && !keys.encode().contains(c.text("code"))
+    let state = phone.get("/api/state?observe=true")
+    assert state.show("signed_in | access | setup | music | dry_run | build") == "true | music | done | true | true | null"
+    assert phone.get("/api/music/find?q=High%20Street&kind=song").text("songs/0/song/mbid") == HIGH_STREET
+    assert phone.get("/api/music/tracks?mbid=$RED_GROUP").all("tracks").len() == 2
+    let _ = phone.post("/api/music/songs", "{recordings: ['$HIGH_STREET']}")
+    let _ = phone.post("/api/music/albums", "{mbid: '$RED_GROUP'}")
+    let music = phone.get("/api/music")
+    assert music.is("songs/0/wanted") && music.is("albums/0/wanted")
+    assert music.text("folder") == "" && !music.encode().contains(music_folder()) && collection().text("folder") == music_folder()
+    for operation in OPERATIONS {
+        if operation is "GET state" | "GET music" | "GET music/find" | "GET music/tracks" | "POST music/songs" | "POST music/albums" { continue }
+        let parts = operation.split(" ")
+        let path = parts[1].replace(":id", "1").replace(":kind", "film").replace(":key", "x").replace(":ticket", "x")
+        let a = phone.ask_with(parts[0], "/api/$path", [], [])
+        if a.status != 403 || a.json().text("error/code") != "music_only" { wrong("$operation bypassed the music restriction (HTTP ${a.status}).") }
+    }
+    assert me().ask_with("GET", "/api/keys", [], [("Authorization", "Bearer $token")]).status == 403
+    assert !Server.tail(400).contains(token) && !Server.tail(400).contains(c.text("code"))
+    let _ = choose_music(false)
+    assert !phone.get("/api/state").is("music")
+    assert phone.refused(409, "GET", "/api/music", "").text("code") == "disabled"
+    let _ = choose_music(true)
+    Server.restart()
+    assert phone.get("/api/state").text("access") == "music"
+    let _ = delete("/api/keys/$id")
+    assert !is_in(phone) && phone.ask("GET", "/api/music", "").status == 401
+    assert_no_strangers()
+} }
+
+test "client pairing requires the creating session, music opt-in and a live code" { provide { TestEnv.Set } {
+    owned()
+    setup_is_done()
+    let phone = another_browser("phone")
+    let sample = example("client.code.json", [])
+    assert phone.ask("POST", CLIENT_CODE, "").status == 401
+    assert expect_refusal(409, "POST", CLIENT_CODE, "").text("code") == "disabled"
+    assert phone.refused(409, "POST", PAIR_CLIENT, scan(sample)).text("code") == "disabled"
+    let _ = put("/api/music/settings", "{enabled:true,folder:''}")
+    cannot_pair(sample)
+    let script = with_key(post("/api/keys", "{name: script}").text("key"))
+    let wall = with_key(post("/api/keys", "{name: wall,read_only:true}").text("key"))
+    let other = another_browser("second")
+    signs_in(other)
+    let c = post(CLIENT_CODE, "")
+    for client in [script.clone(), wall] {
+        assert client.ask("POST", CLIENT_CODE, "").status == 403
+        assert client.ask("POST", CHECK_CLIENT, check_scan(c,true)).status == 403
+    }
+    assert phone.ask("POST", CHECK_CLIENT, check_scan(c,true)).status == 401
+    assert other.ask("POST", CHECK_CLIENT, check_scan(c,true)).status == 410
+    assert me().ask("POST", PAIR_CLIENT, scan(c)).status == 403 && script.ask("POST", PAIR_CLIENT, scan(c)).status == 403
+    assert phone.ask_with("POST", PAIR_CLIENT, bytes_of(scan(c)), [("X-Arrtery","")]).status == 403
+    assert phone.ask_with("POST", PAIR_CLIENT, bytes_of(scan(c)), [("Content-Type","text/plain")]).status == 415
+    assert post(CHECK_CLIENT, check_scan(c,true)).is_null("key_id")
+    cannot_pair(c)
+    let old = post(CLIENT_CODE, "")
+    let fresh = post(CLIENT_CODE, "")
+    assert old.text("code") != fresh.text("code")
+    cannot_pair(old)
+    assert ask("POST", CHECK_CLIENT, check_scan(old,true)).status == 410
+    assert post(CHECK_CLIENT, check_scan(fresh)).is_null("key_id")
+    advance_clock("2m")
+    cannot_pair(fresh)
+    assert ask("POST", CHECK_CLIENT, check_scan(fresh)).status == 410
+    let pending = post(CLIENT_CODE, "")
+    let _ = put("/api/music/settings", "{enabled:false,folder:''}")
+    assert phone.ask("POST", PAIR_CLIENT, scan(pending)).status == 409
+    let _ = put("/api/music/settings", "{enabled:true,folder:''}")
+    cannot_pair(pending)
+    let left = other.post(CLIENT_CODE, "")
+    let _ = other.delete("/api/session")
+    cannot_pair(left)
+    assert get("/api/keys").all("keys").len() == 2
+} }
+
+test "client pairing gives one key for simultaneous scans and a separate key to the next phone" { provide { TestEnv.Set } {
+    owned()
+    setup_is_done()
+    let _ = put("/api/music/settings", "{enabled:true,folder:''}")
+    let c = post(CLIENT_CODE, "")
+    let attempts: Vec<Asking> = []
+    for n in 0..8 { attempts.push(another_browser("$n").begin("POST", PAIR_CLIENT, scan(c))) }
+    let seen: Vec<u64> = []
+    for a in attempts { seen.push(a.answer().status) }
+    seen.sort()
+    assert seen == [200,410,410,410,410,410,410,410]
+    let first = post(CHECK_CLIENT, check_scan(c,true)).num("key_id")
+    let next = post(CLIENT_CODE, "")
+    let r = another_browser("another").ask("POST", PAIR_CLIENT, scan(next))
+    assert r.status == 200 && get("/api/keys").all("keys").len() == 2
+    let _ = delete("/api/keys/$first")
+    assert is_in(with_key(r.json().text("key")))
+    let last = post(CLIENT_CODE, "")
+    let pending = another_browser("late").begin("POST", PAIR_CLIENT, scan(last))
+    let stopped = post(CHECK_CLIENT, check_scan(last,true))
+    let status = pending.answer().status
+    assert (status == 200 && !stopped.is_null("key_id")) || (status == 410 && stopped.is_null("key_id"))
+    cannot_pair(last)
+} }
+
+@tag("app") test "client pairing in Settings handles cancellation, expiry, a fresh scan and revocation" { provide { TestEnv.Set } {
+    owned()
+    setup_is_done()
+    let _ = put("/api/address", "{address:'https://music.example.test:8443/arrtery/'}")
+    verify_scenarios(["pairing"])
+    assert get("/api/keys").all("keys").is_empty()
+    assert_no_strangers()
+} }

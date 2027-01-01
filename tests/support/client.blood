@@ -15,11 +15,17 @@ priv fn with_key(key: str) -> Client { Client { who: "key $key", key: key.clone(
 pub fn Client.cookies(c: Client) -> str needs { Effects } { TestEnv.noted("cookies ${c.who}") }
 pub fn Client.forget_cookies(c: Client) needs { Effects } { TestEnv.note("cookies ${c.who}", "") }
 
+/// A failed scan must never put the one-time code or bearer key into test output.
+priv fn exchange_summary(method: str, path: str, a: Answer, body: str = "") -> str {
+    if path.starts_with("/api/clients/") { return "$method $path: ${a.status}" }
+    if body == "" { "$method $path: ${a.shortly()}" } else { "$method $path $body answered ${a.shortly()}" }
+}
+
 /// Whatever the answer is. A header given as "" is left out.
 pub fn Client.ask_with(c: Client, method: str, path: str, body: Vec<u8>, own: Vec<(str, str)>) -> Answer needs { Effects } {
     let a = call(Server.port(), c.question(method, path, body, own))
     for set in a.headers_called("Set-Cookie") { c.keep_cookie(set.split(";").get_cloned(0) ?? "") }
-    TestEnv.note("last answer", "$method $path: ${a.shortly()}")
+    TestEnv.note("last answer", exchange_summary(method, path, a))
     a
 }
 priv fn Client.question(c: Client, method: str, path: str, body: Vec<u8>, own: Vec<(str, str)>) -> Ask needs { Effects } {
@@ -59,7 +65,7 @@ pub fn Client.ask(c: Client, method: str, path: str, body: str) -> Answer needs 
 priv fn Client.api(c: Client, method: str, path: str, body: str) -> Json needs { Effects } {
     let a = c.ask(method, path, body)
     if a.status < 200 || a.status > 299 {
-        wrong("$method $path $body answered ${a.shortly()}")
+        wrong(exchange_summary(method, path, a, body))
         return .Null
     }
     if a.body.is_empty() { .Null } else { a.json() }
@@ -68,7 +74,7 @@ priv fn Client.api(c: Client, method: str, path: str, body: str) -> Json needs {
 pub fn Client.refused(c: Client, status: u64, method: str, path: str, body: str) -> Json needs { Effects } {
     let a = c.ask(method, path, body)
     if a.status != status {
-        wrong("$method $path $body answered ${a.shortly()}, not $status")
+        wrong("${exchange_summary(method, path, a, body)}, not $status")
         return .Null
     }
     a.json().at("error")

@@ -18,6 +18,9 @@ priv const SIGN_IN: u32 = 99
 priv const SHORT: http.BodyPlan = .Worker { max_bytes: .Some(65_536) }
 
 priv fn sign_in_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(.Post, "/api/clients/code", CLIENT_CODE, SHORT)?
+    b.add_with_plan(.Post, "/api/clients/check", CHECK_CLIENT, SHORT)?
+    b.add_with_plan(.Post, "/api/clients/pair", PAIR_CLIENT, SHORT)?
     b.add_with_plan(.Post, "/api/setup/owner", MAKE_OWNER, SHORT)?
     b.add_with_plan(.Post, "/api/setup/step", STEP, SHORT)?
     b.add_with_plan(.Post, "/api/session", SIGN_IN, SHORT)?
@@ -30,14 +33,16 @@ priv fn sign_in_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 }
 
 /// `.None`: that address is not one of ours.
-priv fn sign_in_answers(route: u32, req: http.Request, caller: Option<Caller>, cost: HashCost) -> Option<http.Response> needs { digest.C, crypto.Crypto, native.Db, DryRun, Now, ChangeFeed, Edits, Pages, LoginLimits, TaskSignals, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn sign_in_answers(route: u32, req: http.Request, caller: Option<Caller>, cost: HashCost) -> Option<http.Response> needs { Pairings, digest.C, crypto.Crypto, native.Db, DryRun, Now, ChangeFeed, Edits, Pages, LoginLimits, TaskSignals, std.sys.Random } fails { native.DbError, ApiError } {
     match route {
+        PAIR_CLIENT => return .Some(pair_client(req)?)
         MAKE_OWNER => return .Some(make_owner(req, cost)?)
         SIGN_IN => return .Some(sign_in(req, cost)?)
         _ => {}
     }
     let .Some(c) = caller else { return .None }
     match route {
+        CLIENT_CODE | CHECK_CLIENT => .Some(client_code(route, req, c)?)
         STEP => .Some(setup_step(req)?)
         SIGN_OUT => .Some(sign_out(c)?)
         KEYS => .Some(keys()?)
@@ -69,6 +74,7 @@ priv const FIRST_HOUR: u64 = 3_600
     priv session: Option<i64>
     priv cookie: str = ""            // to be sent along with the answer, so that the browser keeps it longer
     priv read_only: bool = false     // a key that may only look
+    priv music_only: bool = false
 }
 
 // ---- who is asking
@@ -119,7 +125,7 @@ priv fn by_key(authorization: str) -> Option<Caller> needs { digest.C, native.Db
     if !digest.equal(k.mark, mark) { return .None }
     let now = Now.seconds()
     if now >= k.seen + 3_600 { store.key_used(id, now) ?? () }
-    .Some(Caller { who: "key $id", session: .None, read_only: k.read_only })
+    .Some(Caller { who: "key $id", session: .None, read_only: k.read_only, music_only: k.music_only })
 }
 
 /// "12.x7…": the number finds the row, and the rest has to fit its fingerprint.
@@ -190,14 +196,16 @@ priv fn from_elsewhere(site: Option<str>, origin: Option<str>, host: str, proxie
 // ---- setting up
 
 priv fn state(caller: Option<Caller>, build: BuildSaid) -> http.Response needs { native.Db, DryRun } fails { native.DbError } {
-    let owner = caller is .Some(c) && !c.read_only
     let access = match caller {
         .None => "anonymous"
+        .Some(c) if c.music_only => "music"
         .Some(c) if c.read_only => "read_only"
         .Some(c) if c.session.is_some() => "owner"
         _ => "full"
     }
-    answer(State { version: VERSION, setup: store.setup()?, signed_in: caller is .Some(_), access, music: owner && store.music_enabled()?, dry_run: if caller is .Some(_) { .Some(DryRun.only()) } else { .None }, build: if owner { .Some(build.clone()) } else { .None } })
+    let owner = access is "owner" | "full"
+    let music = (owner || access == "music") && store.music_enabled()?
+    answer(State { version: VERSION, setup: store.setup()?, signed_in: caller is .Some(_), access, music, dry_run: if caller is .Some(_) { .Some(DryRun.only()) } else { .None }, build: if owner { .Some(build.clone()) } else { .None } })
 }
 
 priv fn make_owner(req: http.Request, cost: HashCost) -> http.Response needs { digest.C, crypto.Crypto, native.Db, Now, std.sys.Random } fails { native.DbError, ApiError } {
@@ -301,7 +309,7 @@ priv fn owner() -> http.Response needs { native.Db } fails { native.DbError } {
 
 /// Another password. Everybody who came in with the old one has to come in again, except whoever changed it. A key was
 /// not made with a password, so it stays unless they say otherwise, and they are told how many there are.
-priv fn change_password(req: http.Request, caller: Caller, cost: HashCost) -> http.Response needs { digest.C, crypto.Crypto, native.Db, Now, LoginLimits, Edits, Pages, ChangeFeed, std.sys.Random } fails { native.DbError, ApiError } {
+priv fn change_password(req: http.Request, caller: Caller, cost: HashCost) -> http.Response needs { Pairings, digest.C, crypto.Crypto, native.Db, Now, LoginLimits, Edits, Pages, ChangeFeed, std.sys.Random } fails { native.DbError, ApiError } {
     let b = body_of<OtherPassword>(req)?
     defer std.text.zeroize(mut b.password)
     defer std.text.zeroize(mut b.new)
@@ -319,6 +327,7 @@ priv fn change_password(req: http.Request, caller: Caller, cost: HashCost) -> ht
     let why = weak(b.new, owner.name)
     if !why.is_empty() { fail ApiError { status: 422, code: "weak_password", said: why, field: "new" } }
     store.set_password(hash_password(b.new, random_bytes(16)?, cost)?)?
+    Pairings.clear()
     for id in store.end_other_sessions(session)? {
         Edits.clear("session $id")
         Pages.leave("session $id")
@@ -369,17 +378,21 @@ priv fn known_seal(id: str) -> str needs { crypto.Crypto, native.Db, std.sys.Ran
 
 @derive(std.Json) priv struct KeyName { priv name: str, priv read_only: Option<bool> }
 @derive(std.Json, Eq, Show) priv struct Keys { priv keys: Vec<Key> }
-@derive(std.Json, Eq, Show) priv struct Key { priv id: i64, priv name: str, priv made: u64, priv used: Option<u64>, priv read_only: bool }
+@derive(std.Json, Eq, Show) priv struct Key { priv id: i64, priv name: str, priv made: u64, priv used: Option<u64>, priv read_only: bool, priv music_only: bool }
 /// The only time the key itself is said.
 @derive(std.Json) priv struct NewKey { priv id: i64, priv name: str, priv key: str }
 
 priv fn keys() -> http.Response needs { native.Db } fails { native.DbError } {
-    answer(Keys { keys: store.keys()?.map({ k => Key { id: k.id, name: k.name.clone(), made: k.made, used: k.used, read_only: k.read_only } }) })
+    answer(Keys { keys: store.keys()?.map({ k => Key { id: k.id, name: k.name.clone(), made: k.made, used: k.used, read_only: k.read_only, music_only: k.music_only } }) })
+}
+priv fn key_name(text: str) -> str fails { ApiError } {
+    let name = text.trim()
+    if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Enter a name") }
+    name
 }
 priv fn make_key(req: http.Request) -> http.Response needs { digest.C, native.Db, Now, ChangeFeed, std.sys.Random } fails { native.DbError, ApiError } {
     let asked = body_of<KeyName>(req)?
-    let name = asked.name.trim()
-    if name.is_empty() || !one_line(name) || std.text.char_count(name) > 60 { fail bad("name", "Enter a name") }
+    let name = key_name(asked.name)?
     let secret = random_text(32)?
     defer std.text.zeroize(mut secret)
     let id = store.make_key(name, mark_of(secret), asked.read_only == .Some(true), Now.seconds())?

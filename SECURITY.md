@@ -8,7 +8,8 @@ Only the newest release is mended. arrtery is young, and there is one line of it
 
 ## What arrtery promises
 
-- Every page and address asks who you are, except whether arrtery is there, making the first owner, and signing in.
+- Every page and address asks who you are, except whether arrtery is there, making the first owner, signing in and redeeming a one-time pairing code.
+- Only an owner session can start pairing. The QR is generated locally. It contains the server address and a random code valid for one scan within two minutes. The server keeps only the code’s fingerprint in memory. The client receives its own revocable music key when it redeems the code.
 - A key or password that you gave it is never said again: not by the app, not by the API, not in the log.
 - It talks to what you connected, to the sites that know names and posters (TVmaze and TMDB), and to nobody else. No statistics, no look for updates unless you switch that on.
 - What comes from outside is not trusted: names, subtitles, archives, answers of sites, videos.

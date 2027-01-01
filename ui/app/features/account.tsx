@@ -1,5 +1,6 @@
+import { ConnectClient } from './connect-client'
 import { ReviewButton } from './reviews'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useRead, useWrite, useAction, sendWith } from '../api/client'
 import type { Requester } from '../api/schema'
 import {
@@ -65,13 +66,25 @@ export function Password() {
   )
 }
 export function Keys() {
+  const state = useRead('state')
   const q = useRead('keys')
+  const [client, setClient] = useState<number>()
+  const connected = useCallback(
+    (id: number) => {
+      setClient(id)
+      void q.refetch()
+    },
+    [q.refetch],
+  )
   const [name, set] = useState(''),
     [readOnly, toggle] = useState(true)
   const make = useWrite('POST keys', {}, () => set(''))
   const remove = useAction((id: number, prompt) => sendWith(prompt, 'DELETE keys/:id', undefined, { id }))
   return (
     <Stack gap="lg">
+      {state.data?.access === 'owner' && (
+        <ConnectClient key={String(state.data.music)} music={state.data.music} connected={connected} />
+      )}
       <Form
         pending={make.isPending}
         error={make.error}
@@ -96,12 +109,18 @@ export function Keys() {
       <Data query={q}>
         {(d) => (
           <List>
-            {d.keys.map((k) => (
+            {d.keys.toReversed().map((k) => (
               <Row key={k.id} spread>
                 <Stack gap="xs">
-                  <Text strong>{k.name}</Text>
+                  {client === k.id && (
+                    <Notice tone="success">{k.name} connected. Revoke this key to disconnect it.</Notice>
+                  )}
+                  <Text strong>
+                    {k.name}
+                    {k.music_only && ' · #' + k.id}
+                  </Text>
                   <Muted>
-                    {k.read_only ? 'Read only' : 'Full access'} ·{' '}
+                    {k.music_only ? 'Music only' : k.read_only ? 'Read only' : 'Full access'} ·{' '}
                     {k.used ? 'Last used ' + date(k.used) : 'Never used'}
                   </Muted>
                 </Stack>

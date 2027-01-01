@@ -56,6 +56,14 @@ From the terminal, use `arrtery music find "Song title" --kind song` and `arrter
 
 Turning music tracking off hides Music and pauses searches. Your collection and files stay in place.
 
+### Connect Murmur
+
+With music tracking on, open **Settings → API keys → Connect client**. In Murmur, sign in with Plex and scan the code. The code works once for two minutes. Keep it private. **New code** replaces it and **Cancel** invalidates it.
+
+Use an address the phone can reach. If you opened arrtery on localhost, reopen it at its network address or set **Settings → Public address**. For a reverse proxy, include the HTTPS port and path prefix, for example `https://music.example.test:8443/arrtery`. Use HTTP only on a trusted local network.
+
+Each scan adds a **Music only** key. It lets the client browse and search music and request songs and albums. Use **Revoke key** next to that client to disconnect it. Turning off music tracking pauses access for all music clients.
+
 ## CLI
 
 Run `arrtery` to browse commands or `arrtery help --search subtitles` to find one. Add `--help` for examples or `--help --json` for the command schema.
