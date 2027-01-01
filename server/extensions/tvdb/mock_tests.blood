@@ -1,5 +1,5 @@
 /// The same layer over the real libcurl, against tools/mock.
-namespace tvmaze
+namespace tvdb
 
 priv fn named(base: str, key: str) -> arrtery.Name needs { arrtery.Web } fails { arrtery.Problem } {
     let words = mock.look(base, "titles/$key")?
@@ -10,14 +10,14 @@ priv fn named(base: str, key: str) -> arrtery.Name needs { arrtery.Web } fails {
 priv fn facts(base: str, key: str) -> arrtery.Facts needs { arrtery.Web, arrtery.Catalogue } fails { arrtery.Problem } {
     arrtery.Catalogue.facts(named(base, key)?)? ?? fail arrtery.Problem { cause: .Unclear, said: "no $key" }
 }
-test "the mock TVmaze is understood: anime, specials, a web channel, tonight's episode" {
+test "the mock TheTVDB is understood: anime, specials, a web channel, tonight's episode" {
     provide { std.sys.Host, native.C } {
         let (worker, base) = mock.open(["--at", "2026-12-24T18:00:00Z"])?
         defer worker.abort()
         // Only the rate limiter can skip ahead. Curl still measures real network deadlines.
-        provide { native.Curl(.OnlyThisMachine, "") } { provide { mock.Into(base) } { provide { std.sys.Clock.Test } { provide { Pace.Shared() } { provide { Tvmaze(config()) } {
+        provide { native.Curl(.OnlyThisMachine, "") } { provide { mock.Into(base) } { provide { std.sys.Clock.Test } { provide { Pace.Shared() } { provide { Tvdb(config()) } {
             let two = arrtery.Catalogue.search("glass parish", .Show)?
-            assert two.len() == 2 && two.all({ f => f.name.title == "The Glass Parish" && f.poster.starts_with("https://static.tvmaze.com/") })
+            assert two.len() == 2 && two.all({ f => f.name.title == "The Glass Parish" && f.poster.starts_with("https://artworks.thetvdb.com/") })
             assert arrtery.Catalogue.search("nothing is called this at all", .Show)? == []
 
             let comets = facts(base, "paper-comets")?
@@ -29,13 +29,13 @@ test "the mock TVmaze is understood: anime, specials, a web channel, tonight's e
 
             // A whole season on one day, and nobody says when.
             let moths = facts(base, "moth-department")?
-            assert moths.country == "" && moths.episodes[8].airs == "2026-12-21"
+            assert moths.country == "US" && moths.episodes[8].airs == "2026-12-21"
             let office = facts(base, "tidewater-office")?
             assert office.episodes.any({ e => e.airs == "2026-12-24T13:15:00-05:00" }) && !office.ended && facts(base, "kettle-and-co")?.ended
 
-            mock.tell(base, "trouble", "{\"service\": \"tvmaze\", \"how\": \"busy\", \"seconds\": 1, \"times\": 1}")?
+            mock.tell(base, "trouble", "{\"service\": \"tvdb\", \"how\": \"busy\", \"seconds\": 1, \"times\": 1}")?
             assert arrtery.Catalogue.search("sable junction", .Show)?.len() == 1
-            mock.tell(base, "trouble", "{\"service\": \"tvmaze\", \"how\": \"away\"}")?
+            mock.tell(base, "trouble", "{\"service\": \"tvdb\", \"how\": \"away\"}")?
             assert (try arrtery.Catalogue.search("sable junction", .Show)) is .Err(arrtery.Problem { cause: .Offline, .. })
             assert mock.look(base, "requests?unknown=1")?.trim() == "[]"
         } } } } }

@@ -1,19 +1,17 @@
-/// Shows, their episodes and when they air, from TVmaze. What it says is documented at https://www.tvmaze.com/api.
-namespace tvmaze
+/// TheTVDB's official aired order, through the same Skyhook feed as Sonarr.
+namespace tvdb
 
-priv const SITE: str = "https://api.tvmaze.com"
+priv const SITE: str = "https://skyhook.sonarr.tv/v2/tvdb"
 
 pub fn parts() -> Vec<arrtery.Part> {
     [arrtery.Part {
-        id: "tvmaze", name: "TVmaze", role: .Catalogue,
+        id: "tvdb", name: "TheTVDB", role: .Catalogue,
         about: "Shows",
-        credit: .Some(arrtery.Credit { said: "Facts about shows come from TVmaze, under CC BY-SA 4.0.", link: "https://www.tvmaze.com" }),
+        credit: .Some(arrtery.Credit { said: "Series data provided by TheTVDB via Sonarr’s Skyhook.", link: "https://www.thetvdb.com" }),
     }]
 }
 
-/// `Pace` is provided once for the whole of arrtery, because TVmaze counts by address and not by who asks. Everything
-/// this asks goes through it.
-pub layer Tvmaze(config: arrtery.PartConfig): arrtery.Catalogue needs { Pace } {
+pub layer Tvdb(config: arrtery.PartConfig): arrtery.Catalogue needs { Pace } {
     fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Problem } {
         if kind == .Film { return [] }
         for w in ways_to_ask(words) {
@@ -24,10 +22,10 @@ pub layer Tvmaze(config: arrtery.PartConfig): arrtery.Catalogue needs { Pace } {
     }
     fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem } {
         if name.kind == .Film { return .None }
-        let .Some(show) = show_for(name)? else { return .None }
-        let akas = read<Vec<Aka>>("/shows/${show.id}/akas", 1)? ?? []
-        let episodes = read<Vec<Episode>>("/shows/${show.id}/episodes?specials=1", 1)? ?? []
-        .Some(facts_of(show, akas, episodes))
+        let .Some(id) = number_of(name)? else { return .None }
+        let .Some(show) = read<Show>("/shows/eng/$id/official")? else { return .None }
+        if show.id != id || show.title.trim().is_empty() { fail unreadable() }
+        .Some(show.facts()?)
     }
 }
 
@@ -107,50 +105,54 @@ priv fn without_year(words: str) -> str {
 priv fn find(words: str) -> Vec<Show> needs { Pace } fails { arrtery.Problem } {
     let q = ""
     std.enc.push_percent(mut q, words.trim(), .Component)
-    let hits = read<Vec<Hit>>("/search/shows?q=$q", 1)? ?? []
-    hits.map({ h => h.show.clone() })
+    let hits = read<Vec<Show>>("/search/?language=eng&term=$q")? ?? []
+    hits.filter({ s => s.id > 0 && !s.title.trim().is_empty() })
 }
 
-/// By a number when there is one. By name only when one show and no other fits.
-priv fn show_for(name: arrtery.Name) -> Option<Show> needs { Pace } fails { arrtery.Problem } {
+/// Never substitute a namesake for an imported or previously identified series.
+priv fn number_of(name: arrtery.Name) -> Option<u64> needs { Pace } fails { arrtery.Problem } {
+    for p in name.ids {
+        if p.key != "tvdb" { continue }
+        let id = std.num.parse_u64(p.value) ?? return .None
+        return if id > 0 { .Some(id) } else { .None }
+    }
     let known = false
-    // Its own number first. A show that was merged with another is no longer there, and the others still find it.
-    for (key, path, calls) in [("tvmaze", "/shows/", 1u64), ("tvdb", "/lookup/shows?thetvdb=", 2u64), ("imdb", "/lookup/shows?imdb=", 2u64)] {
-        for id in name.ids {
-            if id.key != key || id.value.is_empty() { continue }
+    for key in ["imdb", "tmdb"] {
+        for p in name.ids {
+            if p.key != key || p.value.is_empty() { continue }
             known = true
-            let value = ""
-            std.enc.push_percent(mut value, id.value, .Component)
-            // A lookup answers with where to go, and going there is a second call.
-            if read<Show>("$path$value", calls)? is .Some(s) { return .Some(s.clone()) }
+            let matches = find("$key:${p.value}")?.filter({ s => s.found().name.ids.contains(p) })
+            if matches.len() == 1 { return .Some(matches[0].id) }
         }
     }
     if known || name.title.trim().is_empty() { return .None }
-    let same = find(name.title)?.filter({ s => std.text.eq_fold(s.name, name.title) && (name.year is .None || s.year() == name.year) })
-    if same.len() == 1 { same.get_cloned(0) } else { .None }
+    let same = find(name.title)?.filter({ s => std.text.eq_fold(s.title, name.title) && (name.year is .None || s.year() == name.year) })
+    if same.len() == 1 { .Some(same[0].id) } else { .None }
 }
+
+pub fn unreadable() -> arrtery.Problem { arrtery.Problem { cause: .Unclear, said: "Skyhook sent an unreadable series listing" } }
 
 // ---- asking --------------------------------------------------------------------------------------
 
 /// How often one question is asked while the answer is "not now".
 priv const TRIES: u64 = 4
 
-/// `.None`: there is no such thing. `calls`: how many TVmaze will count for this one.
-priv fn read<T: std.Json>(path: str, calls: u64) -> Option<T> needs { Pace } fails { arrtery.Problem } {
+/// A 404 means there is no such show. Outages must leave the saved catalogue alone.
+priv fn read<T: std.Json>(path: str) -> Option<T> needs { Pace } fails { arrtery.Problem } {
     for _ in 0..TRIES {
-        let a = Pace.send(arrtery.WebRequest { url: "$SITE$path", wait_ms: PATIENCE_MS, changes: false }, calls)?
+        let a = Pace.send(arrtery.WebRequest { url: "$SITE$path", wait_ms: PATIENCE_MS, changes: false }, 1)?
         match a.status {
             200 => {
-                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail arrtery.Problem { cause: .Unclear, said: "TVmaze sent an unreadable answer" } }
+                let v = std.json.decode_bytes<T>(a.body) catch { std.json.Bad { .. } => fail unreadable() }
                 return .Some(v)
             }
             404 => { return .None }
             // They ask for a few seconds of quiet. Everybody else waits as well, or it would never end.
             429 => Pace.rest(seconds_in(a))
-            _ => fail arrtery.Problem { cause: .Offline, said: "TVmaze has a problem (error ${a.status}), retrying" }
+            _ => fail arrtery.Problem { cause: .Offline, said: "Skyhook has a problem (error ${a.status}), retrying" }
         }
     }
-    fail arrtery.Problem { cause: .Offline, said: "TVmaze's request limit is reached, retrying" }
+    fail arrtery.Problem { cause: .Offline, said: "Skyhook's request limit is reached, retrying" }
 }
 priv fn seconds_in(a: arrtery.WebResponse) -> u64 {
     let said = std.num.parse_u64(a.header("Retry-After") ?? "") ?? 5

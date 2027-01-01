@@ -1,7 +1,7 @@
 namespace store
 
 /// Three episodes that ours counts from the pilot, and what another list has of them.
-priv fn ours() -> arrtery.Facts fails { std.Malformed, std.Overflow } { a_show(["tvmaze 77"], a_list(["1x1 Pilot 2025-01-01 #11", "1x2 Low Water 2025-01-08 #12", "1x3 High Tide 2025-01-15 #13"])?) }
+priv fn ours() -> arrtery.Facts fails { std.Malformed, std.Overflow } { a_show(["tvdb 77"], a_list(["1x1 Pilot 2025-01-01 #11", "1x2 Low Water 2025-01-08 #12", "1x3 High Tide 2025-01-15 #13"])?) }
 priv fn theirs() -> arrtery.Facts fails { std.Malformed, std.Overflow } { a_show(["tmdb 9"], a_list(["0x1 Pilot 2025-01-01", "1x1 Low Water 2025-01-08", "1x2 High Tide 2025-01-15"])?) }
 priv fn told_by(f: arrtery.Facts) -> SecondListing { SecondListing { catalogue: "tmdb", facts: .Some(f.clone()) } }
 /// "1x2 1x1" for each unit: ours and theirs.
@@ -14,7 +14,7 @@ test "how another list counts is kept beside ours, and goes with it" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
         let t = add_title(new_show(), 10)?
-        assert keep_facts_with(t, "tvmaze", ours()?, false, .Some(told_by(theirs()?)), 1_800_000_000)? == .Some(t)
+        assert keep_facts_with(t, "tvdb", ours()?, false, .Some(told_by(theirs()?)), 1_800_000_000)? == .Some(t)
         assert both_numbers(t)? == ["1x1 0x1", "1x2 1x1", "1x3 1x2"]
         let .Some(f) = title_record(t)? else { return }
         assert f.title.lists == 2 && f.title.strange.is_empty() && f.units[1].label() == "S01E02" && f.title.name.title == "Harbour Lights"
@@ -43,7 +43,7 @@ test "a list that says the same is known, and takes no room" {
         lay_out()?
         let t = add_title(new_show(), 10)?
         let same = arrtery.Facts { name: arrtery.Name { ids: pairs(["tmdb 9"]), ..ours()?.name }, ..ours()? }
-        let _ = keep_facts_with(t, "tvmaze", ours()?, false, .Some(told_by(same)), 1_800_000_000)?
+        let _ = keep_facts_with(t, "tvdb", ours()?, false, .Some(told_by(same)), 1_800_000_000)?
         assert native.value<u64>(sql"SELECT count(*) FROM second_number")? == 0
         let .Some(f) = title_record(t)? else { return }
         assert f.title.lists == 2 && both_numbers(t)? == ["1x1", "1x2", "1x3"]
@@ -57,7 +57,7 @@ test "a list that is about another show, or does not know it, is not asked again
         let _ = film
         // Nobody is asked about a show of which our own list has not spoken yet.
         assert due_seconds(now, 9)?.is_empty()
-        let _ = keep_facts(t, "tvmaze", ours()?, false, now)?
+        let _ = keep_facts(t, "tvdb", ours()?, false, now)?
         assert due_seconds(now, 9)?.map({ d => d.title }) == [t] && asks_second(t, now)?
         second_failed(t, "tmdb", now)?
         assert due_seconds(now + 60, 9)?.is_empty() && !asks_second(t, now + 60)? && due_seconds(now + 3_600, 9)?.len() == 1

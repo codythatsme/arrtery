@@ -169,14 +169,14 @@ priv fn moth_set_aside() -> Json needs { Effects } {
 test "one show the list stumbles over does not hold up the rest" { provide { TestEnv.Set } {
     library()
     let _ = shelve(tv(), "[kettle-and-co, glass-parish-2021, moth-department]", "show")
-    trouble("tvmaze", "how: error, only: '/shows/${mock("titles/moth-department").text("tvmaze")}/episodes'")
+    trouble("tvdb", "how: error, only: '/v2/tvdb/shows/eng/${mock("titles/moth-department").text("tvdb")}/official'")
     let _ = choose_folders()
     let r = expect_eventually_every(500, "it to be set aside", 60) { => moth_set_aside() }
     assert same(r.rows("unclear", "name"), ["The Moth Department (2025)"])
     assert r.text("unclear/0/said").contains("Lookup keeps failing")
     assert r.is_null("problem")
-    assert get("/api/connections").is_null("connections/[part=tvmaze]/problem")
-    trouble("tvmaze", "how: fine")
+    assert get("/api/connections").is_null("connections/[part=tvdb]/problem")
+    trouble("tvdb", "how: fine")
     advance_clock("25h")
     let _ = expect_eventually("it to be known after all", 20) { => title("The Moth Department").has("id") && !recognition().is("unclear") }
 } }
@@ -185,23 +185,23 @@ test "one show the list stumbles over does not hold up the rest" { provide { Tes
 test "one show that ends arrtery each time is left alone, and not its list" { provide { TestEnv.Set } {
     library()
     let _ = shelve(tv(), "[kettle-and-co, glass-parish-2021, moth-department]", "show")
-    let bad = "/shows/${mock("titles/moth-department").text("tvmaze")}/episodes"
-    trouble("tvmaze", "how: slow, seconds: 15, only: '$bad'")
+    let bad = "/v2/tvdb/shows/eng/${mock("titles/moth-department").text("tvdb")}/official"
+    trouble("tvdb", "how: slow, seconds: 15, only: '$bad'")
     let _ = choose_folders()
     for _ in 0..3 {
-        let before = asked("tvmaze", bad).len()
+        let before = asked("tvdb", bad).len()
         if !Server.alive() { Server.start() }
-        let _ = expect_eventually("it to be asked", 20) { => asked("tvmaze", bad).len() > before }
+        let _ = expect_eventually("it to be asked", 20) { => asked("tvdb", bad).len() > before }
         Server.kill()
     }
     no_trouble()
-    let before = asked("tvmaze", bad).len()
+    let before = asked("tvdb", bad).len()
     Server.start()
     let r = expect_eventually_every(500, "it to be set aside", 60) { => moth_set_aside() }
     assert same(r.rows("unclear", "name"), ["The Moth Department (2025)"])
     assert title("Kettle & Co.").is("id") && title("The Glass Parish").is("id")
-    assert get("/api/connections").is_null("connections/[part=tvmaze]/problem")
-    assert asked("tvmaze", bad).len() == before
+    assert get("/api/connections").is_null("connections/[part=tvdb]/problem")
+    assert asked("tvdb", bad).len() == before
 } }
 
 test "it stops in the middle of recognising when asked" { provide { TestEnv.Set } {
@@ -574,4 +574,4 @@ test "facts are asked for again in time and not all at once" { provide { TestEnv
     let _ = expect_eventually("all four to be asked about again", 20) { => facts_asked() >= before + 8 }
     assert recognition().num("known") == 24 + 3
 } }
-priv fn facts_asked() -> u64 needs { Effects } { asked("tmdb", "").len() + asked("tvmaze", "").len() }
+priv fn facts_asked() -> u64 needs { Effects } { asked("tmdb", "").len() + asked("tvdb", "").len() }

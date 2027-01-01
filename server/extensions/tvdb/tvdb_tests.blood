@@ -1,0 +1,151 @@
+namespace tvdb
+
+priv fn config() -> arrtery.PartConfig { arrtery.PartConfig { settings: Map.new(), roots: [], home: "" } }
+priv fn ids(key: str, value: str) -> arrtery.Name { arrtery.Name { kind: .Show, title: "", ids: [arrtery.Pair { key: key.clone(), value: value.clone() }] } }
+priv fn told(path: str, answer: str) -> arrtery.Exchange { arrtery.Exchange { url: "$SITE$path", answer: std.bytes.of_str(answer) } }
+
+priv const HARBOUR: str = r#"{"tvdbId":501,"title":"Harbour Lights","originalTitle":"Havnelys","originalCountry":"nor","originalLanguage":"nor","status":"Ended",
+    "runtime":58,"firstAired":"2021-03-04","imdbId":"tt0000501","tmdbId":78,"images":[{"coverType":"Banner","url":"banner"},{"coverType":"Poster","url":"https://artworks.thetvdb.com/banners/posters/501.jpg"}],
+    "timeOfDay":{"hours":23,"minutes":35},"overview":"A story of boats & fog.","translations":[{"title":"Havnelys"},{"title":"harbour lights"},{"title":"Hafenlichter"}],
+    "alternativeTitles":[{"title":"The Lights"}],"seasonTypes":[{"type":"dvd","seasonNumbers":[1,2,9,10]}],
+    "episodes":[{"tvdbShowId":501,"tvdbId":70,"title":"Making of","seasonNumber":0,"episodeNumber":3,"airDate":"2021-02-01","runtime":20},
+        {"tvdbId":71,"title":"Low Water","seasonNumber":1,"episodeNumber":1,"airDate":"2021-03-04","airDateUtc":"2021-03-05T04:35:00Z","runtime":58},
+        {"tvdbId":72,"title":"TBA","seasonNumber":2,"episodeNumber":12,"absoluteEpisodeNumber":47},
+        {"tvdbId":60,"seasonNumber":0,"episodeNumber":25}]}"#
+
+test "official numbers survive gaps, undated specials and other season orders" {
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([told("/shows/eng/501/official", HARBOUR)]) } { provide { Tvdb(config()) } {
+        let .Some(f) = arrtery.Catalogue.facts(ids("tvdb", "501"))? else { fail std.NotFound {} }
+        assert f.name == arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021), ids: [arrtery.Pair { key: "tvdb", value: "501" }, arrtery.Pair { key: "imdb", value: "tt0000501" }, arrtery.Pair { key: "tmdb", value: "78" }] }
+        assert f.about == "A story of boats & fog."
+        assert f.language == "no" && f.country == "NO" && f.minutes == 58 && f.ended && f.poster == "https://artworks.thetvdb.com/banners/posters/501.jpg"
+        assert f.aliases.map({ a => a.title.clone() }) == ["Havnelys", "The Lights", "Hafenlichter"]
+        assert f.episodes.map({ e => (e.season, e.episode, e.airs.clone()) }) == [
+            (0, 3, "2021-02-01"), (1, 1, "2021-03-04T23:35:00-05:00"), (2, 12, ""), (0, 25, ""),
+        ]
+        assert f.episodes[2].title == "" && f.episodes[2].absolute == .Some(47)
+        assert f.episodes[1].ids == [arrtery.Pair { key: "tvdb", value: "71" }]
+        assert arrtery.Canned.unmet() == []
+    } } }
+}
+
+test "a series ID takes priority, external IDs are verified and namesakes need a year" {
+    let list = r#"[{"tvdbId":8,"title":"Harbour Lights","firstAired":"1999-01-01"},{"tvdbId":501,"title":"Harbour Lights","firstAired":"2021-03-04","imdbId":"tt0000501","tmdbId":78}]"#
+    let show = told("/shows/eng/501/official", HARBOUR)
+    let search = told("/search/?language=eng&term=Harbour%20Lights", list)
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([
+        show.clone(), arrtery.Exchange { url: "$SITE/shows/eng/6/official", status: 404 }
+        told("/search/?language=eng&term=imdb%3Att9", list)
+        told("/search/?language=eng&term=imdb%3Att0000501", list), show.clone()
+        told("/search/?language=eng&term=tmdb%3A78", list), show.clone()
+        search.clone(), search.clone(), show, search
+    ]) } { provide { Tvdb(config()) } {
+        let both = arrtery.Name { kind: .Show, title: "Harbour Lights", ids: [arrtery.Pair { key: "imdb", value: "tt9" }, arrtery.Pair { key: "tvdb", value: "501" }] }
+        assert arrtery.Catalogue.facts(both)? is .Some(_)
+        assert arrtery.Catalogue.facts(arrtery.Name { title: "Harbour Lights", ..ids("tvdb", "6") })? is .None
+        assert arrtery.Catalogue.facts(arrtery.Name { title: "Harbour Lights", ..ids("imdb", "tt9") })? is .None
+        assert arrtery.Catalogue.facts(ids("imdb", "tt0000501"))? is .Some(_)
+        assert arrtery.Catalogue.facts(ids("tmdb", "78"))? is .Some(_)
+        assert arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "Harbour Lights" })? is .None
+        assert arrtery.Catalogue.facts(arrtery.Name { kind: .Show, title: "Harbour Lights", year: .Some(2021) })? is .Some(_)
+        let found = arrtery.Catalogue.search(" Harbour Lights ", .Show)?
+        assert found.map({ f => f.name.year }) == [.Some(1999), .Some(2021)]
+        assert arrtery.Catalogue.search("Harbour", .Film)? == [] && arrtery.Catalogue.facts(arrtery.Name { kind: .Film, title: "Harbour" })? is .None
+        assert arrtery.Canned.unmet() == []
+    } } }
+}
+
+test "an incomplete, conflicting or misdirected listing cannot replace the saved episodes" {
+    let path = "/shows/eng/501/official"
+    for body in [r#"{"tvdbId":501,"title":"Harbour"}"#, r#"{"tvdbId":7,"title":"Harbour","episodes":[]}"#, HARBOUR.replace("tvdbShowId\":501", "tvdbShowId\":2"), HARBOUR.replace("episodeNumber\":25", "episodeNumber\":3")] {
+        provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([told(path, body)]) } { provide { Tvdb(config()) } {
+            assert (try arrtery.Catalogue.facts(ids("tvdb", "501"))) is .Err(arrtery.Problem { cause: .Unclear, .. })
+        } } }
+    }
+}
+
+test "told to slow down, it waits and asks again" {
+    let busy = arrtery.Exchange { url: "$SITE/search/?language=eng&term=x", status: 429, headers: [arrtery.Pair { key: "Retry-After", value: "7" }] }
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([busy.clone(), told("/search/?language=eng&term=x", "[]"), busy.clone(), busy.clone(), busy.clone(), busy.clone()]) } { provide { Tvdb(config()) } {
+        assert arrtery.Catalogue.search("x", .Show)? == []
+        let waited = std.sys.Clock.now() / 1_000_000
+        assert waited >= 7_000 && waited < 9_000
+        assert (try arrtery.Catalogue.search("x", .Show)) is .Err(arrtery.Problem { cause: .Offline, .. })
+        assert arrtery.Canned.unmet() == []
+    } } }
+}
+test "what cannot be read, and trouble over there, is a problem and never an empty show" {
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([
+        told("/search/?language=eng&term=a", "<html>"), arrtery.Exchange { url: "$SITE/search/?language=eng&term=b", status: 502 }
+        arrtery.Exchange { url: "$SITE/shows/eng/7/official", problem: .Some(arrtery.Problem { cause: .Offline, said: "gone" }) }
+    ]) } { provide { Tvdb(config()) } {
+        assert (try arrtery.Catalogue.search("a", .Show)) is .Err(arrtery.Problem { cause: .Unclear, .. })
+        assert (try arrtery.Catalogue.search("b", .Show)) is .Err(arrtery.Problem { cause: .Offline, .. })
+        assert (try arrtery.Catalogue.facts(ids("tvdb", "7"))) is .Err(arrtery.Problem { cause: .Offline, .. })
+    } } }
+}
+
+test "never more than twenty calls in any ten seconds" {
+    let line = Line {}
+    let now: u64 = 0
+    let made: Vec<u64> = []
+    for i in 0..200 {
+        // Sometimes nobody asks for a while, and then many at once.
+        if i % 37 == 0 { now += 9_000_000_000 }
+        let calls: u64 = if i % 5 == 0 { 2 } else { 1 }
+        let .Some(wait) = take_turn(mut line, now, calls, 60_000_000_000) else { continue }
+        now += wait
+        for _ in 0..calls { made.push(now) }
+    }
+    assert made.len() > 200
+    for i in 0..made.len() - 20 { assert made[i + 20] - made[i] > 10_000_000_000 }
+}
+/// Whoever is asked while another question is still open says so.
+priv layer Crowd(open: std.sync.Shared<std.sync.Atomic<u64>>): arrtery.Web needs { std.sys.Clock } {
+    fn send(ask: arrtery.WebRequest) -> arrtery.WebResponse {
+        let others = open.with { n => n.fetch_add(1, .SeqCst) }
+        std.sys.Clock.sleep(std.time.millis(20))
+        let _ = open.with { n => n.fetch_sub(1, .SeqCst) }
+        arrtery.WebResponse { status: if others == 0 { 200 } else { 500 }, headers: [], body: b"[]" }
+    }
+}
+test "one question at a time, whoever asks, so that one connection does" {
+    let open = std.sync.Shared.new_atomic<u64>(0)
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { provide { Crowd(open) } { provide { Pace.Shared() } { provide { Tvdb(config()) } {
+        let fine = std.tasks.par_map([i for i in 0..4], { i => (try arrtery.Catalogue.search("x$i", .Show)).is_ok() })
+        assert fine == [true, true, true, true]
+    } } } }
+    std.sync.Shared.release_atomic(move open)
+}
+test "who comes when the line is a minute long is told so" {
+    let line = Line {}
+    let taken: u64 = 0
+    for _ in 0..500 { if take_turn(mut line, 0, 1, 60_000_000_000) is .Some(_) { taken += 1 } }
+    assert taken > 80 && taken < 100
+}
+
+test "it is asked so that it finds things, the most exact first and no more than four times" {
+    let ways: Vec<(str, str)> = [
+        ("Harbour Lights", "Harbour Lights"), ("Harbour Lights (2021)", "Harbour Lights"), ("K.T. Moss", "K.T. Moss"), ("K T Moss", "KT Moss | K T Moss"), ("Aunt Ida's Guild of L A M P S", "Aunt Ida's Guild of LAMPS | Aunt Ida's Guild of L A M P S | Ida's Guild of LAMPS | Aunt Ida's")
+        ("Regatta 9 - Race to the Pier", "Regatta 9 Race to the Pier | Regatta 9 | Race to the Pier | 9 Race to the Pier"), ("Umbrella Slayer: Kasa no Yaiba", "Umbrella Slayer Kasa no Yaiba | Umbrella Slayer | Kasa no Yaiba | Slayer Kasa no Yaiba")
+        ("Lamp Street (US)", "Lamp Street (US) | Lamp Street | Street (US)"), ("Lamp Street US", "Lamp Street US | Lamp Street | Street US"), ("KWB Ruthless Gardeners", "KWB Ruthless Gardeners | Ruthless Gardeners")
+        ("  ", ""), ("-", ""), ("O", "O"), ("鯨の郵便局", "鯨の郵便局"), ("été - é", "été é | été")
+    ]
+    for (words, wanted) in ways { assert "$words: ${std.text.join(ways_to_ask(words), " | ")}" == "$words: $wanted" }
+}
+test "nothing more is asked once something came" {
+    let hit = "[$HARBOUR]"
+    provide { std.sys.Clock.Test } { provide { Pace.Shared(), arrtery.Web.Canned([told("/search/?language=eng&term=Harbour%20Lights%20US", "[]"), told("/search/?language=eng&term=Harbour%20Lights", hit)]) } { provide { Tvdb(config()) } {
+        let found = arrtery.Catalogue.search("Harbour Lights US", .Show)?
+        assert found.len() == 1 && found[0].name.title == "Harbour Lights" && found[0].country == "NO"
+    } } }
+}
+
+test "weighted reservations preserve the burst, patience and cooldown" {
+    let line = Line {}
+    assert take_turn(mut line, 0, 5, 0) == .Some(0)
+    assert take_turn(mut line, 0, 2, 2 * STEP - 1) is .None
+    assert take_turn(mut line, 0, 2, 2 * STEP) == .Some(2 * STEP)
+    cool_down(mut line, 5 * STEP)
+    assert take_turn(mut line, 0, 1, 6 * STEP) == .Some(6 * STEP)
+}

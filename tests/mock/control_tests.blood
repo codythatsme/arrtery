@@ -2,7 +2,7 @@
 /// clearing up. Everything else that is tested leans on these.
 namespace tests
 
-priv const OFFICE_AT_TVMAZE: str = "/at/api.tvmaze.com/shows/900001"
+priv const OFFICE_AT_TVDB: str = "/at/skyhook.sonarr.tv/v2/tvdb/shows/eng/8900001/official"
 
 /// What somebody hears within so many milliseconds: "an answer", "nothing", or that they "hung up".
 priv fn what_is_heard(path: str, ms: u64) -> str needs { Effects } {
@@ -86,14 +86,14 @@ test "every kind of trouble is what it says, and passes" { provide { TestEnv.Set
 
 test "trouble can wait, be picky and pass by itself" { provide { TestEnv.Set } {
     start_stopped_mock()
-    trouble("tvmaze", "how: error, after: 2, only: episodes")
+    trouble("tvdb", "how: error, after: 2, only: 8900001")
     let seen: Vec<u64> = []
-    for path in ["", "/episodes", "/episodes", "/episodes", ""] { seen.push(visit("$OFFICE_AT_TVMAZE$path").status) }
+    for id in ["8900002", "8900001", "8900001", "8900001", "8900002"] { seen.push(visit(OFFICE_AT_TVDB.replace("8900001", id)).status) }
     assert std.text.show(seen) == "[200, 200, 200, 500, 200]"
-    trouble("tvmaze", "how: error, times: 2")
+    trouble("tvdb", "how: error, times: 2")
     seen = []
     // The same service under both of its addresses.
-    for path in [OFFICE_AT_TVMAZE, "/tvmaze/shows/900001", OFFICE_AT_TVMAZE] { seen.push(visit(path).status) }
+    for path in [OFFICE_AT_TVDB, "/tvdb/v2/tvdb/shows/eng/8900001/official", OFFICE_AT_TVDB] { seen.push(visit(path).status) }
     assert std.text.show(seen) == "[500, 500, 200]"
 } }
 

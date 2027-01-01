@@ -20,7 +20,7 @@ priv fn parts_with(keys: KeySet) -> Vec<arrtery.Part> {
     all.append_move(move transmission.parts())
     all.append_move(move opensubtitles.parts(keys.opensubtitles))
     all.append_move(move tmdb.parts(keys.tmdb))
-    all.append_move(move tvmaze.parts())
+    all.append_move(move tvdb.parts())
     all.append_move(move webhook.parts())
     // What somebody wants to hear is arrtery's to know, and no messenger's.
     // Nor is what somebody calls our folders.
@@ -37,10 +37,10 @@ priv fn parts_with(keys: KeySet) -> Vec<arrtery.Part> {
     all
 }
 
-/// What parts share for as long as arrtery runs. TVmaze counts questions by address, whoever asks them, and
+/// What parts share for as long as arrtery runs. Show lookups share a request limit, and
 /// OpenSubtitles counts how often somebody signs in. `Line` and `Tasks` are for engines, which speak
 /// something else than HTTP, over several connections at once.
-priv bundle Outside = { arrtery.Web, arrtery.Tcp, DryRun, tvmaze.Pace, opensubtitles.Desk, BundledKeys, std.sys.Clock, std.tasks.Tasks }
+priv bundle Outside = { arrtery.Web, arrtery.Tcp, DryRun, tvdb.Pace, opensubtitles.Desk, BundledKeys, std.sys.Clock, std.tasks.Tasks }
 
 /// Does a job with the part behind a connection. The layer lives for one job: what must live longer, such as a queue
 /// that is watched, is a job of its own.
@@ -59,7 +59,7 @@ priv fn do_job(part: str, config: arrtery.PartConfig, job: Job) -> CheckResult n
         "opensubtitles" => provide { opensubtitles.Opensubtitles(config) } { as_subtitles(job)? }
         "webhook" => provide { webhook.Webhook(config) } { as_notifier(job)? }
         "tmdb" => provide { tmdb.Tmdb(config, BundledKeys.tmdb()) } { as_catalogue(job, .Film)? }
-        "tvmaze" => provide { tvmaze.Tvmaze(config) } { as_catalogue(job, .Show)? }
+        "tvdb" => provide { tvdb.Tvdb(config) } { as_catalogue(job, .Show)? }
         _ => fail unknown(part)
     }
 }
@@ -245,12 +245,12 @@ priv enum Question { Search { kind: arrtery.Kind, words: str }, Facts { name: ar
 priv enum Reply { Found { all: Vec<arrtery.Found> }, Facts { of: Option<arrtery.Facts> } }
 
 /// Whose word counts for films, and whose for shows.
-priv fn catalogue_of(kind: arrtery.Kind) -> str { if kind == .Film { "tmdb" } else { "tvmaze" } }
+priv fn catalogue_of(kind: arrtery.Kind) -> str { if kind == .Film { "tmdb" } else { "tvdb" } }
 
 priv fn consult(part: str, config: arrtery.PartConfig, q: Question) -> Reply needs { Outside } fails { arrtery.Problem } {
     match part {
         "tmdb" => provide { tmdb.Tmdb(config, BundledKeys.tmdb()) } { reply_to(q)? }
-        "tvmaze" => provide { tvmaze.Tvmaze(config) } { reply_to(q)? }
+        "tvdb" => provide { tvdb.Tvdb(config) } { reply_to(q)? }
         _ => fail unknown(part)
     }
 }
@@ -304,14 +304,14 @@ priv fn end_deadline(move until: std.sync.Mutex<u64>) { let _ = std.sync.Mutex.i
 priv fn do_within(seconds: u64, part: str, config: arrtery.PartConfig, job: Job) -> CheckResult needs { digest.C, Outside } fails { arrtery.Problem } {
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
     let hidden = secrets_in(part, config)
-    let w = try { provide { TimeLimited(until), TimeLimitedTcp(until), tvmaze.Pace.Within(until) } { do_job(part, config, job)? } } catch { s => fail hushed(s, hidden) }
+    let w = try { provide { TimeLimited(until), TimeLimitedTcp(until), tvdb.Pace.Within(until) } { do_job(part, config, job)? } } catch { s => fail hushed(s, hidden) }
     CheckResult { hints: w.hints.map({ h => hush(h, hidden) }), problem: if w.problem is .Some(s) { .Some(hushed(s, hidden)) } else { .None }, puts: w.puts.clone(), count: w.count, own_items: w.own_items.clone(), title: hush(w.title, hidden) }
 }
 /// The same for looking something up while somebody waits for it.
 priv fn consult_within(seconds: u64, part: str, config: arrtery.PartConfig, q: Question) -> Reply needs { Outside } fails { arrtery.Problem } {
     let until = std.sys.Clock.now() + seconds * 1_000_000_000
     let hidden = secrets_in(part, config)
-    try { provide { TimeLimited(until), tvmaze.Pace.Within(until) } { consult(part, config, q)? } } catch { s => fail hushed(s, hidden) }
+    try { provide { TimeLimited(until), tvdb.Pace.Within(until) } { consult(part, config, q)? } } catch { s => fail hushed(s, hidden) }
 }
 
 // ---- what nobody may read

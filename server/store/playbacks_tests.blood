@@ -3,7 +3,7 @@ namespace store
 priv fn linked(part: str) -> u64 needs { native.Db } fails { native.DbError } { connect(part, part, Map.new(), 1)? }
 priv fn somebody(id: str, name: str) -> arrtery.Person { arrtery.Person { id: id.clone(), name: name.clone() } }
 priv fn whoever(connection: u64, who: arrtery.Person, asks: bool) -> u64 needs { native.Db } fails { native.DbError } { native.write { mut tx => person_in(mut tx, connection, who, asks)? }? }
-priv const TV: FactSources = FactSources { films: "tmdb", shows: "tvmaze" }
+priv const TV: FactSources = FactSources { films: "tmdb", shows: "tvdb" }
 
 priv fn a_film_watchlist_item(key: str, who: arrtery.Person, title: str, id: str) -> arrtery.WatchlistItem {
     arrtery.WatchlistItem { key: "${who.id} $key", who: who.clone(), name: arrtery.Name { kind: .Film, title: title.clone(), year: .Some(2024), ids: if id == "" { [] } else { [arrtery.Pair { key: "tmdb", value: id.clone() }] } } }
@@ -134,11 +134,11 @@ priv fn wanted_now(t: core.TitleId) -> str needs { native.Db } fails { native.Db
 /// A show with two episodes, of which the owner had both and let the first one go.
 priv fn a_half_kept_show() -> core.TitleId needs { native.Db } fails { native.DbError } {
     let show = add_title(new_show(), 10)?
-    let _ = keep_facts(show, "tvmaze", a_show([], a_list(["1x1 Pilot 2020-01-01 #11", "1x2 Salt 2020-01-08 #12"]) ?? []), false, 1_000)?
+    let _ = keep_facts(show, "tvdb", a_show([], a_list(["1x1 Pilot 2020-01-01 #11", "1x2 Salt 2020-01-08 #12"]) ?? []), false, 1_000)?
     let _ = put(show, 2, "Harbour Lights/S01E02.mkv")?
     show
 }
-priv fn a_show_watchlist_item(who: arrtery.Person) -> arrtery.WatchlistItem { arrtery.WatchlistItem { key: "${who.id} h", who: who.clone(), name: arrtery.Name { kind: .Show, title: "Harbour Lights", ids: [arrtery.Pair { key: "tvmaze", value: "77" }] } } }
+priv fn a_show_watchlist_item(who: arrtery.Person) -> arrtery.WatchlistItem { arrtery.WatchlistItem { key: "${who.id} h", who: who.clone(), name: arrtery.Name { kind: .Show, title: "Harbour Lights", ids: [arrtery.Pair { key: "tvdb", value: "77" }] } } }
 test "a list that has a slip asks for nothing anew, and what the owner deleted stays deleted" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let list = linked_first()?
@@ -244,7 +244,7 @@ test "what is here already needs no yes, and a show that goes on gets no new epi
         lay_out()?
         let list = linked("plex.watchlist")?
         let show = add_title(new_show(), 10)?
-        let _ = keep_facts(show, "tvmaze", a_show([], a_list(["1x1 Pilot 2020-01-01"])?), false, 1_000)?
+        let _ = keep_facts(show, "tvdb", a_show([], a_list(["1x1 Pilot 2020-01-01"])?), false, 1_000)?
         let _ = put(show, 1, "S01E01.mkv")?
         let film = add_title(NewTitle { kind: .Film, lead: "tmdb", name: "Moth Season", year: .Some(2024), ids: [arrtery.Pair { key: "tmdb", value: "31" }] }, 1)?
         let _ = keep_facts(film, "tmdb", arrtery.Facts { name: arrtery.Name { kind: .Film, title: "Moth Season", year: .Some(2020), ids: [arrtery.Pair { key: "tmdb", value: "31" }] }, out: "2020-01-01" }, false, 1_000)?
@@ -467,7 +467,7 @@ test "a yes may be to less than all of it, and then nobody still waits for the r
         provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
             let list = linked_first()?
             let show = add_title(new_show(), 10)?
-            let _ = keep_facts(show, "tvmaze", a_show([], a_list(["1x1 Pilot 2020-01-01 #11", "1x2 Salt 2020-01-08 #12"])?), false, 1_000)?
+            let _ = keep_facts(show, "tvdb", a_show([], a_list(["1x1 Pilot 2020-01-01 #11", "1x2 Salt 2020-01-08 #12"])?), false, 1_000)?
             let _ = heed(list, "plex.watchlist", [a_show_watchlist_item(somebody("n", "Noor")), a_show_watchlist_item(somebody("s", "Sam"))], TV, NOW)?
             assert approve(asked_for("asked")?[0].id, .None, .Some(only), NOW + 5)? is .Some(_) && asked_for("asked")?.is_empty() && wanted_units(show)? == fits
         } }
@@ -487,8 +487,8 @@ test "what comes out soon has its moment, and yesterday's evening elsewhere may 
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
         for (name, airs) in [("Far", "2026-12-23T22:30:00-05:00"), ("Gone", "2026-12-23T09:00:00-05:00"), ("Day", "2026-12-24"), ("Old", "2026-12-23"), ("Late", "2027-02-24")] {
-            let t = add_title(NewTitle { kind: .Show, lead: "tvmaze", name: name.clone() }, 10)?
-            let _ = keep_facts(t, "tvmaze", arrtery.Facts { name: arrtery.Name { kind: .Show, title: name.clone() }, episodes: [arrtery.Episode { season: 1, episode: 1, title: "One", airs: airs.clone() }] }, false, 1_000)?
+            let t = add_title(NewTitle { kind: .Show, lead: "tvdb", name: name.clone() }, 10)?
+            let _ = keep_facts(t, "tvdb", arrtery.Facts { name: arrtery.Name { kind: .Show, title: name.clone() }, episodes: [arrtery.Episode { season: 1, episode: 1, title: "One", airs: airs.clone() }] }, false, 1_000)?
             assert monitor_title(t, .All, 1_000)?
         }
         // The morning of 24 December in Greenwich.

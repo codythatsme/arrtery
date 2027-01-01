@@ -30,6 +30,8 @@ For a headless server, see `arrtery service install --help` or use the [Docker C
 2. Connect Plex or Jellyfin if you want to track watch history.
 3. Add an indexer and a downloader, or configure them later in Settings.
 
+For TV, arrtery gets TheTVDB’s official aired order through Sonarr’s Skyhook service. You don’t need to install Sonarr or supply a TV API key. Specials appear in season 0.
+
 | Source | Indexer | Downloader |
 | --- | --- | --- |
 | Usenet | Newznab | arrtery with a news server account, or SABnzbd |

@@ -209,7 +209,7 @@ const screens = [
   'title/12',
   'title/24',
   'add',
-  'find/show/tvmaze%3A900044',
+  'find/show/tvdb%3A8900044',
   'activity',
   'requests',
   'questions',
@@ -1047,7 +1047,7 @@ async function titleActions({ page, goto, loc, see, button }) {
     const response = await route.fetch()
     await route.fulfill({ response, json: { ...(await response.json()), seasons: [] } })
   })
-  await goto('find/show/tvmaze%3A900044')
+  await goto('find/show/tvdb%3A8900044')
   const monitor = loc('combobox', 'Monitor')
   await monitor.waitFor()
   assert.equal(await monitor.getByRole('option', { name: 'One season' }).count(), 0)

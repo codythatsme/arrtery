@@ -178,3 +178,33 @@ test "initialization never changes a claimed, newer or modified database" {
         assert state(schema())? is .Foreign
     } }
 }
+
+test "released shows refresh by TVDB ID without losing local episodes or counting absent seasons" {
+    provide { std.tasks.PoolTasks, native.C, std.sys.Host } {
+        provide { native.Db.Open(":memory:", .{ foreign_keys: false, wait_ms: 1_000 }) } {
+            fill(std.sys.Fs.read_text("server/store/released/1.sql")?)?
+            fill(r#"UPDATE title SET selection = '{"since":10,"follow":true,"future":false,"missing":false,"known":[1,2],"seasons":[1],"episodes":[{"season":1,"episode":1,"day":"2021-03-04","monitored":true,"present":true}]}' WHERE id = 2;"#)?
+            fill("INSERT INTO unit(id, title, season, episode) VALUES (901, 2, 9, 1), (902, 2, 10, 1), (903, 2, 2, 13);
+                  INSERT INTO unit_facts(unit, catalogue, name, airs) VALUES
+                    (901, 'tvmaze', 'Look Back', '2025-06-01'), (902, 'tvmaze', 'Highlights', '2025-07-01'),
+                    (903, 'tvmaze', 'Making Waves', '2024-01-03');
+                  INSERT INTO number(title, catalogue, by, season, episode, unit) VALUES
+                    (2, 'tvmaze', 'aired', 9, 1, 901), (2, 'tvmaze', 'aired', 10, 1, 902), (2, 'tvmaze', 'aired', 2, 13, 903);")?
+            upgrade(schema())?
+            let t = core.TitleId { n: 2 }
+            let .Some(d) = beginnings(.Some(t), 0)?.get_cloned(0) else { return assert false }
+            assert d.catalogue == "tvdb" && d.name.ids.contains(arrtery.Pair { key: "tvdb", value: "8900006" })
+            assert native.value<str>(sql"SELECT part FROM connection WHERE id = 2")? == "tvdb"
+            let files = native.column<u64>(sql"SELECT file FROM file_unit WHERE unit = 2")?
+            assert !files.is_empty()
+            let fresh = a_show(["tvdb 8900006"], a_list(["1x1 Pilot 2021-03-04 #201", "0x3 Making Waves 2024-01-03 #202"])?)
+            let _ = keep_facts(t, "tvdb", fresh, false, 1_800_000_000)?
+            let .Some(f) = title_record(t)? else { return assert false }
+            assert f.units.any({ u => u.id.n == 2 && u.label() == "S01E01" && !u.unlisted })
+            assert f.units.any({ u => u.id.n == 903 && u.label() == "S00E03" && !u.unlisted })
+            assert !f.units.any({ u => u.id.n == 901 || u.id.n == 902 })
+            assert native.column<u64>(sql"SELECT file FROM file_unit WHERE unit = 2")? == files
+            assert native.value<u64>(sql"SELECT count(*) FROM number WHERE title = 2 AND catalogue = 'tvmaze'")? == 0
+        }
+    }
+}

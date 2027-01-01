@@ -22,6 +22,28 @@ priv const STEPS: [str; 1] = ["
     UPDATE unmatched_folder_gone SET found = (SELECT found FROM unmatched_folder WHERE id = unmatched_folder_gone.unmatched_folder);
     ALTER TABLE search_record ADD COLUMN would_source INTEGER REFERENCES connection(id) ON DELETE CASCADE;
     DELETE FROM search_record WHERE would > 0;
+
+    -- Replace the released show's catalogue. Keep unit IDs and local evidence for
+    -- matching. No provisional episode may start a download during the refresh.
+    UPDATE connection SET part = 'tvdb', name = 'TheTVDB', cause = '', said = '', until = 0, seen = 0, hints = '[]' WHERE part = 'tvmaze';
+    UPDATE facts SET catalogue = 'tvdb', fetched = 0, due = 0, poster = '' WHERE catalogue = 'tvmaze';
+    UPDATE ident SET catalogue = 'tvdb' WHERE catalogue = 'tvmaze';
+    DELETE FROM alias WHERE catalogue = 'tvmaze';
+    UPDATE poster SET catalogue = 'tvdb', address = '' WHERE catalogue = 'tvmaze';
+    DELETE FROM facts_retry WHERE title IN (SELECT id FROM title WHERE lead = 'tvmaze');
+    DELETE FROM season_numbering WHERE title IN (SELECT id FROM title WHERE lead = 'tvmaze');
+    DELETE FROM second_number WHERE title IN (SELECT id FROM title WHERE lead = 'tvmaze');
+    DELETE FROM second_listing WHERE title IN (SELECT id FROM title WHERE lead = 'tvmaze');
+    DELETE FROM unit_absent WHERE catalogue = 'tvmaze';
+    DELETE FROM unit_ident WHERE catalogue = 'tvmaze';
+    DELETE FROM number WHERE catalogue = 'tvmaze';
+    UPDATE unit SET unlisted = 1 WHERE title IN (SELECT id FROM title WHERE lead = 'tvmaze');
+    INSERT OR REPLACE INTO unit_facts(unit, catalogue, name, airs, minutes)
+        SELECT f.unit, '', f.name, f.airs, f.minutes FROM unit_facts f JOIN unit u ON u.id = f.unit
+        JOIN title t ON t.id = u.title WHERE t.lead = 'tvmaze' AND f.catalogue IN ('tmdb', 'tvmaze') ORDER BY f.catalogue;
+    DELETE FROM unit_facts WHERE catalogue <> '' AND unit IN (SELECT u.id FROM unit u JOIN title t ON t.id = u.title WHERE t.lead = 'tvmaze');
+    UPDATE title SET lead = 'tvdb', goes_by = '', laid = 0, telling = 0, changed = changed + 1 WHERE lead = 'tvmaze';
+    UPDATE unmatched_folder SET guesses = '[]', asked = NULL, next = 0 WHERE left IS NULL AND title IS NULL AND guesses LIKE '%tvmaze%';
 "]
 
 /// A schema, and the way to it from every earlier one.
