@@ -1,0 +1,45 @@
+/// One album across all its editions. An empty identifier means we know it only from a folder.
+namespace arrtery
+
+@derive(Eq, Show, std.Json) pub struct Artist { pub mbid: str, pub name: str, pub detail: str = "" }
+@derive(Eq, Show, std.Json) pub struct Album {
+    pub mbid: str
+    pub title: str
+    pub released: str = ""          // YYYY, YYYY-MM or YYYY-MM-DD
+    pub kind: str = "Album"
+}
+
+/// A recording can appear on more than one release. Its id stays the same across those editions.
+@derive(Eq, Show, std.Json) pub struct Song {
+    pub mbid: str
+    pub title: str
+    pub detail: str = ""
+    pub length_ms: u64 = 0
+    pub released: str = ""
+}
+
+@derive(std.Json, Eq, Show) pub struct Recording {
+    pub artist: Artist
+    pub song: Song
+    pub album: Option<Album> = .None
+    pub album_artist: Option<Artist> = .None
+}
+
+/// The same formats are recognised at the indexer, in the download and on disk.
+pub fn audio_extension(ext: str) -> bool {
+    lossless_extension(ext) || ext is "mp3" | "m4a" | "aac" | "ogg" | "opus"
+}
+pub fn lossless_extension(ext: str) -> bool {
+    ext is "flac" | "wav" | "aif" | "aiff" | "alac" | "ape" | "wv" | "dsf"
+}
+
+pub fn music_id(text: str) -> Option<str> {
+    let id = std.Uuid.parse(text) ?? return .None
+    if id == std.Uuid.nil() { .None } else { .Some(id.text()) }
+}
+
+pub fn music_date(text: str) -> str {
+    if text.len() == 4 && day_of("$text-01-01") != "" { return text.clone() }
+    if text.len() == 7 && day_of("$text-01") != "" { return text.clone() }
+    day_of(text)
+}

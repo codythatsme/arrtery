@@ -43,6 +43,8 @@ priv fn looked_before(only: bool) needs { native.Db } fails { native.DbError } {
     if store.setting(DRY_RUN_SEEN)? is .None { return }
     store.discard_deliveries()?
     store.look_again_since(0)?
+    store.look_for_music_again()?
+    store.rescan_music()?
     store.unset(DRY_RUN_SEEN)?
 }
 
@@ -85,6 +87,10 @@ priv fn what_begins() -> FirstActions needs { native.Db, Roots, Now } fails { na
         let w = all_wanted()?
         let all = how_many(w.films, w.episodes)
         if all != "" { out.said.push("$all, about ${core.said_bytes(w.bytes)}") }
+        let albums = store.requested_albums(Now.seconds())?
+        if albums > 0 { out.said.push(if albums == 1 { "1 album" } else { "$albums albums" }) }
+        let songs = store.requested_songs(Now.seconds())?
+        if songs > 0 { out.said.push(if songs == 1 { "1 song" } else { "$songs songs" }) }
     }
     let sites = subtitle_sites()?
     let r = store.reading()?

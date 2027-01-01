@@ -1,0 +1,44 @@
+namespace media
+
+priv const SONG_TAG: str = "7c560b48-464c-4043-bba4-f614ed804b4f"
+priv fn tag_in(bytes: Vec<u8>) -> str fails { Unread } {
+    provide { Bytes.These(bytes) } { recording_tag()? }
+}
+priv fn remarks(key: str) -> Vec<u8> {
+    let entry = "$key=$SONG_TAG"
+    cat([little(3, 4), txt("box"), little(2, 4), little(5, 4), txt("A=one"), little(entry.len(), 4), txt(entry)])
+}
+priv fn flac_tag(key: str) -> Vec<u8> {
+    let comment = remarks(key)
+    cat([txt("fLaC"), big(34, 4), nothing(34), big(132, 1), big(comment.len(), 3), comment])
+}
+priv fn id3_tag(owner: str, version: u64) -> Vec<u8> {
+    let body = cat([txt(owner), nothing(1), txt(SONG_TAG)])
+    let frame = cat([txt("UFID"), big(body.len(), 4), nothing(2), body])
+    cat([txt("ID3"), big(version, 1), nothing(2), big(frame.len(), 4), frame])
+}
+priv fn m4a_tag(key: str) -> Vec<u8> {
+    let tags = part("----", cat([part("mean", cat([nothing(4), txt("com.apple.iTunes")])), part("name", cat([nothing(4), txt(key)])), part("data", cat([nothing(8), txt(SONG_TAG)]))]))
+    part("moov", part("udta", part("meta", cat([nothing(4), part("ilst", tags)]))))
+}
+priv fn ogg_tag(opus: bool) -> Vec<u8> {
+    let tag = if opus { txt("OpusTags") } else { cat([big(3, 1), txt("vorbis")]) }
+    let body = cat([tag, remarks("MusicBrainz_TrackID")])
+    cat([txt("OggS"), nothing(22), big(2, 1), big(3, 1), big(body.len(), 1), txt("hdr"), body])
+}
+
+test "recording tags come from their designated fields, excluding release and track identifiers" {
+    for audio in [flac_tag("MUSICBRAINZ_TRACKID"), id3_tag("http://musicbrainz.org", 3), id3_tag("http://musicbrainz.org", 4), m4a_tag("MusicBrainz Track Id"), ogg_tag(false), ogg_tag(true)] {
+        assert tag_in(audio)? == SONG_TAG
+        for n in 0..audio.len() { assert tag_in(audio.slice(0, n))? == "" }
+    }
+    for other in [id3_tag("http://unrelated.test", 4), flac_tag("MUSICBRAINZ_RELEASETRACKID"), m4a_tag("MusicBrainz Album Id"), txt("MUSICBRAINZ_TRACKID=$SONG_TAG")] {
+        assert tag_in(other)? == ""
+    }
+}
+test "damaged music tags do not identify a recording" {
+    for head in ["ID3", "fLaC", "OggS", "OpusTags", "....ftyp"] {
+        let data = cat([txt(head), Vec.filled(500, 255)])
+        assert tag_in(data)? == ""
+    }
+}

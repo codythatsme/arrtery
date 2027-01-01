@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiFailure, useDebounced, useRead, useWrite } from '../api/client'
-import type { Browse, DryRun, Folder, Folders } from '../api/schema'
-import { Button, Data, Disclosure, ErrorNote, Field, Muted, Notice, Row, Stack } from '../design'
+import type { Browse, DryRun, Folder, Folders, MusicSettings } from '../api/schema'
+import { Button, Data, Disclosure, ErrorNote, Field, Muted, Notice, Row, Stack, Toggle } from '../design'
 import { ArrowUp, Folder as FolderIcon } from '../design/icons'
 import { SetupCard, SetupList, SetupModes, SetupRow } from '../design/setup'
 import { count } from '../format'
@@ -14,11 +14,13 @@ import type { ImportSession } from './import-session'
 import { SetupConnections } from './setup-connections'
 import { useSetupStatus } from './setup-status'
 
-const titles = { films: 'Films', tv: 'TV shows' }
+type Collection = Root | 'music'
+const titles = { films: 'Films', tv: 'TV shows', music: 'Music' }
 const sourceDetail = {
   sonarr: 'TV shows and settings',
   radarr: 'Films and settings',
   prowlarr: 'Search sites',
+  lidarr: 'Artists, albums and downloaders',
 }
 const roots = ['films', 'tv'] as const
 
@@ -40,7 +42,7 @@ function ChooseFolder({
   importing,
   dry,
 }: {
-  kind: Root
+  kind: Collection
   current: string
   back: () => void
   choose: (path: string) => void
@@ -148,7 +150,7 @@ function ChooseFolder({
             {folder.free_bytes != null && ' · ' + bytes(folder.free_bytes) + ' free'}
           </Muted>
         )}
-        <FolderOptions kind={kind} folder={folder} draft={draft} odd={odd} />
+        {kind !== 'music' && <FolderOptions kind={kind} folder={folder} draft={draft} odd={odd} />}
         <ErrorNote error={draft.unread.error} />
       </Stack>
     </SetupCard>
@@ -157,6 +159,7 @@ function ChooseFolder({
 
 export function FolderSetup({
   d,
+  music,
   active,
   dry,
   needsFilmKey,
@@ -168,6 +171,7 @@ export function FolderSetup({
   back,
 }: {
   d: Folders
+  music?: MusicSettings
   active: boolean
   dry: boolean
   needsFilmKey?: boolean
@@ -179,9 +183,14 @@ export function FolderSetup({
   back?: () => void
 }) {
   const [mode, setMode] = useState<'manual' | 'import'>(() => (session.plans.length ? 'import' : 'manual'))
-  const [editing, setEditing] = useState<Root>()
+  const [editing, setEditing] = useState<Collection>()
+  const [musicPath, setMusicPath] = useState<string>()
   const [catalogues, showCatalogues] = useState(false)
   const client = useQueryClient()
+  const saveMusic = useWrite('PUT music/settings', {}, (data: MusicSettings) => {
+    client.setQueryData(['music/settings', {}], data)
+    setMusicPath(undefined)
+  })
   const dryRun = useWrite('PUT dry-run', {}, (data: DryRun) => client.setQueryData(['dry-run', {}], data))
   const draft = useFolderDraft(d)
   const {
@@ -192,13 +201,17 @@ export function FolderSetup({
   const { plans } = session
   const importing = plans.map((plan) => sources[plan.app]).join(', ')
   const odd = useRead('recognition', {}, active).data?.odd ?? []
-  const planFor = (kind: Root) => plans.find((p) => requiredFolder(p) === kind)
-  const path = (kind: Root) => planFor(kind)?.choice.local.trim() ?? paths[kind]
+  const planFor = (kind: Collection) => plans.find((p) => requiredFolder(p) === kind)
+  const path = (kind: Collection) =>
+    planFor(kind)?.choice.local.trim() ??
+    (kind === 'music' ? (musicPath ?? music?.folder ?? '') : paths[kind])
+  const lidarr = plans.find((p) => p.app === 'lidarr')
+  const musicDirty = !!music?.enabled && path('music') !== music.folder
   const any = roots.some((k) => path(k))
   const replacing = roots.some((k) => d[k] && path(k) !== d[k].path)
   const dirty = roots.some((k) => path(k) !== (d[k]?.path ?? '')) || !!anew.length || !!sure.length
   const showKey = !!path('films') && needsFilmKey
-  const canSwap = any && !plans.some(requiredFolder)
+  const canSwap = any && !roots.some(planFor)
   const catalogue = (
     <SetupRow
       label="Film and TV catalogues"
@@ -208,11 +221,11 @@ export function FolderSetup({
     />
   )
   const issue = plans.find(importProblem)
-  const error = save.error ?? dryRun.error
+  const error = saveMusic.error ?? save.error ?? dryRun.error
   const failed = error instanceof ApiFailure ? error.field : undefined
   const rowError = (failed === 'films' || failed === 'tv') && (mode === 'manual' || planFor(failed))
   const needsDryRun = !!plans.length && !dry
-  useSetupStatus(Boolean(error && error.name !== 'AbortError'), dirty)
+  useSetupStatus(Boolean(error && error.name !== 'AbortError'), dirty || musicDirty)
   function select(source?: SourceApp) {
     setMode('import')
     session.discard.reset()
@@ -220,6 +233,7 @@ export function FolderSetup({
   }
   const close = () => {
     save.reset()
+    saveMusic.reset()
     select()
   }
   if (app && active) {
@@ -228,7 +242,13 @@ export function FolderSetup({
         app={app}
         session={session}
         done={close}
-        local={app === 'prowlarr' ? undefined : paths[app === 'radarr' ? 'films' : 'tv']}
+        local={
+          app === 'prowlarr'
+            ? undefined
+            : app === 'lidarr'
+              ? path('music')
+              : paths[app === 'radarr' ? 'films' : 'tv']
+        }
         onRead={() => change({})}
       />
     )
@@ -242,20 +262,22 @@ export function FolderSetup({
       <ChooseFolder
         kind={editing}
         draft={draft}
-        odd={odd.includes(editing)}
+        odd={editing !== 'music' && odd.includes(editing)}
         current={path(editing)}
         importing={!!planFor(editing)}
         dry={dry}
-        folder={d[editing]}
+        folder={editing === 'music' ? null : d[editing]}
         back={() => setEditing(undefined)}
         choose={(value) => {
+          saveMusic.reset()
           const plan = planFor(editing)
           if (plan && !value) {
             select(plan.app)
           } else if (plan) {
             session.change(revise(plan, { local: value }))
             change({})
-          } else change({ paths: { ...paths, [editing]: value } })
+          } else if (editing === 'music') setMusicPath(value)
+          else change({ paths: { ...paths, [editing]: value } })
           setEditing(undefined)
         }}
       />
@@ -273,10 +295,15 @@ export function FolderSetup({
         })
         for (const plan of plans) {
           const kind = requiredFolder(plan)
-          const local = kind && saved[kind]?.path
+          const local = kind && kind !== 'music' && saved[kind]?.path
           if (local && local !== plan.choice.local)
             session.change({ ...plan, choice: { ...plan.choice, local } })
         }
+      }
+      if (musicDirty) {
+        const saved = await saveMusic.mutateAsync({ enabled: true, folder: path('music') })
+        if (lidarr && saved.folder !== lidarr.choice.local)
+          session.change(revise(lidarr, { local: saved.folder }))
       }
       next()
     } catch {
@@ -298,9 +325,9 @@ export function FolderSetup({
       next={continueSetup}
       disabled={!!issue}
       error={rowError ? undefined : error}
-      pending={save.isPending || dryRun.isPending}
+      pending={save.isPending || saveMusic.isPending || dryRun.isPending}
       discard={save.discard}
-      skip={!any && !plans.length && !dirty && !action}
+      skip={!any && !music?.enabled && !plans.length && !dirty && !action}
       action={needsDryRun ? 'Continue in dry run' : action}
     >
       <Stack gap="sm">
@@ -356,22 +383,56 @@ export function FolderSetup({
           </>
         ) : (
           <SetupList>
-            {(Object.keys(sources) as SourceApp[]).map((id) => {
-              const plan = plans.find((p) => p.app === id)
-              const kind = plan && requiredFolder(plan)
-              const problem = plan && (importProblem(plan) || (kind && failed === kind && error?.message))
-              return (
-                <SetupRow
-                  key={id}
-                  label={sources[id]}
-                  problem={!!problem}
-                  selected={!!plan}
-                  detail={problem || (plan ? importLabel(plan) : sourceDetail[id])}
-                  name={(plan ? 'Review ' : 'Import from ') + sources[id]}
-                  onClick={() => select(id)}
-                />
-              )
-            })}
+            {(Object.keys(sources) as SourceApp[])
+              .filter((id) => id !== 'lidarr')
+              .map((id) => {
+                const plan = plans.find((p) => p.app === id)
+                const kind = plan && requiredFolder(plan)
+                const problem = plan && (importProblem(plan) || (kind && failed === kind && error?.message))
+                return (
+                  <SetupRow
+                    key={id}
+                    label={sources[id]}
+                    problem={!!problem}
+                    selected={!!plan}
+                    detail={problem || (plan ? importLabel(plan) : sourceDetail[id])}
+                    name={(plan ? 'Review ' : 'Import from ') + sources[id]}
+                    onClick={() => select(id)}
+                  />
+                )
+              })}
+          </SetupList>
+        )}
+        {music && (
+          <Toggle
+            label="Enable music tracking"
+            hint={
+              lidarr
+                ? 'Discard the Lidarr preview to turn this off.'
+                : 'Add Music to the sidebar to request songs and albums, follow artists or import from Lidarr.'
+            }
+            checked={music.enabled}
+            disabled={saveMusic.isPending || !!lidarr}
+            onChange={(enabled) => saveMusic.mutate({ enabled, folder: music.folder })}
+          />
+        )}
+        {music?.enabled && (
+          <SetupList>
+            <SetupRow
+              label="Music folder"
+              name="Choose Music folder"
+              detail={path('music') || 'Optional · track without downloading'}
+              icon={FolderIcon}
+              onClick={() => setEditing('music')}
+            />
+            <SetupRow
+              label={lidarr ? 'Lidarr' : 'Import from Lidarr'}
+              name={lidarr ? 'Review Lidarr' : 'Import from Lidarr'}
+              detail={lidarr ? importProblem(lidarr) || importLabel(lidarr) : sourceDetail.lidarr}
+              selected={!!lidarr}
+              problem={!!lidarr && !!importProblem(lidarr)}
+              onClick={() => select('lidarr')}
+            />
           </SetupList>
         )}
       </Stack>

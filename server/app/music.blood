@@ -1,0 +1,247 @@
+/// The collection, artist follows and individual album and song requests live outside the video library.
+namespace app
+
+priv const MUSIC: u32 = 140
+priv const MUSIC_SETTINGS: u32 = 141
+priv const SET_MUSIC: u32 = 142
+priv const MUSIC_FIND: u32 = 143
+priv const ADD_ARTIST: u32 = 144
+priv const ADD_ALBUM: u32 = 145
+priv const FOLLOW_ARTIST: u32 = 146
+priv const REQUEST_ALBUM: u32 = 147
+priv const FORGET_ARTIST: u32 = 148
+priv const SCAN_MUSIC: u32 = 149
+priv const MUSIC_TRACKS: u32 = 150
+priv const ADD_SONG: u32 = 151
+priv const REQUEST_SONG: u32 = 152
+
+priv fn music_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+    b.add_with_plan(.Get, "/api/music", MUSIC, SHORT)?
+    b.add_with_plan(.Get, "/api/music/settings", MUSIC_SETTINGS, SHORT)?
+    b.add_with_plan(.Put, "/api/music/settings", SET_MUSIC, SHORT)?
+    b.add_with_plan(.Get, "/api/music/find", MUSIC_FIND, SHORT)?
+    b.add_with_plan(.Post, "/api/music/artists", ADD_ARTIST, SHORT)?
+    b.add_with_plan(.Post, "/api/music/albums", ADD_ALBUM, SHORT)?
+    b.add_with_plan(.Post, "/api/music/artists/{id}", FOLLOW_ARTIST, SHORT)?
+    b.add_with_plan(.Post, "/api/music/albums/{id}", REQUEST_ALBUM, SHORT)?
+    b.add_with_plan(.Delete, "/api/music/artists/{id}", FORGET_ARTIST, SHORT)?
+    b.add_with_plan(.Post, "/api/music/scan", SCAN_MUSIC, SHORT)?
+    b.add_with_plan(.Get, "/api/music/tracks", MUSIC_TRACKS, SHORT)?
+    b.add_with_plan(.Post, "/api/music/songs", ADD_SONG, SHORT)?
+    b.add_with_plan(.Post, "/api/music/songs/{id}", REQUEST_SONG, SHORT)?
+}
+
+@derive(std.Json) priv struct MusicChoice { priv enabled: bool, priv folder: str }
+@derive(std.Json) priv struct ArtistAsked { priv mbid: str, priv follow: bool }
+@derive(std.Json) priv struct AlbumAsked { priv mbid: str }
+@derive(Copy, std.Json) priv struct Following { priv follow: bool }
+@derive(std.Json) priv struct SongAsked { priv recordings: Vec<str>, priv album: Option<str> = .None }
+@derive(Copy, std.Json) priv struct MusicWanted { priv wanted: bool }
+@derive(Copy, std.Json) priv struct ArtistAdded { priv artist: u64 }
+@derive(std.Json) priv struct FoundMusic {
+    priv artists: Vec<arrtery.Artist>, priv albums: Vec<musicbrainz.Credit>, priv songs: Vec<arrtery.Recording>, priv states: Vec<store.SongState>
+}
+@derive(std.Json) priv struct AlbumTracks {
+    priv edition: str, priv tracks: Vec<musicbrainz.Track>, priv states: Vec<store.SongState>
+}
+@derive(std.Json) priv struct MusicJob {
+    priv id: str, priv album: Option<u64>, priv song: Option<u64>, priv closing: bool, priv name: str, priv downloader: str, priv got: u64, priv bytes: u64, priv said: str, priv question: Option<str>
+}
+@derive(std.Json) priv struct MusicSaid {
+    priv total: u64, priv page_size: u64, priv artists: Vec<store.ArtistRow>, priv albums: Vec<store.AlbumRow>
+    priv songs: Vec<store.SongRow>, priv downloads: Vec<MusicJob>, priv folder: str, priv scanned: u64, priv problem: str, priv waiting: str, priv today: str
+}
+
+priv fn music_choice() -> MusicChoice needs { native.Db } fails { native.DbError } {
+    let s = store.music_settings()?
+    MusicChoice { enabled: s.enabled, folder: s.path.clone() }
+}
+priv fn separate_music(path: str, other: str, field: str) needs { std.sys.Fs } fails { ApiError } {
+    if is_within(other, path) || is_within(path, other) {
+        fail ApiError { status: 422, field: field.clone(), code: "inside", said: "Choose a separate music folder outside your other libraries, downloads and arrtery’s data folder." }
+    }
+}
+priv fn check_download_folder(path: str, folder: str, puts: Option<arrtery.Place> = .None) needs { std.sys.Fs } fails { ApiError } {
+    if plain_path(folder.trim()) is .Some(named) { separate_music(path, named, "folder")? }
+    if puts is .Some(p) && p.root == arrtery.MACHINE { separate_music(path, joined("/", p.path), "folder")? }
+}
+/// A remote program may choose its own folder. A failed poll cannot confirm the location.
+priv fn music_apart(path: str, scanning: bool = false) -> bool needs { native.Db, DownloaderStates, std.sys.Fs } fails { native.DbError, ApiError } {
+    let statuses = DownloaderStates.all()
+    let ready = true
+    for d in store.connections()? {
+        if !is_downloader(d) { continue }
+        let folder = d.settings.lookup(WORKPLACE) ?? ""
+        let seen = statuses.find({ x => x.id == d.connection.id.n })
+        let puts: Option<arrtery.Place> = if seen is .Some(x) { x.puts.clone() } else { .None }
+        check_download_folder(path, folder, puts)?
+        if scanning && !fetches_itself(d.connection.part) && plain_path(folder.trim()).is_none() && puts.is_none() {
+            if seen is .Some(x) && x.looked {
+                fail bad("folder", "Waiting for ${d.connection.name} to report its finished downloads folder. You can set the folder in Connections.")
+            }
+            ready = false
+        }
+    }
+    ready
+}
+priv fn configure_music(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, RemovalGate, TaskSignals, ChangeFeed, DownloaderStates, std.sys.Fs } fails { native.DbError, ApiError } {
+    begin_removal()?
+    defer RemovalGate.leave()
+    let c = body_of<MusicChoice>(req)?
+    let path = if c.folder.trim() == "" { "" } else { plain_path(c.folder.trim()) ?? { fail bad("folder", "Enter a full path for music, such as /media/music.") } }
+    let s = store.music_settings()?
+    if path == s.path && c.enabled == s.enabled { return answer(music_choice()?) }
+    let mark = if path == s.path { s.mark.clone() } else { "" }
+    if path != "" && c.enabled {
+        separate_music(path, home, "folder")?
+        for r in store.roots()? { separate_music(path, r.path, "folder")? }
+        let _ = music_apart(path)?
+        let g = look_at(path, "music")
+        if g.problem is .Some(p) { fail ApiError { status: 422, code: "not_there", said: newly_chosen(path, p), field: "folder" } }
+        if mark == "" { mark = g.mark.clone() }
+        if mark != "" && store.roots()?.any({ r => r.mark == mark }) { fail bad("folder", "This disk folder is already used for films or shows.") }
+    }
+    if !store.set_music(c.enabled, path, mark)? { fail ApiError { status: 409, code: "busy", said: "Finish or stop the active music downloads before changing music settings." } }
+    TaskSignals.wake("music")
+    ChangeFeed.changed(["state", "music", "music/settings"])
+    answer(music_choice()?)
+}
+
+priv fn music_jobs(running: Vec<core.Download>, names: Vec<arrtery.Pair>) -> Vec<MusicJob> needs { DryRun } {
+    let jobs: Vec<MusicJob> = []
+    for o in running {
+        if o.music.is_none() { continue }
+        if !o.is_open() { continue }
+        let (got, bytes): (u64, u64) = if o.job is .Some(j) { (j.got, if j.bytes > 0 { j.bytes } else { o.bytes }) } else { (0, o.bytes) }
+        let said = if DryRun.only() { "Dry run" } else if !o.is_live() { "Finishing with downloader" } else if o.is_lost() { "Missing from downloader" } else if o.is_locked() { "Password needed" }
+            else if o.last_problem is .Some(x) { x.said.clone() } else if o.job is .Some(j) { match j.state {
+                .Done => "Filing tracks"
+                .Working { doing } => doing.clone()
+                .Waiting { on } => on.said.clone()
+                .Failed => "Download failed"
+            } } else { "Queued" }
+        let release = core.release_label(o.post, o.what)
+        let name = if o.song_id().is_some() && release != o.what { "${o.what} · $release" } else { release }
+        jobs.push(MusicJob { id: "o${o.id.n}", album: o.album_id(), song: o.song_id(), closing: !o.is_live(), name, downloader: name_in(names, o.downloader), got: std.num.min(got, bytes), bytes, said, question: question_of(o, running) })
+    }
+    jobs
+}
+
+priv fn music_collection(req: http.Request) -> http.Response needs { native.Db, Now, DownloaderStates, DryRun } fails { native.DbError, ApiError } {
+    let q = asked_in(req)?
+    let filter = q.get_cloned("show") ?? "all"
+    if !(filter is "all" | "songs" | "wanted" | "here" | "upcoming") { fail bad("show", "Choose all, songs, wanted, here or upcoming.") }
+    let words = (q.get_cloned("q") ?? "").trim()
+    if words.len() > 512 || !one_line(words) { fail bad("q", "Shorten your search.") }
+    let artist = number_from(q.get_cloned("artist") ?? "0") ?? { fail bad("artist", "Choose an artist.") }
+    let page = number_from(q.get_cloned("page") ?? "0") ?? { fail bad("page", "Invalid music page.") }
+    if page > 1_000_000 { fail bad("page", "Invalid music page.") }
+    let now = Now.seconds()
+    let p = store.music_page(words, filter, artist, page, now)?
+    let s = store.music_settings()?
+    let all = store.connections()?
+    let names = all.map({ c => arrtery.Pair { key: "${c.connection.id.n}", value: c.connection.name.clone() } })
+    let jobs = music_jobs(store.music_downloads()?, names)
+    let clients = downloader_statuses_of(all, DownloaderStates.all())
+    let waiting = if s.path == "" { "Choose a music folder to check what you have and download requested music." }
+        else if s.scanned == 0 { "Scanning your music folder before searching for music." }
+        else if !all.any({ c => is_source(c) }) { "Connect an indexer to find requested music." }
+        else if !all.any({ c => is_source(c) && arrtery.site_limits(c.settings).mode == .All }) { "Set an indexer to “Feed and searches” to find requested music." }
+        else if clients.is_empty() { "Connect a downloader to fetch requested music." }
+        else if !clients.any({ d => d.met && d.problem.is_none() }) { "Waiting for a downloader." }
+        else if store.thrown(now)?.too_much() { store.thrown(now)?.said() } else { "" }
+    answer(MusicSaid { total: p.total, page_size: store.MUSIC_PAGE_SIZE, artists: p.artists, albums: p.albums, songs: p.songs, downloads: jobs,
+        folder: s.path.clone(), scanned: s.scanned, problem: s.problem.clone(), waiting, today: store.music_day(now) })
+}
+
+priv fn valid_music_id(text: str) -> str fails { ApiError } {
+    arrtery.music_id(text) ?? { fail bad("mbid", "Choose a result from MusicBrainz.") }
+}
+priv fn resolve_songs(c: SongAsked) -> Vec<arrtery.Recording> needs { musicbrainz.Catalogue, native.Db } fails { ApiError, arrtery.Problem, native.DbError } {
+    if c.recordings.is_empty() || c.recordings.len() > 500 { fail bad("recordings", "Choose between 1 and 500 songs.") }
+    let ids: Vec<str> = []
+    for raw in c.recordings {
+        let id = arrtery.music_id(raw) ?? { fail bad("recordings", "Choose a recording from MusicBrainz.") }
+        if !ids.contains(id) { ids.push(id) }
+    }
+    let .Some(group) = c.album else {
+        if ids.len() != 1 { fail bad("album", "Choose an album to request several tracks at once.") }
+        return [musicbrainz.Catalogue.song(ids[0])?]
+    }
+    let list = musicbrainz.Catalogue.tracks(valid_music_id(group)?)?
+    store.note_recordings(list.tracks.map({ t => t.recording.clone() }))?
+    let songs: Vec<arrtery.Recording> = []
+    for id in ids {
+        let row = list.tracks.find({ t => t.recording.song.mbid == id }) ?? { fail bad("recordings", "Choose tracks from this album.") }
+        songs.push(row.recording.clone())
+    }
+    songs
+}
+
+priv fn music_answers(route: u32, req: http.Request, home: str) -> Option<http.Response> needs { native.Db, native.Disk, RemovalGate, musicbrainz.Catalogue, Fetching, Now, ChangeFeed, std.sys.Fs } fails { native.DbError, ApiError } {
+    if route < MUSIC || route > REQUEST_SONG { return .None }
+    if route == MUSIC_SETTINGS { return .Some(answer(music_choice()?)) }
+    if route == SET_MUSIC { return .Some(configure_music(req, home)?) }
+    if !store.music_enabled()? { fail ApiError { status: 409, code: "disabled", said: "Turn on music tracking in Settings first." } }
+    let now = Now.seconds()
+    let busy = ApiError { status: 409, code: "changed", said: "Refresh the collection and finish or stop any active music download before changing this." }
+    let out = try { match route {
+        MUSIC => return .Some(music_collection(req)?)
+        MUSIC_FIND => {
+            let q = asked_in(req)?
+            let words = (q.get_cloned("q") ?? "").trim()
+            let kind = q.get_cloned("kind") ?? "artist"
+            if !(kind is "artist" | "album" | "song") { fail bad("kind", "Choose artist, album or song.") }
+            if words == "" || words.len() > 300 || !one_line(words) { fail bad("q", "Enter an artist, album or song name.") }
+            let m = musicbrainz.Catalogue.find(words, kind)?
+            let states = store.song_states(m.songs)?
+            return .Some(answer(FoundMusic { artists: m.artists, albums: m.albums, songs: m.songs, states }))
+        }
+        MUSIC_TRACKS => {
+            let q = asked_in(req)?
+            let id = valid_music_id(q.get_cloned("mbid") ?? "")?
+            let list = musicbrainz.Catalogue.tracks(id)?
+            let states = store.song_states(list.tracks.map({ t => t.recording.clone() }))?
+            return .Some(answer(AlbumTracks { edition: list.edition, tracks: list.tracks, states }))
+        }
+        ADD_SONG => {
+            let songs = resolve_songs(body_of<SongAsked>(req)?)?
+            let artist = store.add_songs(songs, now)? ?? { fail busy }
+            answer(ArtistAdded { artist })
+        }
+        ADD_ARTIST => {
+            let c = body_of<ArtistAsked>(req)?
+            let a = musicbrainz.Catalogue.artist(valid_music_id(c.mbid)?)?
+            let artist = store.add_music(a, .None, c.follow, now)? ?? { fail busy }
+            answer(ArtistAdded { artist })
+        }
+        ADD_ALBUM => {
+            let b = musicbrainz.Catalogue.album(valid_music_id(body_of<AlbumAsked>(req)?.mbid)?)?
+            let artist = store.add_music(b.artist, .Some(b.album.clone()), false, now)? ?? { fail busy }
+            answer(ArtistAdded { artist })
+        }
+        SCAN_MUSIC => {
+            if store.music_root()?.is_none() { fail bad("folder", "Choose a music folder first.") }
+            store.rescan_music()?
+            done()
+        }
+        _ => {
+            let id = number_from(req.param(0) ?? "") ?? { fail bad("id", "Choose an artist, album or song.") }
+            let ok = match route {
+                FOLLOW_ARTIST => store.follow_artist(id, body_of<Following>(req)?.follow, now)?
+                REQUEST_ALBUM => store.request_album(id, body_of<MusicWanted>(req)?.wanted)?
+                REQUEST_SONG => store.request_song(id, body_of<MusicWanted>(req)?.wanted)?
+                FORGET_ARTIST => store.forget_artist(id)?
+                _ => false
+            }
+            if !ok { fail busy }
+            done()
+        }
+    } } catch {
+        arrtery.Problem { said, .. } => fail ApiError { status: 503, code: "catalogue", said }
+        _ => ?
+    }
+    TaskSignals.wake("music")
+    ChangeFeed.changed(["music"])
+    .Some(move out)
+}

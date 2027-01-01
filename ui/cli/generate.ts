@@ -243,7 +243,7 @@ const choices = z.object({
       }),
     )
     .min(1)
-    .max(3),
+    .max(4),
 })
 type Schema = Record<string, unknown>
 function record(): Schema {
@@ -518,7 +518,7 @@ Start     start                  Run in the background and at login
           status                 Check sign-in, setup and dry run
           login, logout, setup   Connect or finish setup
 
-Browse    overview, search, titles, tags, watching
+Browse    overview, search, titles, tags, music, watching
 Manage    downloads, subtitles, suggestions, requests, questions, recognition
 Settings  settings, connections, people, owner, keys
 Inspect   health, activity, blocklist, news, events, licences
@@ -530,7 +530,7 @@ More      arrtery <command> --help     arrtery --help-all
 Agents    Add --json to a command or its help`
 const settingsText = `arrtery settings <section> <action>
 
-Library    folders, naming, quality, languages, cleanup, advanced
+Library    folders, naming, quality, languages, cleanup, advanced, music
 Server     address, dry-run, backups, updates
 Appearance theme
 
@@ -546,10 +546,10 @@ const guides: Record<string, string[]> = {
     'Run arrtery status --json. Use setup owner on an unclaimed server or login for an existing owner. Pipe the password to --password-fd 0.',
     'Set library paths with settings folders set. On macOS, ask the user at the server Mac to watch for a network volume permission prompt before opening a share.',
     'Review setup import and connections before changing quality or languages.',
-    'Check recognition show, questions list and health. Review pending imports before setup finish permanently closes imports.',
+    'Check recognition show, questions list and health. Review pending imports before setup finish closes video and connection imports.',
   ],
   'setup import': [
-    'Direct imports support Sonarr, Radarr and Prowlarr. For other apps, try arrtery help --search APP to find the corresponding settings.',
+    'Direct imports support Sonarr, Radarr, Prowlarr and Lidarr. For Lidarr, run settings music set --enabled true first. Only music libraries can be imported after setup. For other apps, try arrtery help --search APP to find the corresponding settings.',
     'Use read APP --address URL --secret-fd key=0 with the app’s API key on stdin. For Sonarr or Radarr, include --history and --blocklist on that read if needed.',
     'Use show REF --section summary --wait to check counts and block_notice. Use list --verify to find ready read references, then draft them together.',
     'Arrtery contacts selected search sites directly and shares account quota with Prowlarr. Leave sites out if you need to set lower limits before enabling them.',
@@ -558,10 +558,14 @@ const guides: Record<string, string[]> = {
 }
 const descriptions: Record<string, string> = {
   setup: 'Claim the server, import another library or finish setup',
-  'setup import': 'Inspect and transfer another library during setup',
+  'setup import': 'Inspect and transfer another library',
   owner: 'Inspect the owner or change a password',
   keys: 'Manage API keys',
   titles: 'Browse and manage films and shows',
+  music: 'Track artists, albums and songs separately from films and shows',
+  'music artist': 'Add, follow or forget an artist',
+  'music album': 'Request or skip one album',
+  'music song': 'Request a recording or choose tracks from an album',
   settings: 'Change library, server and appearance preferences',
   activity: 'Inspect the activity timeline and trace calls',
   blocklist: 'Manage blocked releases',
@@ -841,7 +845,17 @@ const reviewable = [
 ]
 const selected = new Set<string>([
   // These actions can change other resources with an active edit.
-  ...(['POST tags', 'POST requests/:id'] satisfies Write[]),
+  ...([
+    'POST tags',
+    'POST requests/:id',
+    'POST music/artists',
+    'POST music/artists/:id',
+    'POST music/albums',
+    'POST music/albums/:id',
+    'POST music/songs',
+    'POST music/songs/:id',
+    'POST music/scan',
+  ] satisfies Write[]),
   ...reviewable,
   ...forms.keys(),
   ...Array.from(forms.values(), (key) => 'GET ' + key),

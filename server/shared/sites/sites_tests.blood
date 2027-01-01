@@ -23,11 +23,27 @@ priv fn site_at(address: str) -> Site {
 
 test "what a site can do is read from what it says, and older ones say little" {
     let .Some(c) = read_caps(std.bytes.of_str(CAPS)) else { fail std.NotFound {} }
-    assert c == Caps { title: "Example Index", most: 3, tv: ["q", "tvdbid", "tvmazeid", "season", "ep"], films: ["q", "imdbid"], tv_in: [5000, 5070], films_in: [2000, 2040] }
+    assert c == Caps { title: "Example Index", most: 3, tv: ["q", "tvdbid", "tvmazeid", "season", "ep"], films: ["q", "imdbid"], tv_in: [5000, 5070], films_in: [2000, 2040], music_in: [3000] }
     // The example in the description of the API, which ends in a tag it never began.
     let .Some(old) = read_caps(b"<caps><limits max=\"100\"/><searching><tv-search available=\"yes\"/><movie-search available=\"no\"/></searching><categories><category id=\"2000\" name=\"Movies\"/><category id=\"1000002\" name=\"TV\"><subcat id=\"1000003\" name=\"Nordic\"/></category></categories></caps></xml>") else { fail std.NotFound {} }
     assert old.tv == ["q", "season", "ep"] && old.films == [] && old.films_in == [2000] && old.tv_in == [1_000_002]
     assert read_caps(b"<rss><channel/></rss>") is .None && read_caps(b"") is .None
+}
+
+test "an album stays within audio even when a site only understands words" {
+    let q = arrtery.Query { want: .Album { artist: "Sky & Sea", album: "Day / Night" }, names: ["Sky & Sea Day / Night"] }
+    let .Some(c) = read_caps(std.bytes.of_str(CAPS)) else { fail std.NotFound {} }
+    assert ways(q, c) == [Way { params: "t=search&q=Sky%20and%20Sea%20Day%20Night&cat=3000" }]
+    assert ways(q, Caps {}) == ways(q, c)
+    let track = arrtery.Query { want: .Song { artist: "Sky & Sea", song: "Above / Below" }, names: ["Sky & Sea Above / Below"] }
+    assert ways(track, c) == [Way { params: "t=search&q=Sky%20and%20Sea%20Above%20Below&cat=3000" }]
+    for name in ["audio-search", "music-search"] {
+        let .Some(m) = read_caps(std.bytes.of_str("<caps><searching><$name available=\"yes\" supportedParams=\"q,artist,album\"/></searching><categories><category id=\"3000\" name=\"Audio\"><subcat id=\"3040\" name=\"Lossless\"/></category></categories></caps>")) else { fail std.NotFound {} }
+        assert ways(q, m) == [
+            Way { params: "t=music&artist=Sky%20%26%20Sea&album=Day%20%2F%20Night&cat=3000,3040", sure: true },
+            Way { params: "t=search&q=Sky%20and%20Sea%20Day%20Night&cat=3000,3040" },
+        ]
+    }
 }
 
 test "a film or show is asked for by number first, and then by each of its names" {

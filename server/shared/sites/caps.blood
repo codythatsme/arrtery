@@ -6,6 +6,8 @@ namespace sites
     pub most: u64 = 100                       // items in one answer
     pub tv: Vec<str> = []                     // what may be asked with t=tvsearch. Empty: nothing
     pub films: Vec<str> = []                  // and with t=movie
+    pub music: Vec<str> = []
+    pub music_in: Vec<u64> = []
     pub tv_in: Vec<u64> = []                  // its categories for shows
     pub films_in: Vec<u64> = []
 }
@@ -23,6 +25,8 @@ priv fn read_caps(body: Vec<u8>) -> Option<Caps> {
             "limits" => if number(attr(attrs, "max")) > 0 { c.most = std.num.min(number(attr(attrs, "max")), 1_000) }
             // Older sites say only that it is there. Then it takes what the first description of all this names.
             "tv-search" => c.tv = supported(attrs, ["q", "season", "ep"])
+            "music-search" => c.music = supported(attrs, ["q", "artist", "album"])
+            "audio-search" => if c.music.is_empty() { c.music = supported(attrs, ["q", "artist", "album"]) }
             "movie-search" => c.films = supported(attrs, ["q", "imdbid"])
             "category" => {
                 top = number(attr(attrs, "id"))
@@ -47,5 +51,6 @@ priv fn Caps.sort_in(mut c: Caps, top: u64, id: u64, name: str) {
     let own = id >= 100_000
     let word = std.text.lower(name)
     if id / 1_000 == 2 || (own && (top / 1_000 == 2 || word.contains("movie") || word.contains("film"))) { c.films_in.push(id) }
+    if id / 1_000 == 3 || (own && (top / 1_000 == 3 || word == "audio" || word == "music")) { c.music_in.push(id) }
     if id / 1_000 == 5 || (own && (top / 1_000 == 5 || word == "tv" || word.starts_with("tv ") || word.starts_with("tv/") || word.starts_with("tv-"))) { c.tv_in.push(id) }
 }

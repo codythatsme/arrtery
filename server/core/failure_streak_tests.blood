@@ -20,6 +20,20 @@ test "six failures in a row of different titles are a bad day, and anything less
     for i in 0..slow.len() { slow[i].at = JAN - i * 2 * DAY }
     assert spell_in(slow).posts.is_empty()
 }
+test "downloader failures count albums, songs and videos separately even when ids coincide" {
+    let row = a_row("mmmmmm", true)
+    for i in 0..row.len() {
+        row[i].title = TitleId { n: 0 }
+        row[i].music = .Some(.Album { id: i % 2 + 1 })
+    }
+    assert spell_in(row).posts.is_empty()
+    row[2].music = .Some(.Song { id: 1 })
+    assert spell_in(row).posts.len() == 6
+    row[2].music = .None
+    row[2].title = TitleId { n: 1 }
+    assert spell_in(row).posts.len() == 6
+}
+
 test "it is over as soon as something comes through, good or not" {
     for x in ["fmmmmmm", "xmmmmmm", "cfmmmmmm"] { assert spell_in(a_row(x, false)).over && spell_in(a_row(x, false)).posts.len() == 6 }
     assert !spell_in(a_row("mmmmmmf", false)).over && spell_in(a_row("ffffff", false)).posts.is_empty()

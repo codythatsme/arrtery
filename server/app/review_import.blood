@@ -11,20 +11,22 @@ priv fn validate_ids(asked: Vec<u64>, eligible: Map<u64,bool>, field: str) fails
 }
 
 priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -> bool needs { native.Db, Imports, Now, DryRun } fails { native.DbError, ApiError } {
-    if store.setup()? == "done" { fail bad("", "Setup has finished.") }
+    let done = store.setup()? == "done"
     if !DryRun.only() { fail bad("dry_run", "Turn on Dry run before importing.") }
     let session = caller.session ?? { fail bad("", "Sign in to import.") }
     let choices = console.rows(console.at(input, "choices"))
-    if choices.is_empty() || choices.len() > 3 { fail bad("choices","Choose one to three apps.") }
+    if choices.is_empty() || choices.len() > 4 { fail bad("choices","Choose one to four apps.") }
     let apps: Vec<str> = []
     let has_sites = false
     for raw in choices {
         let links = console.rows(console.at(raw,"links"))
         let c = decode_form<ImportChoice>(console.put(raw,"links",console.array([])))?
         let slot = preview_of(c.ticket, session)?
+        if done { check_music_only(slot, choices.len(), c, !links.is_empty())? }
         let preview = slot.data.preview
         if preview.state != "ready" || apps.contains(slot.app) { fail bad("ticket", "Reconnect the app and review your choices.") }
         apps.push(slot.app.clone())
+        if slot.app == "lidarr" { check_music_import(c)? }
         if c.root == "" && links.is_empty() && c.notifications.is_empty() && !c.naming && c.history != .Some(true) { fail bad("choices","Choose at least one item to import.") }
         if c.naming && preview.naming.is_none() { fail bad("naming","Read the naming preview again.") }
         if c.history == .Some(true) && preview.history.is_none() { fail bad("history","Preview activity history first.") }
@@ -42,7 +44,7 @@ priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -
         if c.root != "" {
             let name = if slot.app == "sonarr" { "tv" } else { "films" }
             if !preview.roots.contains(c.root) { fail bad("root", "Choose the original folder.") }
-            if c.local.is_empty() || !store.roots()?.any({ r => r.id == name && r.path == c.local }) { fail bad("local", "Choose the matching local folder in settings first.") }
+            if slot.app != "lidarr" && (c.local.is_empty() || !store.roots()?.any({ r => r.id == name && r.path == c.local })) { fail bad("local", "Choose the matching local folder in settings first.") }
         }
         let watchers: Map<u64,bool> = Map.new()
         let missing: Map<u64,bool> = Map.new()
@@ -111,6 +113,6 @@ priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -
     if has_sites {
         explanation(mut out, "search_quota", "Arrtery can start contacting selected search sites directly as soon as you apply. Feeds and searches use the same account quota as Prowlarr. Defaults per host are ${arrtery.QUERIES_PER_HOUR} requests per hour and ${arrtery.QUERIES_PER_DAY} per day. Leave sites out if you need smaller limits and add them separately in Connections.")
     }
-    out.deferred.push("Check credentials, folder conflicts and local edits when applying. Dry run stays on.")
+    out.deferred.push(if done { "Existing artists, downloaders and folders stay unchanged. Dry run stays on." } else { "Check credentials, folder conflicts and local edits when applying. Dry run stays on." })
     true
 }

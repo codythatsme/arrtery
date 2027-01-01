@@ -48,6 +48,7 @@ namespace app
 pub struct Imported {
     pub preview: ImportPreview = ImportPreview {}
     pub shows: Vec<store.ImportTitle> = []
+    pub music: Vec<store.ImportArtist> = []
     pub history: HistoryRead = HistoryRead {}
     pub links: Vec<store.ImportConnection> = []
     pub notifications: Vec<store.ImportConnection> = []
@@ -82,7 +83,7 @@ priv fn ImportSummary.warn(mut row: ImportSummary, reason: str) -> () {
     if !row.warnings.contains(reason) { row.warnings.push(reason.clone()) }
 }
 
-pub struct SourceApp { pub app: str, pub address: str, pub key: str, pub blocklist: bool = false }
+pub struct SourceApp { pub app: str, pub address: str, pub key: str, pub blocklist: bool = false, pub library_only: bool = false }
 priv fn source_address(input: str) -> Option<str> {
     let a = arrtery.address(input, "")
     if input.contains("?") || input.contains("#") || a.contains("@") || a.contains("\\") || a.contains(" ") || !one_line(a) || a.len() > 500 { return .None }
@@ -91,7 +92,7 @@ priv fn source_address(input: str) -> Option<str> {
     if host.is_empty() || host.starts_with(":") { .None } else { .Some(a) }
 }
 pub fn SourceApp.get(s: SourceApp, path: str, most: u64) -> arrtery.WebResponse needs { arrtery.Web } fails { ApiError } {
-    let version = if s.app == "prowlarr" { "v1" } else { "v3" }
+    let version = if s.app is "prowlarr" | "lidarr" { "v1" } else { "v3" }
     let r = arrtery.Web.send(arrtery.WebRequest {
         url: "${s.address}/api/$version/$path", changes: false, redirects: false, wait_ms: 15_000, most: if path == "notification" { 1_048_576 } else { most }
         headers: [arrtery.Pair { key: "X-Api-Key", value: s.key.clone() }]
@@ -475,7 +476,7 @@ pub fn Imported.clients(mut a: Imported, clients: Vec<std.json.Value>, key: str)
 }
 
 priv fn discover(app: str, host: str, mock: str) -> Imported needs { arrtery.Web } {
-    let port = match app { "sonarr" => "8989", "radarr" => "7878", _ => "9696" }
+    let port = match app { "sonarr" => "8989", "radarr" => "7878", "lidarr" => "8686", _ => "9696" }
     let out = Imported {}
     if !mock.is_empty() {
         out.preview.addresses.push("$mock/setup-source/$app")
@@ -497,12 +498,18 @@ priv fn read_import(s: SourceApp, ticket: str) -> Imported needs { arrtery.Web, 
         out.sites(s, s.read("indexer")?, s.read("appprofile")?)
         return out
     }
-    let kind = if s.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
-    out.preview.retention = .Some(s.retention())
     for root in s.read("rootfolder")? {
         let path = field_text(root, "path")
         if !path.is_empty() && one_line(path) && path.len() <= 4096 && !path.contains("://") && !path.contains(s.key) && !out.preview.roots.contains(path) { out.preview.roots.push(path) }
     }
+    if s.app == "lidarr" {
+        if !Imports.progress(ticket, "Reading artists and albums", Now.running()) { fail bad("ticket", "Import cancelled.") }
+        out.read_music(s.read("artist")?, s.read("album")?, s.key, Now.seconds())?
+        if !s.library_only { out.clients(s.read("downloadclient") ?? [], s.key) }
+        return out
+    }
+    let kind = if s.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
+    out.preview.retention = .Some(s.retention())
     let profiles = s.read("qualityprofile")?
     let titles = s.read(if kind == .Show { "series" } else { "movie" })?
     if titles.len() > 20_000 { fail bad("address", "This library is too large to import in one pass.") }

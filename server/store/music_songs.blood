@@ -1,0 +1,132 @@
+/// Keep an explicit choice for one recording, even if it appears on several records.
+namespace store
+
+@derive(sql.Row, std.Json, Eq, Show) pub struct SongRow {
+    pub id: u64
+    pub artist: u64
+    pub album: Option<u64>
+    pub album_title: str
+    pub mbid: str
+    pub title: str
+    pub detail: str
+    pub length_ms: u64
+    pub released: str
+    pub wanted: bool
+    pub here: bool
+    pub said: str
+    pub due: u64
+}
+
+/// A recording id wins anywhere in the library. For files with no id, require the credited artist,
+/// the full version name and an unambiguous recording. A count from Lidarr cannot identify a track.
+priv fn unambiguous_song() -> sql.Query {
+    sql"s.version <> '' AND s.mbid NOT IN music_ambiguous AND NOT EXISTS(SELECT 1 FROM music_song other
+        WHERE other.artist = s.artist AND other.version = s.version AND other.id <> s.id)"
+}
+priv fn song_here(catalogue: bool = false) -> sql.Query {
+    let credit = if catalogue { sql"s.credit" } else { sql"(SELECT words FROM music_artist WHERE id = s.artist)" }
+    let track = sql"SELECT 1 FROM music_file f JOIN music_album local ON f.album = local.id
+        WHERE f.recording = '' AND (local.kind NOT IN ('Live','Remix') OR lower(s.detail) = lower(local.kind))"
+    sql"(EXISTS(SELECT 1 FROM music_file f WHERE f.recording <> '' AND f.recording = s.mbid)
+        OR (${unambiguous_song()} AND (
+            EXISTS($track AND f.words = s.version AND local.artist = s.artist)
+            OR EXISTS($track AND f.words = $credit || ' ' || s.version AND local.artist IS NOT s.artist))))"
+}
+priv fn missing_song(now: u64) -> sql.Query {
+    sql"s.wanted AND s.released <= ${music_day(now)} AND NOT ${song_here()}"
+}
+
+@derive(sql.Row, std.Json, Eq, Show) pub struct SongState { pub mbid: str, pub wanted: bool, pub here: bool }
+@derive(std.Json) priv struct SongMatch { priv mbid: str, priv artist: str, priv words: str, priv version: str, priv detail: str }
+
+/// A later selection may contain just one of two identically named performances.
+/// Cache only the conflicting catalogue IDs, without adding the other choices to the collection.
+pub fn note_recordings(items: Vec<arrtery.Recording>) needs { native.Db } fails { native.DbError } {
+    if items.len() < 2 { return }
+    let choices = music_choices(items)
+    let _ = native.run(sql"$choices INSERT OR IGNORE INTO music_ambiguous
+        SELECT c.mbid FROM choices c WHERE (c.words, c.version) IN
+            (SELECT words, version FROM choices GROUP BY words, version HAVING count(DISTINCT mbid) > 1)
+        AND NOT EXISTS(SELECT 1 FROM music_song s WHERE s.mbid = c.mbid AND ${song_here()})")?
+}
+priv fn music_choices(items: Vec<arrtery.Recording>) -> sql.Query {
+    let names = items.map({ r => SongMatch {
+        mbid: r.song.mbid.clone(), artist: r.artist.mbid.clone(), words: music_words(r.artist.name),
+        version: music_words(core.song_label(r.song.title, r.song.detail)), detail: r.song.detail.clone()
+    } })
+    sql"WITH choices AS (
+        SELECT DISTINCT json_extract(value,'$$.mbid') AS mbid, json_extract(value,'$$.artist') AS performer,
+            json_extract(value,'$$.words') AS words, json_extract(value,'$$.version') AS version, json_extract(value,'$$.detail') AS detail
+            FROM json_each(${std.json.encode(names)})
+    )"
+}
+
+pub fn song_states(items: Vec<arrtery.Recording>) -> Vec<SongState> needs { native.Db } fails { native.DbError } {
+    if items.is_empty() { return [] }
+    note_recordings(items)?
+    native.rows<SongState>(sql"${music_choices(items)}, candidates AS (
+        SELECT c.mbid, c.words AS credit, coalesce(t.id,0) AS id, coalesce(t.wanted,0) AS wanted,
+            coalesce(t.artist, (SELECT id FROM music_artist WHERE mbid = c.performer),
+                (SELECT min(id) FROM music_artist WHERE words = c.words HAVING count(*) = 1 AND max(mbid) IS NULL)) AS artist,
+            coalesce(t.version, c.version) AS version, coalesce(t.detail, c.detail) AS detail FROM choices c LEFT JOIN music_song t ON t.mbid = c.mbid
+    ) SELECT s.mbid, s.wanted, ${song_here(true)} AS here FROM candidates s")?
+}
+
+/// Resolve the entire selection before waking the seeker. It can then reuse a single album download.
+pub fn add_songs(recordings: Vec<arrtery.Recording>, now: u64) -> Option<u64> needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        if !music_on(mut tx)? { return .None }
+        let first: Option<u64> = .None
+        for r in recordings {
+            let id = add_recording(mut tx, r, now)?
+            if first.is_none() { first = .Some(id) }
+        }
+        first
+    }?
+}
+
+priv fn song_artist(mut tx: native.Tx, a: arrtery.Artist, now: u64) -> u64 needs { native.Db } fails { native.DbError } {
+    // A song by itself never asks for an artist's whole catalogue.
+    let new_artist = !tx.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM music_artist WHERE mbid = ${a.mbid})")?
+    let artist = artist_in(mut tx, a)?
+    if new_artist { tx.run(sql"UPDATE music_artist SET refresh = ${now + 86_400} WHERE id = $artist")? }
+    artist
+}
+
+priv fn add_recording(mut tx: native.Tx, r: arrtery.Recording, now: u64) -> u64 needs { native.Db } fails { native.DbError } {
+    let song = r.song
+    // A new album selection can replace a stopped, still-missing request. Never redirect an active job or a file.
+    if tx.first<SongOwner>(sql"SELECT id, artist FROM music_song s WHERE mbid = ${song.mbid}
+        AND (s.wanted OR ${r.album.is_none()} OR ${song_here()}
+            OR EXISTS(SELECT 1 FROM download WHERE song = s.id AND stage <> 'closed'))")? is .Some(old) {
+        tx.run(sql"UPDATE music_song SET wanted = 1, tries = 0, due = 0, said = '' WHERE id = ${old.id}")?
+        return old.artist
+    }
+    let artist = song_artist(mut tx, r.artist, now)?
+    let album: Option<u64> = .None
+    let released = song.released.clone()
+    if r.album is .Some(b) {
+        let owner = if r.album_artist is .Some(a) { song_artist(mut tx, a, now)? } else { artist }
+        album = .Some(album_in(mut tx, owner, b)?)
+        if released == "" { released = b.released.clone() }
+    }
+    let words = music_words(song.title)
+    let version = music_words(core.song_label(song.title, song.detail))
+    tx.run(sql"INSERT INTO music_song(artist, album, mbid, title, words, version, detail, length_ms, released, wanted)
+        VALUES ($artist, $album, ${song.mbid}, ${song.title}, $words, $version, ${song.detail}, ${song.length_ms}, $released, 1)
+        ON CONFLICT(mbid) DO UPDATE SET artist = excluded.artist, album = excluded.album, title = excluded.title,
+            words = excluded.words, version = excluded.version, detail = excluded.detail, length_ms = excluded.length_ms,
+            released = excluded.released, wanted = 1, tries = 0, due = 0, said = ''")?
+    artist
+}
+@derive(Copy, sql.Row) priv struct SongOwner { priv id: u64, priv artist: u64 }
+
+pub fn request_song(id: u64, wanted: bool) -> bool needs { native.Db } fails { native.DbError } {
+    native.run(sql"UPDATE music_song SET wanted = $wanted, said = '', tries = 0, due = 0
+        WHERE id = $id AND EXISTS(SELECT 1 FROM music_settings WHERE enabled)
+        AND NOT EXISTS(SELECT 1 FROM download WHERE song = $id AND stage <> 'closed')")?.changed > 0
+}
+pub fn requested_songs(now: u64) -> u64 needs { native.Db } fails { native.DbError } {
+    if music_root()?.is_none() { return 0 }
+    native.value<u64>(sql"SELECT count(*) FROM music_song s WHERE ${missing_song(now)}")?
+}

@@ -3,7 +3,7 @@
 namespace core
 
 /// How one download at a downloader ended.
-@derive(Copy, Eq, Show) pub struct Ended { pub id: DownloadId, pub title: TitleId, pub end: End, pub at: u64 }
+@derive(Copy, Eq, Show) pub struct Ended { pub id: DownloadId, pub title: TitleId, pub music: Option<MusicId> = .None, pub end: End, pub at: u64 }
 
 priv const FAILED_IN_A_ROW: u64 = 6
 priv const OF_TITLES: u64 = 3
@@ -30,12 +30,15 @@ priv fn spell_in(ends: Vec<Ended>) -> FailureStreak {
                 if s.posts.len() > 0 { break }
                 s.over = true
             }
-            .Stalled | .Beaten | .Removed | .Cancelled | .Unplaced | .Excused => {}
+            .Stalled | .Beaten | .Removed | .Cancelled | .Stopped | .Unplaced | .Excused => {}
         }
     }
-    let titles: Vec<TitleId> = []
-    for p in s.posts { if !titles.contains(p.title) { titles.push(p.title) } }
-    if s.posts.len() < FAILED_IN_A_ROW || titles.len() < OF_TITLES { return FailureStreak {} }
+    let requests: Vec<(TitleId, Option<MusicId>)> = []
+    for p in s.posts {
+        let item = (p.title, p.music)
+        if !requests.contains(item) { requests.push(item) }
+    }
+    if s.posts.len() < FAILED_IN_A_ROW || requests.len() < OF_TITLES { return FailureStreak {} }
     s
 }
 /// When the next one is tried there.

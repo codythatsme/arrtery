@@ -41,8 +41,8 @@ export function setGroup(relaxed: number[], group: ImportSummary[], enabled: boo
   return [...selection]
 }
 
-export type SourceApp = 'sonarr' | 'radarr' | 'prowlarr'
-export const sources = { sonarr: 'Sonarr', radarr: 'Radarr', prowlarr: 'Prowlarr' }
+export type SourceApp = 'sonarr' | 'radarr' | 'prowlarr' | 'lidarr'
+export const sources = { sonarr: 'Sonarr', radarr: 'Radarr', prowlarr: 'Prowlarr', lidarr: 'Lidarr' }
 export type ImportPlan = {
   app: SourceApp
   preview: ImportPreview
@@ -61,7 +61,7 @@ export function newPlan(app: SourceApp, preview: ImportPreview, local?: string):
       local: root ? local || root : '',
       history: false,
       tracking: true,
-      quality: true,
+      quality: app !== 'lidarr',
       naming: false,
       upcoming: true,
       missing: [],
@@ -118,14 +118,18 @@ export function trackingCounts(plan: ImportPlan) {
   if (choice.tracking && choice.root) {
     for (const title of plan.preview.titles) {
       if (title.root !== choice.root || !title.monitored || paused.has(title.id)) continue
-      if (choice.upcoming) following++
+      if (
+        choice.upcoming &&
+        (plan.app !== 'lidarr' || (title.future && !choice.stop_future.includes(title.id)))
+      )
+        following++
       if (requested.has(title.id)) missing += title.missing
     }
   }
   return { following, missing }
 }
 
-export function importProblem({ choice, preview }: ImportPlan) {
+export function importProblem({ choice, preview, app }: ImportPlan) {
   if (
     !choice.root &&
     !choice.links.length &&
@@ -134,7 +138,7 @@ export function importProblem({ choice, preview }: ImportPlan) {
     !choice.naming
   )
     return 'Choose something to import or discard this preview.'
-  if (choice.root && !choice.local.trim()) return 'Choose a local folder.'
+  if (app !== 'lidarr' && choice.root && !choice.local.trim()) return 'Choose a local folder.'
   for (const link of choice.links) {
     const item = preview.links[link.index]
     if (!item) return 'Read this preview again.'
@@ -145,5 +149,5 @@ export function importProblem({ choice, preview }: ImportPlan) {
 
 export function requiredFolder(plan: ImportPlan) {
   if (!plan.choice.root || plan.app === 'prowlarr') return
-  return plan.app === 'sonarr' ? 'tv' : 'films'
+  return plan.app === 'lidarr' ? 'music' : plan.app === 'sonarr' ? 'tv' : 'films'
 }

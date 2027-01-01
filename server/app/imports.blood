@@ -114,10 +114,10 @@ priv fn preview_of(ticket: str, session: i64) -> ImportSlot needs { Imports, Now
     Imports.read(ticket, session, Now.running()) ?? { fail bad("ticket", "This preview expired. Connect the app again.") }
 }
 
-priv fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Channel<ImportJob>) -> http.Response needs { core.ReleaseMarks, digest.C, Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed, std.sys.Random } fails { ApiError, native.DbError } {
+priv fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Channel<ImportJob>) -> http.Response needs { core.ReleaseMarks, digest.C, Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed, TaskSignals, std.sys.Random } fails { ApiError, native.DbError } {
     let .Some(c) = caller else { fail bad("", "Sign in to set up arrtery.") }
     let session = c.session ?? { fail ApiError { status: 403, code: "owner", said: "Sign in to import." } }
-    if store.setup()? == "done" { fail bad("", "Setup has finished.") }
+    let done = store.setup()? == "done"
     let input = body_of<ImportInput>(req)?
     let ticket = input.ticket ?? ""
     match input.action {
@@ -125,13 +125,25 @@ priv fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync
             Imports.discard(ticket, session)
             return answer(ImportPreview { state: "discarded" })
         }
-        "poll" => return answer(preview_of(ticket, session)?.data.preview)
-        "apply" => return apply_import(input.choices ?? [], session)?
+        "poll" => {
+            let slot = preview_of(ticket, session)?
+            if done && (slot.app != "lidarr" || !store.music_enabled()?) { fail bad("app", "Setup has finished.") }
+            return answer(slot.data.preview)
+        }
+        "apply" => {
+            if done { return apply_music_import(input.choices ?? [], session)? }
+            return apply_import(input.choices ?? [], session)?
+        }
         "read" | "find" => {}
         _ => fail bad("action", "Unknown import action.")
     }
     let app = input.app ?? ""
-    if !(app is "sonarr" | "radarr" | "prowlarr") { fail bad("app", "Choose an app.") }
+    if done && app != "lidarr" { fail bad("app", "Setup has finished.") }
+    if !(app is "sonarr" | "radarr" | "prowlarr" | "lidarr") { fail bad("app", "Choose an app.") }
+    if app == "lidarr" {
+        if !store.music_enabled()? { fail bad("app", "Enable music tracking before connecting Lidarr.") }
+        if input.history == .Some(true) || input.blocklist == .Some(true) { fail bad("app", "Lidarr imports artists, albums and downloaders.") }
+    }
     let find = input.action == "find"
     let address = input.address ?? ""
     let key = (input.key ?? "").trim()
@@ -141,7 +153,7 @@ priv fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync
     }
     let next = random_text(18)?
     Imports.begin(next, session, app, Now.running())
-    let source = SourceApp { app, address, blocklist: input.blocklist ?? false, key: if find { "" } else { key } }
+    let source = SourceApp { app, address, library_only: done, blocklist: input.blocklist ?? false, key: if find { "" } else { key } }
     let history = !find && source.app != "prowlarr" && input.history == .Some(true)
     if queue.try_send(ImportJob { ticket: next.clone(), source, find, history }) is .Err(_) {
         Imports.discard(next, session)
@@ -152,8 +164,9 @@ priv fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync
 
 priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs { core.ReleaseMarks, digest.C, Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed } fails { ApiError, native.DbError } {
     if !DryRun.only() { fail bad("dry_run", "Turn on Dry run before importing.") }
-    if choices.is_empty() || choices.len() > 3 { fail bad("choices", "Choose what to import.") }
+    if choices.is_empty() || choices.len() > 4 { fail bad("choices", "Choose what to import.") }
     let titles: Vec<store.ImportTitle> = []
+    let music: Vec<store.ImportArtist> = []
     let links: Vec<store.ImportConnection> = []
     let roots: Vec<arrtery.Pair> = []
     let apps: Vec<str> = []
@@ -165,6 +178,7 @@ priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response 
         let slot = preview_of(choice.ticket, session)?
         if slot.data.preview.state != "ready" || apps.contains(slot.app) { fail bad("ticket", "Reconnect the app and review your choices.") }
         apps.push(slot.app.clone())
+        if slot.app == "lidarr" { check_music_import(choice)? }
         if choice.history == .Some(true) { activity.append_move(historical_events(slot)?) }
         if choice.naming {
             let .Some(p) = slot.data.preview.naming else { fail bad("naming", "Read the naming preview again.") }
@@ -183,7 +197,10 @@ priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response 
             retention.push(store.ImportRetention { root, days })
         }
         let blocks = chosen_blocks(choice, slot)?
-        if !choice.root.is_empty() {
+        if slot.app == "lidarr" && choice.root != "" {
+            roots.push(arrtery.Pair { key: "music", value: choice.local.clone() })
+            music.append_move(music_from(slot, choice)?)
+        } else if !choice.root.is_empty() {
             if !slot.data.preview.roots.contains(choice.root) { fail bad("root", "Choose the original folder.") }
             let kind = if slot.app == "sonarr" { arrtery.Kind.Show } else { arrtery.Kind.Film }
             roots.push(arrtery.Pair { key: store.root_of(kind), value: choice.local.clone() })
@@ -236,16 +253,17 @@ priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response 
             let settings: Map<str, std.json.Value> = Map.new()
             for key in link.settings.keys() { settings.insert(key.clone(), .Str { value: link.settings.lookup(key) ?? "" }) }
             link.settings = checked(part, settings, .None, [])?
+            if part.role is .Downloader && store.music_root()? is .Some(m) { check_download_folder(m.path, link.settings.lookup(WORKPLACE) ?? "")? }
             if links.any({ x => x.part == link.part && x.settings.lookup("address") == link.settings.lookup("address") && x.settings != link.settings }) {
                 fail bad("links", "Two different accounts use this address. Choose one.")
             }
             links.push(store.ImportConnection { app: slot.app.clone(), index: selected.index, ..link })
         }
     }
-    let skipped = store.import_setup(titles, links, roots, Now.seconds(), activity, names, retention)? ?? { fail bad("root", "Setup or the folders changed. Check the folders again.") }
+    let skipped = store.import_setup(titles, links, roots, Now.seconds(), activity, names, retention, music)? ?? { fail bad("root", "Setup or the folders changed. Check the folders again.") }
     Imports.discard("", session)
     LibrarySignals.wake(.Reader)
     LibrarySignals.wake(.Painter)
-    ChangeFeed.changed(["state", "connections", "titles", "tags", "blocklist", "requests", "overview", "quality", "naming", "cleanup"])
+    ChangeFeed.changed(["state", "music", "connections", "titles", "tags", "blocklist", "requests", "overview", "quality", "naming", "cleanup"])
     answer(ImportPreview { state: "applied", conflicts: skipped.len(), conflict_details: skipped })
 }

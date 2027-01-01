@@ -1,0 +1,200 @@
+namespace tests
+
+priv fn music_folder() -> str needs { Effects } { "${folder()}/mock/media/music" }
+priv fn choose_music(enabled: bool) -> Json needs { Effects } {
+    mkdir(music_folder())
+    put("/api/music/settings", "{enabled: $enabled, folder: '${music_folder()}'}")
+}
+priv fn collection() -> Json needs { Effects } { get("/api/music") }
+
+test "music is opt-in and a reviewed Lidarr import preserves gaps, paused artists and existing albums separately from video" { provide { TestEnv.Set } {
+    library()
+    if get("/api/state").is("music") || get("/api/music/settings") != example("music.off.json", []) { wrong("Music started enabled") }
+    let _ = expect_refusal(409, "GET", "/api/music/find?q=summer", "")
+    let _ = expect_refusal(400, "POST", IMPORT_PATH, "{action: find, app: lidarr}")
+    if !asked("musicbrainz", "").is_empty() { wrong("Music tracking contacted a catalogue before opt-in") }
+    let _ = put("/api/music/settings", "{enabled: true, folder: ''}")
+    let p = read_setup_preview("lidarr")
+    if p.text("roots/0") != music_folder() || !p.is("links/0/needs_key") || p.num("titles/0/present") != 1 || p.num("titles/0/missing") != 1 || p.num("titles/0/upcoming") != 1 { wrong("Incomplete Lidarr preview: ${p.encode()}") }
+    if collection().num("total") != 0 { wrong("Preview saved music") }
+    let _ = choose_music(true)
+    let choose = import_choice(p, music_folder(), "[]").replace("quality: true", "quality: false")
+    let apply = "{action: apply, choices: [$choose]}"
+    let _ = expect_refusal(400, "POST", IMPORT_PATH, apply)
+    let _ = put("/api/dry-run", "{only: true}")
+    let _ = post(IMPORT_PATH, apply)
+    setup_is_done()
+    Server.restart()
+    let result = collection()
+    if result.num("total") != 2 || !result.is("artists/[name=Summer Parade]/following") || result.is("artists/[name=Slow Circuits]/following") { wrong("Lost artist choices: ${result.encode()}") }
+    if !result.is("albums/[title=Pale Sun]/wanted") || result.is("albums/[title=Red Umbrellas]/wanted") || result.is("albums/[title=In Transit]/wanted") { wrong("Only upcoming monitored albums should be requested") }
+    if result.num("albums/[title=The First Jump]/reported") != 2 || get("/api/music?show=here").num("total") != 0 { wrong("A report from Lidarr was mistaken for a local file") }
+    if !titles("").is_empty() || !everything_in(music_folder()).is_empty() { wrong("Music import changed the video library or the disk") }
+    for a in asked("setup-source", "") { if a.text("method") != "GET" { wrong("Import wrote to Lidarr") } }
+    let _ = choose_music(false)
+    let _ = expect_refusal(409, "GET", "/api/music", "")
+    let _ = choose_music(true)
+    if !get("/api/state").is("music") || collection().num("total") != 2 { wrong("Disabling tracking lost the collection") }
+    assert_no_strangers()
+} }
+
+test "music follows new studio records, resolves specific requests and recognises the owner's own discs" { provide { TestEnv.Set } {
+    library()
+    let _ = choose_folders()
+    let _ = expect_refusal(422, "PUT", "/api/music/settings", "{enabled: true, folder: '${tv()}'}")
+    fits_example(choose_music(true), example("music.settings.json", []), "the music folder in use")
+    let _ = put_file(music_folder(), "Finch Avenue/Evening Papers (2022)/CD 1/01.flac", 103)
+    let _ = put_file(music_folder(), "Finch Avenue/Evening Papers (2022)/CD 2/01.mp3", 47)
+    let _ = put_file(music_folder(), "Finch Avenue/Evening Papers (2022)/notes.txt", 20)
+    setup_is_done()
+    let _ = expect_eventually("the music scan", 30) { => collection().num("scanned") > 0 }
+    let found = get("/api/music/find?q=Finch&kind=artist")
+    fits_example(found, example("music.find.json", []), "GET /api/music/find?kind=artist")
+    let added = post("/api/music/artists", "{mbid: '${found.text("artists/0/mbid")}', follow: true}")
+    fits_example(added, example("music.added.json", []), "POST /api/music/artists")
+    let artist = added.text("artist")
+    let _ = expect_eventually("the artist’s albums", 30) { => collection().all("albums").len() == 3 }
+    let c = collection()
+    if c.num("total") != 1 || c.num("albums/[title=Evening Papers]/tracks") != 2 { wrong("Folder and MusicBrainz copies failed to match: ${c.encode()}") }
+    if !c.is("albums/[title=First Frost]/wanted") || c.is("albums/[title=An Outdoor Concert]/wanted") || c.is("albums/[title=Evening Papers]/wanted") { wrong("Following an artist asked for the wrong records") }
+    let _ = post("/api/music/artists/$artist", "{follow: false}")
+    if collection().is("albums/[title=First Frost]/wanted") { wrong("Unfollowing left automatic requests") }
+    let matches = get("/api/music/find?q=Red%20Umbrellas&kind=album")
+    fits_example(matches, example("music.albums.json", []), "GET /api/music/find?kind=album")
+    let _ = post("/api/music/albums", "{mbid: '${matches.text("albums/0/album/mbid")}'}")
+    let album = get("/api/music?show=wanted").text("albums/0/id")
+    let _ = post("/api/music/albums/$album", "{wanted: false}")
+    if get("/api/music?show=wanted").num("total") != 0 || collection().is("artists/[name=Summer Parade]/following") { wrong("A single album request also followed the artist") }
+    let _ = delete("/api/music/artists/$artist")
+    if on_disk(music_folder()).len() != 3 || !titles("").is_empty() { wrong("Forgetting an artist changed the disk or the video library") }
+    let _ = expect_eventually("the local album to be visible again", 30) { => get("/api/music?show=here").num("total") == 1 }
+    assert_no_strangers()
+} }
+
+test "after setup only music can be imported and that cannot change folders or downloaders" { provide { TestEnv.Set } {
+    library()
+    let _ = choose_music(true)
+    let _ = choose_folders()
+    setup_is_done()
+    let _ = expect_refusal(400, "POST", IMPORT_PATH, "{action: find, app: sonarr}")
+    let p = read_setup_preview("lidarr")
+    if !p.all("links").is_empty() || !asked("setup-source", "downloadclient").is_empty() { wrong("Post-setup import read downloader settings") }
+    let choose = import_choice(p, music_folder(), "[]").replace("quality: true", "quality: false")
+    let _ = expect_refusal(400, "POST", IMPORT_PATH, "{action: apply, choices: [$choose]}")
+    let _ = put("/api/dry-run", "{only: true}")
+    let other = choose.replace("links: []", "links: [{index: 0, address: '', key: '', folder: ''}]")
+    let _ = expect_refusal(400, "POST", IMPORT_PATH, "{action: apply, choices: [$other]}")
+    let _ = post(IMPORT_PATH, "{action: apply, choices: [$choose]}")
+    if !connected().is_empty() || !titles("").is_empty() || collection().num("total") != 2 || get("/api/folders").text("films/path") != films() { wrong("Post-setup import affected other settings") }
+    let again = import_choice(read_setup_preview("lidarr"), music_folder(), "[]").replace("quality: true", "quality: false")
+    let kept = post(IMPORT_PATH, "{action: apply, choices: [$again]}")
+    assert kept.num("conflicts") == 2 && kept.all("conflict_details").len() == 2
+    assert kept.at("conflict_details/0").show("app | kind | reason | source_id") == "lidarr | artist | local_changes | 1"
+    assert kept.num("conflict_details/0/local_id") == collection().num("artists/[name=Summer Parade]/id")
+    assert_no_strangers()
+} }
+
+test "the terminal can enable music, review a private Lidarr import and manage album requests without a folder" { provide { TestEnv.Set } {
+    browser_and_terminal()
+    knows_films()
+    let _ = choose_folders()
+    setup_is_done()
+    assert !cli_data(["settings","music","show"]).is("enabled")
+    let _ = cli_data(["settings","music","set","--enabled","true"])
+    assert cli_data(["settings","music","show"]).is("enabled")
+    let source = import_from_terminal("lidarr")
+    let verified = cli_data(["setup","import","list","--verify"])
+    assert verified.text("imports/[app=lidarr]/state") == "ready"
+    let file = "${folder()}/music.json"
+    let _ = cli_data(["setup","import","draft",source.text("ref"),"--out",file.clone()])
+    let document = read_text(file)
+    assert !document.contains("ticket") && !document.contains("mock-preview")
+    assert !json(document).is("choices/0/quality") && json(document).text("choices/0/local") == ""
+    let _ = cli_data(["settings","dry-run","on"])
+    let preview = cli_data(["setup","import","apply","--input",file.clone(),"--preview"])
+    assert preview.num("effects/0/titles") == 2 && collection().num("total") == 0
+    let saved = cli_data(["setup","import","apply","--input",file,"--confirm",preview.text("review/id")])
+    assert saved.text("state") == "applied" && saved.num("conflicts") == 0
+    let a = cli_data(["music","list","--q","Summer Parade"])
+    assert a.num("total") == 1 && a.is("artists/0/following")
+    let _ = cli_data(["music","artist","follow",a.text("artists/0/id"),"false"])
+    let album = a.text("albums/[title=Red Umbrellas]/id")
+    let _ = cli_data(["music","album","request",album,"true"])
+    assert cli_data(["music","list","--show","wanted"]).num("total") == 1
+    let answer = cli_data(["music","find","Finch"])
+    let _ = cli_data(["music","artist","add",answer.text("artists/0/mbid"),"--follow"])
+    assert collection().num("total") == 3 && !collection().is("artists/[name=Summer Parade]/following")
+    assert !collection().text("waiting").is_empty() && !get("/api/music/settings").text("folder").contains("/")
+    assert_no_strangers()
+} }
+
+priv fn request_record() needs { Effects } {
+    let _ = choose_music(true)
+    setup_is_done()
+    let _ = post("/api/music/albums", "{mbid: 'fc81d1ab-bb1e-4e22-be09-58d5c1290668'}")
+}
+
+test "music explains when no indexer allows searches and resumes a pending song when one does" { provide { TestEnv.Set } {
+    fetching_with(Household { site_settings: "{search_mode: paused}" })
+    let _ = choose_music(true)
+    let _ = ask_song(HIGH_STREET)
+    setup_is_done()
+    let _ = expect_eventually("the initial music scan", 30) { => collection().num("scanned") > 0 }
+    assert collection().text("waiting").contains("Feed and searches")
+    assert times_asked("newznab") == 0
+    let id = id_of("newznab")
+    let address = quoted(address_of("newznab"))
+    let _ = put("/api/connections/$id", "{part: newznab, settings: {address: $address, search_mode: feed}}")
+    let _ = expect_eventually("the indexer feed", 30) { => times_asked("newznab") >= 2 }
+    assert collection().text("waiting").contains("Feed and searches")
+    assert !asked("newznab", "").any({ r => r.has("query/q") || r.text("query/t") == "music" })
+    assert grabs() == 0
+    let _ = put("/api/connections/$id", "{part: newznab, settings: {address: $address, search_mode: all}}")
+    wait_for_song("High Street")
+    assert grabs() == 1 && collection().text("waiting") == ""
+    assert_no_strangers()
+} }
+
+test "music uses Torznab and leaves the original tracks available for seeding" { provide { TestEnv.Set } {
+    only_torrents()
+    request_record()
+    let _ = expect_eventually("an album filed from a torrent", 60) { => get("/api/music?show=here").num("total") == 1 }
+    let _ = expect_eventually("the album no longer downloading", 30) { => collection().all("downloads").is_empty() }
+    let original = qbit_torrent("Red Umbrellas")
+    if original.is_null("") || !exists(file_in_client(original)) || on_disk(music_folder()).len() != 2 { wrong("Filing the record interfered with seeding") }
+    assert_no_strangers()
+} }
+
+test "music finds an album on a keyword-only Torznab site and files it from Transmission" { provide { TestEnv.Set } {
+    fetching_with(Household { sites: "torznab2", grabbers: "transmission" })
+    let _ = mock_set("transmission", "{seconds: 1, days: 10}")
+    request_record()
+    let _ = expect_eventually("the music files from Transmission", 60) { => on_disk(music_folder()).len() == 2 && collection().all("downloads").is_empty() }
+    if mock("transmission").len("torrents") != 1 { wrong("The shared album wasn't left in Transmission") }
+    let searches = asked("torznab", "/2/api").filter({ r => r.has("query/q") && r.text("query/q").contains("Umbrellas") })
+    if searches.is_empty() || !searches.all({ r => r.text("query/t") == "search" && r.text("query/cat") == "3000,3010,3040" }) { wrong("An album keyword search escaped the music category") }
+    assert_no_strangers()
+} }
+
+test "music scans again on startup and keeps its inventory when the disk is replaced" { provide { TestEnv.Set } {
+    fetching()
+    let _ = choose_music(true)
+    setup_is_done()
+    let _ = expect_eventually("a marked music disk", 30) { => collection().num("scanned") > 0 && exists("${music_folder()}/$FOLDER_MARK") }
+    let _ = Server.stop()
+    let _ = put_file(music_folder(), "Summer Parade/Red Umbrellas (2020)/01.flac", 201)
+    Server.start()
+    let _ = expect_eventually("changes made while stopped", 30) { => get("/api/music?show=here").num("total") == 1 }
+    let _ = post("/api/music/albums", "{mbid: 'fc81d1ab-bb1e-4e22-be09-58d5c1290668'}")
+    rename(music_folder(), "${music_folder()}-away")
+    mkdir(music_folder())
+    let _ = post("/api/music/scan", "{}")
+    let _ = expect_eventually("a warning about the missing disk", 30) { => collection().text("problem").contains("marker") }
+    if get("/api/music?show=here").num("total") != 1 || !everything_in(music_folder()).is_empty() || grabs() != 0 { wrong("A replacement disk was mistaken for an empty collection") }
+    remove(music_folder())
+    rename("${music_folder()}-away", music_folder())
+    let _ = post("/api/music/scan", "{}")
+    let _ = expect_eventually("the original disk back", 30) { => collection().num("scanned") > 0 && collection().text("problem") == "" }
+    if collection().num("total") != 1 || grabs() != 0 { wrong("The existing album was ordered twice") }
+    assert_no_strangers()
+} }

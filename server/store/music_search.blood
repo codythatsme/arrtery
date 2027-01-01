@@ -1,0 +1,147 @@
+namespace store
+
+@derive(sql.Row) pub struct MusicSearch {
+    pub id: u64
+    pub artist: str
+    pub title: str
+    pub released: str
+    pub tries: u64
+    pub song: bool
+    pub single: bool
+    pub detail: str
+    pub album: str
+    pub album_artist: str
+    pub album_released: str
+    pub due: u64
+}
+pub fn MusicSearch.target(b: MusicSearch) -> core.MusicId {
+    if b.song { .Song { id: b.id } } else { .Album { id: b.id } }
+}
+
+priv fn missing_album(now: u64) -> sql.Query {
+    sql"${album_wanted()} AND b.released <= ${music_day(now)} AND b.reported = 0
+        AND NOT EXISTS(SELECT 1 FROM music_file WHERE album = b.id AND song IS NULL)"
+}
+
+pub fn requested_albums(now: u64) -> u64 needs { native.Db } fails { native.DbError } {
+    if music_root()?.is_none() { return 0 }
+    native.value<u64>(sql"SELECT count(*) FROM music_album b JOIN music_artist a ON b.artist = a.id WHERE ${missing_album(now)}")?
+}
+
+priv fn ready_disk() -> sql.Query {
+    sql"EXISTS(SELECT 1 FROM music_settings WHERE enabled AND path <> '' AND scanned > 0)"
+}
+
+priv fn albums_ready(now: u64, resume: bool = false) -> sql.Query {
+    sql"FROM music_album b JOIN music_artist a ON b.artist = a.id
+        WHERE ${missing_album(now)} AND ($resume OR b.due <= $now) AND ${ready_disk()}
+        AND NOT EXISTS(SELECT 1 FROM download WHERE album = b.id AND stage <> 'closed')
+        AND NOT EXISTS(SELECT 1 FROM music_song s JOIN download d ON d.song = s.id WHERE s.album = b.id AND d.stage <> 'closed')"
+}
+
+/// A download for another song on the same album might already bring this one too.
+priv fn songs_ready(now: u64, resume: bool = false) -> sql.Query {
+    sql"FROM music_song s JOIN music_artist a ON a.id = s.artist LEFT JOIN music_album b ON b.id = s.album
+        WHERE ${missing_song(now)} AND ($resume OR s.due <= $now) AND ${ready_disk()}
+        AND NOT EXISTS(SELECT 1 FROM download WHERE song = s.id AND stage <> 'closed')
+        AND NOT EXISTS(SELECT 1 FROM download WHERE album = s.album AND stage <> 'closed')
+        AND NOT EXISTS(SELECT 1 FROM music_song other JOIN download d ON d.song = other.id WHERE other.album = s.album AND d.stage <> 'closed')"
+}
+priv fn available(m: core.MusicId, now: u64, resume: bool = false) -> sql.Query {
+    match m {
+        .Song { id } => sql"SELECT s.id ${songs_ready(now, resume)} AND s.id = $id"
+        .Album { id } => sql"SELECT b.id ${albums_ready(now, resume)} AND b.id = $id"
+    }
+}
+priv fn album_columns() -> sql.Query {
+    sql"b.id AS id, a.name AS artist, b.title AS title, b.released AS released, b.tries AS tries,
+        0 AS song, b.single OR b.kind = 'Single' AS single, CASE WHEN b.single AND b.kind IN ('Live','Remix') THEN b.kind ELSE '' END AS detail,
+        '' AS album, '' AS album_artist, '' AS album_released, b.due AS due"
+}
+
+pub fn music_due(now: u64) -> Option<MusicSearch> needs { native.Db } fails { native.DbError } {
+    native.first<MusicSearch>(sql"SELECT ${album_columns()} ${albums_ready(now)}
+        UNION ALL SELECT s.id, a.name, s.title, s.released, s.tries, 1, coalesce(b.single,0) OR b.kind IS 'Single', s.detail, coalesce(b.title,''), coalesce((SELECT name FROM music_artist WHERE id = b.artist), a.name), coalesce(b.released,''), s.due
+        ${songs_ready(now)} ORDER BY due, song, released DESC, id LIMIT 1")?
+}
+pub fn still_seeking(b: MusicSearch, now: u64) -> bool needs { native.Db } fails { native.DbError } {
+    let same = if b.song { sql"s.tries = ${b.tries}" } else { sql"b.tries = ${b.tries}" }
+    native.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM (${available(b.target(), now)} AND $same))")?
+}
+/// Recheck inside the ledger write. The owner may have changed the folder, switched to dry run,
+/// or decided to skip this album or song since the indexer search started.
+priv fn music_still_wanted(mut tx: native.Tx, m: core.MusicId, now: u64, resume: bool = false) -> bool needs { native.Db } fails { native.DbError } {
+    tx.value<bool>(sql"SELECT EXISTS(${available(m, now, resume)})
+        AND EXISTS(SELECT 1 FROM music_settings WHERE mark <> '')
+        AND NOT EXISTS(SELECT 1 FROM setting WHERE name = 'only look')
+        AND EXISTS(SELECT 1 FROM setting WHERE name = 'setup' AND value = 'done')")?
+}
+
+pub fn music_search_result(b: MusicSearch, at: u64, due: u64, said: str, complete: bool = true) needs { native.Db } fails { native.DbError } {
+    let table = if b.song { sql"music_song" } else { sql"music_album" }
+    let _ = native.run(sql"UPDATE $table SET due = $due, tries = tries + $complete, said = $said
+        WHERE tries = ${b.tries} AND id IN (${available(b.target(), at)})")?
+}
+pub fn look_for_music_again() needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"UPDATE music_album SET due = 0, tries = 0, said = '' WHERE due > 0")?
+    let _ = native.run(sql"UPDATE music_song SET due = 0, tries = 0, said = '' WHERE due > 0")?
+}
+pub fn music_downloads() -> Vec<core.Download> needs { native.Db } fails { native.DbError } {
+    let out: Vec<core.Download> = []
+    for r in native.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE title IS NULL AND stage <> 'closed' ORDER BY id")? {
+        out.push(r.download()?)
+    }
+    out
+}
+pub fn album_for_filing(id: u64, job: core.DownloadId) -> Option<MusicSearch> needs { native.Db } fails { native.DbError } {
+    native.first<MusicSearch>(sql"SELECT ${album_columns()} FROM music_album b
+        JOIN music_artist a ON b.artist = a.id JOIN download d ON d.album = b.id
+        WHERE b.id = $id AND d.id = ${job.n} AND d.stage IN ('held','asked')
+        AND EXISTS(SELECT 1 FROM music_settings WHERE enabled AND mark <> '')")?
+}
+
+@derive(sql.Row) pub struct SongToFile {
+    pub id: u64, pub mbid: str, pub artist: str, pub title: str, pub version: str, pub album: Option<u64>
+    pub album_title: str, pub album_released: str, pub here: bool
+}
+pub fn songs_for_filing(id: u64, job: core.DownloadId, now: u64, tags: Vec<str> = [], only: u64 = 0) -> Vec<SongToFile> needs { native.Db } fails { native.DbError } {
+    // A tagged song on a compilation can already have been requested from a different record.
+    let identified = if tags.is_empty() { sql"0" } else { sql"s.mbid IN ${sql.list(tags)}" }
+    native.rows<SongToFile>(sql"SELECT s.id, s.mbid, a.name AS artist, s.title,
+        CASE WHEN ${unambiguous_song()} THEN s.version ELSE '' END AS version, s.album,
+        coalesce(b.title,'') AS album_title, coalesce(b.released,'') AS album_released,
+        ${song_here()} AS here
+        FROM download d JOIN music_song target ON target.id = d.song
+        JOIN music_song s ON s.id = target.id OR s.album = target.album OR $identified
+        JOIN music_artist a ON s.artist = a.id LEFT JOIN music_album b ON s.album = b.id
+        WHERE target.id = $id AND d.id = ${job.n} AND d.stage IN ('held','asked')
+        AND ($only = 0 OR s.id = $only) AND s.wanted AND s.released <= ${music_day(now)}
+        AND NOT EXISTS(SELECT 1 FROM download other WHERE other.song = s.id AND other.id <> d.id AND other.stage <> 'closed')
+        AND EXISTS(SELECT 1 FROM music_settings WHERE enabled AND mark <> '')
+        ORDER BY s.id = target.id DESC, s.id")?
+}
+
+/// A bad indexer response never reached a downloader. Remember the offer only for this request.
+pub fn reject_music(b: MusicSearch, prints: Vec<str>, how: core.End, now: u64) needs { native.Db } fails { native.DbError } {
+    let _ = native.run(sql"INSERT INTO music_rejection(album, song, prints, how, at)
+        SELECT CASE WHEN NOT ${b.song} THEN ${b.id} END, CASE WHEN ${b.song} THEN ${b.id} END, ${std.json.encode(prints)}, ${end_word(how)}, $now
+        WHERE EXISTS(${available(b.target(), now)})")?
+}
+@derive(sql.Row) priv struct MusicRejected { priv prints: str, priv how: str, priv at: u64 }
+priv fn music_tried(mut tx: native.Tx, m: core.MusicId) -> Vec<core.Tried> needs { native.Db } fails { native.DbError } {
+    let out: Vec<core.Tried> = []
+    let item = match m { .Album { id } => sql"album = $id", .Song { id } => sql"song = $id" }
+    for r in tx.rows<MusicRejected>(sql"SELECT prints, how, at FROM music_rejection WHERE $item")? {
+        out.push(core.Tried { title: core.TitleId { n: 0 }, units: [], prints: doc_of<Vec<str>>(r.prints, "music offer")?, end: end_of(r.how)?, at: r.at })
+    }
+    for r in tx.rows<DownloadRow>(sql"SELECT ${download_columns()} FROM download WHERE $item AND stage IN ('closed', 'leaving') ORDER BY ended, id")? {
+        if r.download()?.tried() is .Some(t) { out.push(t.clone()) }
+    }
+    out
+}
+priv fn music_event(mut tx: native.Tx, o: core.Download, action: core.Action, job: str, at: u64) needs { native.Db } fails { native.DbError } {
+    let k = action.kind()
+    let _ = record_event(mut tx, Event {
+        at, action: k.name.clone(), outcome: k.outcome.clone(), said: "${k.label} · ${o.what}", job: job.clone(), trace: job.clone()
+    })?
+}

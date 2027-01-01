@@ -1,0 +1,44 @@
+namespace core
+
+/// The disambiguation may be the only visible difference between two recordings.
+pub fn song_label(title: str, detail: str) -> str {
+    if detail == "" || marked_version(title, detail) { title.clone() } else { "$title ($detail)" }
+}
+priv fn marked_version(title: str, detail: str) -> bool {
+    let name = std.text.lower(title.trim())
+    let suffix = std.text.lower(detail)
+    name.ends_with("($suffix)") || name.ends_with("[$suffix]") || name.ends_with(" - $suffix")
+}
+
+/// Do not discard version information when comparing a name. Only the leading disc and track
+/// numbers and the artist credit can be left off an untagged file.
+pub fn track_words(file: str, artist: str) -> str {
+    let parts = parse.words(nfc(without_ending(name_of(file))))
+    let names = parts.map({ p => p.text.clone() })
+    let a = plain_words(artist)
+    let artist_first = a != "" && std.text.join(names, " ").starts_with("$a ")
+    let start: u64 = if artist_first { std.text.split_whitespace(a).len() } else { 0 }
+    if start + 1 < parts.len() {
+        let n = parts[start].text
+        let after = parts[start + 1]
+        // Require a track marker or leading zero. A title can begin with a number and a space.
+        if n.len() <= 3 && (std.num.parse_u64(n) ?? 0) > 0 && (n.starts_with("0") || after.gap.trim() != "") {
+            start += 1
+            if after.gap == "-" && n.len() <= 2 && after.text.len() == 2 && (std.num.parse_u64(after.text) ?? 0) > 0 && start + 1 < parts.len() {
+                start += 1
+            }
+        }
+    }
+    let words = std.text.join(names.slice(start, names.len()), " ")
+    if !artist_first && a != "" && words.starts_with("$a ") { words = words[a.len()..].trim() }
+    // A bonus disc can have its own version even on an otherwise ordinary album.
+    for dir in folder_of(file).split("/") {
+        let kind = music_kind(dir)
+        if kind != "Album" && plain_words(dir) != a && !marked_version(without_ending(name_of(file)), kind) { return "" }
+    }
+    words
+}
+
+pub fn song_folder(artist: str, album: str, released: str) -> str {
+    if album == "" { "${safe_name(artist)}/Singles" } else { music_folder(artist, album, released) }
+}

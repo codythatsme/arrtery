@@ -107,6 +107,17 @@ priv fn inspect_titles(p: Proposal, before: std.json.Value, mut out: Impact) -> 
 
 priv fn inspect_library(p: Proposal, before: std.json.Value, mut out: Impact) -> bool needs { core.ReleaseMarks, ReviewServices } fails { native.DbError, ApiError } {
     match p.operation {
+        "DELETE music/artists/:id" => {
+            let id = number_from(p.target) ?? 0
+            if id == 0 || !store.music_enabled()? { fail bad("id", "Choose an artist from Music.") }
+            let page = store.music_page("", "all", id, 0, Now.seconds())?
+            let a = page.artists.get_view(0) ?? { fail bad("id", "This artist is no longer in Music.") }
+            if store.music_downloads()?.any({ d => page.albums.any({ b => d.album_id() == .Some(b.id) }) || page.songs.any({ s => d.song_id() == .Some(s.id) }) }) {
+                fail bad("id", "Finish or stop the active downloads for this artist first.")
+            }
+            explanation(mut out, "music", "Forget ${a.name}, ${page.albums.len()} album choices and ${page.songs.len()} song choices. Audio files stay on disk. A scan can show local folders again.")
+            true
+        }
         "POST titles" | "POST titles/:id/monitor" | "PUT titles/:id/quality" | "POST titles/:id/match" | "POST titles/:id/not-it" | "DELETE titles/:id" =>
             return inspect_titles(p,before,mut out)?
         "DELETE tags/:id" => {

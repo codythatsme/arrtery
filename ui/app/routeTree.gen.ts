@@ -15,6 +15,7 @@ import { Route as AddRouteImport } from './routes/add'
 import { Route as DesignSystemRouteImport } from './routes/design-system'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as LibraryRouteImport } from './routes/library'
+import { Route as MusicRouteImport } from './routes/music'
 import { Route as QuestionsRouteImport } from './routes/questions'
 import { Route as RecognitionRouteImport } from './routes/recognition'
 import { Route as RequestsRouteImport } from './routes/requests'
@@ -53,6 +54,11 @@ const HealthRoute = HealthRouteImport.update({
 const LibraryRoute = LibraryRouteImport.update({
   id: '/library',
   path: '/library',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MusicRoute = MusicRouteImport.update({
+  id: '/music',
+  path: '/music',
   getParentRoute: () => rootRouteImport,
 } as any)
 const QuestionsRoute = QuestionsRouteImport.update({
@@ -108,6 +114,7 @@ export interface FileRoutesByFullPath {
   '/design-system': typeof DesignSystemRoute
   '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
+  '/music': typeof MusicRoute
   '/questions': typeof QuestionsRoute
   '/recognition': typeof RecognitionRoute
   '/requests': typeof RequestsRoute
@@ -125,6 +132,7 @@ export interface FileRoutesByTo {
   '/design-system': typeof DesignSystemRoute
   '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
+  '/music': typeof MusicRoute
   '/questions': typeof QuestionsRoute
   '/recognition': typeof RecognitionRoute
   '/requests': typeof RequestsRoute
@@ -143,6 +151,7 @@ export interface FileRoutesById {
   '/design-system': typeof DesignSystemRoute
   '/health': typeof HealthRoute
   '/library': typeof LibraryRoute
+  '/music': typeof MusicRoute
   '/questions': typeof QuestionsRoute
   '/recognition': typeof RecognitionRoute
   '/requests': typeof RequestsRoute
@@ -162,6 +171,7 @@ export interface FileRouteTypes {
     | '/design-system'
     | '/health'
     | '/library'
+    | '/music'
     | '/questions'
     | '/recognition'
     | '/requests'
@@ -179,6 +189,7 @@ export interface FileRouteTypes {
     | '/design-system'
     | '/health'
     | '/library'
+    | '/music'
     | '/questions'
     | '/recognition'
     | '/requests'
@@ -196,6 +207,7 @@ export interface FileRouteTypes {
     | '/design-system'
     | '/health'
     | '/library'
+    | '/music'
     | '/questions'
     | '/recognition'
     | '/requests'
@@ -214,6 +226,7 @@ export interface RootRouteChildren {
   DesignSystemRoute: typeof DesignSystemRoute
   HealthRoute: typeof HealthRoute
   LibraryRoute: typeof LibraryRoute
+  MusicRoute: typeof MusicRoute
   QuestionsRoute: typeof QuestionsRoute
   RecognitionRoute: typeof RecognitionRoute
   RequestsRoute: typeof RequestsRoute
@@ -267,6 +280,13 @@ declare module '@tanstack/react-router' {
       path: '/library'
       fullPath: '/library'
       preLoaderRoute: typeof LibraryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/music': {
+      id: '/music'
+      path: '/music'
+      fullPath: '/music'
+      preLoaderRoute: typeof MusicRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/questions': {
@@ -342,6 +362,7 @@ const rootRouteChildren: RootRouteChildren = {
   DesignSystemRoute: DesignSystemRoute,
   HealthRoute: HealthRoute,
   LibraryRoute: LibraryRoute,
+  MusicRoute: MusicRoute,
   QuestionsRoute: QuestionsRoute,
   RecognitionRoute: RecognitionRoute,
   RequestsRoute: RequestsRoute,

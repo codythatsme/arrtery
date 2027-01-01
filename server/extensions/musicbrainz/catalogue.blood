@@ -1,0 +1,137 @@
+/// One request per second across searches, additions and background discography refreshes.
+namespace musicbrainz
+
+@derive(std.Json, Eq, Show) pub struct Credit { pub artist: arrtery.Artist, pub album: arrtery.Album }
+@derive(std.Json) pub struct Matches { pub artists: Vec<arrtery.Artist> = [], pub albums: Vec<Credit> = [], pub songs: Vec<arrtery.Recording> = [] }
+pub struct Page { pub albums: Vec<arrtery.Album>, pub next: u64 = 0 }
+
+pub shareable service Catalogue {
+    fn find(words: str, kind: str) -> Matches fails { arrtery.Problem }
+    fn song(mbid: str) -> arrtery.Recording fails { arrtery.Problem }
+    fn tracks(group: str) -> TrackList fails { arrtery.Problem }
+    fn artist(mbid: str) -> arrtery.Artist fails { arrtery.Problem }
+    fn album(mbid: str) -> Credit fails { arrtery.Problem }
+    fn albums(mbid: str, offset: u64) -> Page fails { arrtery.Problem }
+}
+
+priv const SITE: str = "https://musicbrainz.org/ws/2"
+priv struct Line {
+    priv pace: ratelimit.Limiter = ratelimit.Limiter.new(ratelimit.Config.per_second(1, 1))
+    priv quiet: u64 = 0
+}
+priv fn drain(move line: std.sync.Mutex<Line>) { let _ = std.sync.Mutex.into_inner(move line) }
+pub layer Catalogue.Shared(): Catalogue needs { arrtery.Web, std.sys.Clock } {
+    let line: std.sync.Mutex<Line> = std.sync.Mutex.new(Line {})
+    defer drain(move line)
+    fn find(words: str, kind: str) -> Matches fails { arrtery.Problem } {
+        let what = match kind { "song" => "recording", "album" => "release-group", _ => "artist" }
+        let query = ""
+        std.enc.push_percent(mut query, words, .Component)
+        let doc = read(line, "$what?query=$query&dismax=true&limit=20")?
+        let root = doc.root()
+        if !(root.get("${what}s") is .Some(items) && items.is_array()) { fail unreadable() }
+        if kind == "song" { Matches { songs: arrtery.gather(root, "recordings", { n => recording(n) }) } }
+        else if kind == "album" { Matches { albums: arrtery.gather(root, "release-groups", { n => credited(n) }) } }
+        else { Matches { artists: arrtery.gather(root, "artists", { n => performer(n) }) } }
+    }
+    fn song(mbid: str) -> arrtery.Recording fails { arrtery.Problem } {
+        let id = arrtery.music_id(mbid) ?? { fail unreadable() }
+        let doc = read(line, "recording/$id?inc=artist-credits+release-groups")?
+        let result = recording(doc.root()) ?? { fail unreadable() }
+        if result.song.mbid != id { fail unreadable() }
+        result
+    }
+    fn tracks(group: str) -> TrackList fails { arrtery.Problem } {
+        let id = arrtery.music_id(group) ?? { fail unreadable() }
+        let doc = read(line, "release?release-group=$id&status=official&inc=recordings+artist-credits+release-groups&limit=1")?
+        track_list(doc.root(), id)?
+    }
+    fn artist(mbid: str) -> arrtery.Artist fails { arrtery.Problem } {
+        let id = arrtery.music_id(mbid) ?? { fail unreadable() }
+        let doc = read(line, "artist/$id?inc=aliases")?
+        performer(doc.root()) ?? { fail unreadable() }
+    }
+    fn album(mbid: str) -> Credit fails { arrtery.Problem } {
+        let id = arrtery.music_id(mbid) ?? { fail unreadable() }
+        let doc = read(line, "release-group/$id?inc=artist-credits")?
+        credited(doc.root()) ?? { fail unreadable() }
+    }
+    fn albums(mbid: str, offset: u64) -> Page fails { arrtery.Problem } {
+        let id = arrtery.music_id(mbid) ?? { fail unreadable() }
+        let doc = read(line, "release-group?artist=$id&type=album%7Cep&release-group-status=website-default&limit=100&offset=$offset")?
+        let root = doc.root()
+        let groups = root.get("release-groups") ?? { fail unreadable() }
+        if !groups.is_array() { fail unreadable() }
+        let seen = offset.saturating_add(groups.len())
+        let more = groups.len() > 0 && seen < arrtery.number(root, "release-group-count") && seen < 10_000
+        Page { albums: arrtery.gather(root, "release-groups", { n => record(n, true) }), next: if more { seen } else { 0 } }
+    }
+}
+
+priv fn unreadable() -> arrtery.Problem { arrtery.Problem { cause: .Unclear, said: "MusicBrainz returned an incomplete answer." } }
+priv fn busy() -> arrtery.Problem { arrtery.Problem { cause: .Turn, said: "MusicBrainz is busy. Try again in a moment." } }
+priv fn read(line: std.sync.Mutex<Line>, path: str) -> std.json.Doc needs { arrtery.Web, std.sys.Clock } fails { arrtery.Problem } {
+    // Reserve a bounded wait. A long queue must not tie up every request worker.
+    let wait: Option<u64> = line.with { mut l =>
+        let now = std.sys.Clock.now()
+        if now < l.quiet { return .None }
+        let .Reserved(r) = l.pace.reserve(now, 4_000_000_000) else { return .None }
+        .Some(r.wait_ns)
+    }
+    let ns = wait ?? { fail busy() }
+    if ns > 0 { std.sys.Clock.sleep(std.time.nanos(ns)) }
+    let response = arrtery.Web.send(arrtery.WebRequest {
+        url: "$SITE/$path&fmt=json", changes: false, redirects: false, wait_ms: 12_000, most: 4_194_304
+        headers: [arrtery.Pair { key: "User-Agent", value: "arrtery/${arrtery.VERSION} ( https://arrtery.app/ )" }]
+    })?
+    match response.status {
+        200 => {
+            let doc = std.json.Doc.new()
+            doc.parse_bytes_into(response.body) catch { _ => fail unreadable() }
+            doc
+        }
+        404 => fail arrtery.Problem { cause: .Setup, said: "MusicBrainz couldn’t find that entry. Search again." }
+        429 | 503 => {
+            let delay = std.num.clamp(std.num.parse_u64(response.header("Retry-After") ?? "") ?? 5, 1, 300)
+            line.with { mut l => { l.quiet = std.sys.Clock.now() + delay * 1_000_000_000 } }
+            fail busy()
+        }
+        _ => fail arrtery.Problem { cause: .Offline, said: "MusicBrainz did not answer (HTTP ${response.status})." }
+    }
+}
+
+priv fn label(n: std.json.DocNode, field: str) -> str {
+    let s = arrtery.text(n, field).trim()
+    if s.len() > 500 || s.contains("\n") || s.contains("\r") || s.contains("\0") { "" } else { s }
+}
+priv fn performer(n: std.json.DocNode) -> Option<arrtery.Artist> {
+    let mbid = arrtery.music_id(arrtery.text(n, "id"))?
+    let name = label(n, "name")
+    if name.is_empty() { return .None }
+    let details: Vec<str> = [label(n, "disambiguation"), label(n, "type"), label(n, "country")]
+    .Some(arrtery.Artist { mbid, name, detail: std.text.join(details.filter({ d => d != "" }), " · ") })
+}
+priv fn record(n: std.json.DocNode, browse: bool = false, tracks: bool = false) -> Option<arrtery.Album> {
+    let mbid = arrtery.music_id(arrtery.text(n, "id"))?
+    let title = label(n, "title")
+    let kind = label(n, "primary-type")
+    if title.is_empty() || (!tracks && !(kind is "Album" | "EP")) { return .None }
+    if !(kind is "Album" | "EP" | "Single") { kind = "Other" }
+    // Only a clear, empty secondary type list identifies a studio record for automatic following.
+    // Search results can omit this field. They are only used to make an explicit choice.
+    let shown = if n.get("secondary-types") is .Some(a) && a.is_array() {
+        if a.len() == 0 { kind } else {
+            let tag = if a.at(0) is .Some(t) { t.as_str() ?? "" } else { "" }
+            if tag is "Live" | "Compilation" | "Remix" | "Soundtrack" | "DJ-mix" | "Mixtape/Street" { tag } else { "Other" }
+        }
+    } else if browse { "Other" } else { kind }
+    arrtery.each(n, "secondary-types") { t =>
+        if t.as_str() is .Some(s) && s is "Live" | "Remix" { shown = s.clone() }
+    }
+    .Some(arrtery.Album { mbid, title, kind: shown, released: arrtery.music_date(arrtery.text(n, "first-release-date")) })
+}
+priv fn credited(n: std.json.DocNode) -> Option<Credit> {
+    let album = record(n)?
+    let artist = performer(n.get("artist-credit")?.at(0)?.get("artist")?)?
+    .Some(Credit { artist, album })
+}

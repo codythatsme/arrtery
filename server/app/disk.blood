@@ -91,7 +91,10 @@ priv fn own_folder_in(path: str) -> Option<u64> needs { native.Db, std.sys.Rando
     }
     .None
 }
-priv fn root_called(id: str) -> Option<store.Root> needs { native.Db } fails { arrtery.Problem } { store.root(id) catch { t => fail t.problem() } }
+priv fn root_called(id: str) -> Option<store.Root> needs { native.Db } fails { arrtery.Problem } {
+    if id == "music" { return store.music_root() catch { t => fail t.problem() } }
+    store.root(id) catch { t => fail t.problem() }
+}
 priv fn no_root(id: str) -> arrtery.Problem { arrtery.Problem { cause: .Setup, said: "No folder for ${what_is_in(id)}. Choose one in Settings." } }
 priv fn top_of_root(id: str) -> str needs { native.Db } fails { arrtery.Problem } {
     if id == arrtery.MACHINE { return "/" }
@@ -106,6 +109,10 @@ pub fn ResolvedPath.stands(s: ResolvedPath) needs { native.Disk, Roots, std.sys.
         if g.problem is .Some(x) { fail arrtery.Problem { cause: x.cause, said: "The folder with finished downloads, ${s.top}: ${x.said}" } }
         return
     }
+    if r.id == "music" {
+        if r.mark == "" || read_mark(r.path) != r.mark { fail arrtery.Problem { cause: .Storage, said: "Reconnect the music disk to resume." } }
+        return
+    }
     if Roots.seen(r.id, r.path) is .Some(x) && !x.there { fail x.problem ?? gone(.NotFound, r.path, s.whose) }
     if r.mark != "" {
         let mark = read_mark(r.path)
@@ -117,10 +124,23 @@ pub fn ResolvedPath.stands(s: ResolvedPath) needs { native.Disk, Roots, std.sys.
     let there = std.sys.Fs.list(r.path) catch { std.sys.IoError { kind, .. } => fail gone(kind, r.path, s.whose) }
     if r.videos > 0 && !there.any({ e => !is_noise(e.name) }) { fail arrtery.Problem { cause: .Storage, said: "Folder for ${s.whose} is unexpectedly empty." } }
 }
-/// Fails when a link on the way leads out of a downloader's folder: nobody knows what is behind it. In our own folders links
-/// are the owner's, who has several disks, and they are followed as everywhere.
+/// A downloader's path has to stay under its root. Video libraries can span disks through links.
+/// Music destinations use artist and album names from an outside catalogue, so reject any link under the root.
 pub fn ResolvedPath.straight(s: ResolvedPath) needs { std.sys.Fs } fails { arrtery.Problem } {
-    if s.root.is_some() { return }
+    if s.root is .Some(r) {
+        if r.id == "music" {
+            let path = r.path.clone()
+            for part in s.below.split("/") {
+                path = joined(path, part)
+                let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { kind, .. } => {
+                    if kind == .NotFound { return }
+                    fail gone(kind, path, s.whose)
+                } }
+                if st.kind == .Symlink { fail arrtery.Problem { cause: .Storage, said: "A link is in the way in the music folder." } }
+            }
+        }
+        return
+    }
     let top = std.sys.Fs.resolve(s.top) catch { std.sys.IoError { kind, .. } => fail gone(kind, s.top, s.whose) }
     let real = std.sys.Fs.resolve(s.folder()) ?? return
     if real != top && !real.starts_with(if top == "/" { "/" } else { "$top/" }) { fail arrtery.Problem { cause: .Setup, said: "“${s.below}” is a link out of the downloads folder" } }
@@ -224,6 +244,7 @@ priv fn half_name(me: str, from: str, to: str) -> str {
 priv fn bring(from: ResolvedPath, to: ResolvedPath, over: bool, keep: bool) -> bool needs { Hands } fails { arrtery.Problem } {
     let .Some(r) = to.root else { fail arrtery.Problem { cause: .Setup, said: "Cannot write to a downloader's folder" } }
     from.straight()?
+    to.straight()?
     to.stands()?
     let there = from.path()
     let here = to.path()

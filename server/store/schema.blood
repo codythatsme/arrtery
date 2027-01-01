@@ -8,6 +8,106 @@
 /// Once a release has gone out with it, a change here also needs a step in upgrade.blood.
 namespace store
 
+priv const MUSIC_TABLES: str = "
+    CREATE TABLE music_settings(
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        enabled INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        mark TEXT NOT NULL DEFAULT '',
+        scanned INTEGER NOT NULL DEFAULT 0,
+        problem TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+
+    CREATE TABLE music_artist(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        mbid TEXT UNIQUE,                       -- NULL when known only from a directory
+        name TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        words TEXT NOT NULL,
+        follow_from TEXT NOT NULL DEFAULT '',   -- first day to request new albums, or '' for none
+        refresh INTEGER NOT NULL DEFAULT 0,
+        page INTEGER NOT NULL DEFAULT 0,
+        problem TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+
+    CREATE TABLE music_album(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        artist INTEGER NOT NULL REFERENCES music_artist(id) ON DELETE CASCADE,
+        mbid TEXT UNIQUE,                       -- release group, independent of edition
+        title TEXT NOT NULL,
+        words TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        released TEXT NOT NULL,
+        wanted INTEGER,                         -- NULL follows the artist, 1 requested, 0 skipped
+        reported INTEGER NOT NULL DEFAULT 0,    -- tracks reported on import, separate from files seen here
+        expected INTEGER NOT NULL DEFAULT 0,
+        single INTEGER NOT NULL DEFAULT 0,      -- primary type, even when kind names a live performance or remix
+        due INTEGER NOT NULL DEFAULT 0,
+        tries INTEGER NOT NULL DEFAULT 0,
+        said TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+
+    CREATE TABLE music_ambiguous(mbid TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+
+    CREATE TABLE music_song(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        artist INTEGER NOT NULL REFERENCES music_artist(id) ON DELETE CASCADE,
+        album INTEGER REFERENCES music_album(id) ON DELETE SET NULL,
+        mbid TEXT NOT NULL UNIQUE,              -- one recording across all its releases
+        title TEXT NOT NULL,
+        words TEXT NOT NULL,
+        version TEXT NOT NULL,                  -- title with disambiguation, for untagged tracks
+        detail TEXT NOT NULL,
+        length_ms INTEGER NOT NULL,
+        released TEXT NOT NULL,
+        wanted INTEGER NOT NULL,
+        due INTEGER NOT NULL DEFAULT 0,
+        tries INTEGER NOT NULL DEFAULT 0,
+        said TEXT NOT NULL DEFAULT ''
+    ) STRICT;
+
+    CREATE TABLE music_file(
+        path TEXT PRIMARY KEY,
+        album INTEGER REFERENCES music_album(id) ON DELETE CASCADE,
+        song INTEGER REFERENCES music_song(id) ON DELETE CASCADE, -- filed for just this recording
+        words TEXT NOT NULL,
+        recording TEXT NOT NULL,                -- recording id when known
+        stamp TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        CHECK (album IS NOT NULL OR song IS NOT NULL OR recording <> '')
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE music_rejection(
+        album INTEGER REFERENCES music_album(id) ON DELETE CASCADE,
+        song INTEGER REFERENCES music_song(id) ON DELETE CASCADE,
+        prints TEXT NOT NULL,
+        how TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        CHECK ((album IS NULL) <> (song IS NULL))
+    ) STRICT;
+"
+priv const DOWNLOAD_FIELDS: str = "(
+        id INTEGER PRIMARY KEY,
+        rev INTEGER NOT NULL,
+        title INTEGER REFERENCES title(id) ON DELETE CASCADE,
+        album INTEGER REFERENCES music_album(id) ON DELETE CASCADE,
+        song INTEGER REFERENCES music_song(id) ON DELETE CASCADE,
+        downloader INTEGER NOT NULL,
+        source INTEGER NOT NULL,
+        stage TEXT NOT NULL CHECK (stage IN ('asked', 'held', 'leaving', 'closed')),
+        how TEXT NOT NULL DEFAULT '',
+        post TEXT NOT NULL,
+        season INTEGER,
+        crew TEXT NOT NULL,
+        resolution TEXT,
+        urgency TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        made INTEGER NOT NULL,
+        ended INTEGER NOT NULL,
+        blocked_by INTEGER REFERENCES release_block(id) ON DELETE SET NULL,
+        rest TEXT NOT NULL,
+        CHECK ((title IS NOT NULL) + (album IS NOT NULL) + (song IS NOT NULL) = 1)
+    ) STRICT;"
+
 priv const SCHEMA: str = "
     CREATE TABLE setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;
 
@@ -650,25 +750,23 @@ priv const SCHEMA: str = "
 
     -- The ledger. A download's number is never used twice, not even when the database was put back to an older day.
     CREATE TABLE counter(name TEXT PRIMARY KEY, last INTEGER NOT NULL) STRICT, WITHOUT ROWID;
-    CREATE TABLE download(
-        id INTEGER PRIMARY KEY,
-        rev INTEGER NOT NULL,
-        title INTEGER NOT NULL REFERENCES title(id) ON DELETE CASCADE,
-        downloader INTEGER NOT NULL,
-        source INTEGER NOT NULL,
-        stage TEXT NOT NULL CHECK (stage IN ('asked', 'held', 'leaving', 'closed')),
-        how TEXT NOT NULL DEFAULT '',           -- how it ended, once it is leaving or closed
-        post TEXT NOT NULL,
-        season INTEGER,
-        crew TEXT NOT NULL,
-        resolution TEXT,
-        urgency TEXT NOT NULL,
-        bytes INTEGER NOT NULL,
-        made INTEGER NOT NULL,
-        ended INTEGER NOT NULL,
-        blocked_by INTEGER REFERENCES release_block(id) ON DELETE SET NULL,
-        rest TEXT NOT NULL                      -- all else, which nobody looks for: see DownloadDoc
-    ) STRICT;
+    $MUSIC_TABLES
+    CREATE INDEX music_artist_words ON music_artist(words);
+    CREATE INDEX music_album_words ON music_album(artist, words);
+    CREATE INDEX music_song_artist ON music_song(artist, version);
+    CREATE INDEX music_song_album ON music_song(album);
+    CREATE INDEX music_file_album ON music_file(album);
+    CREATE INDEX music_file_song ON music_file(song);
+    CREATE INDEX music_file_recording ON music_file(recording) WHERE recording <> '';
+    CREATE INDEX music_file_words ON music_file(words, album) WHERE recording = '';
+    CREATE INDEX music_rejection_album ON music_rejection(album) WHERE album IS NOT NULL;
+    CREATE INDEX music_rejection_song ON music_rejection(song) WHERE song IS NOT NULL;
+
+    CREATE TABLE download $DOWNLOAD_FIELDS
+    CREATE INDEX download_album ON download(album) WHERE album IS NOT NULL;
+    CREATE UNIQUE INDEX music_active_album ON download(album) WHERE album IS NOT NULL AND stage <> 'closed';
+    CREATE INDEX download_song ON download(song) WHERE song IS NOT NULL;
+    CREATE UNIQUE INDEX music_active_song ON download(song) WHERE song IS NOT NULL AND stage <> 'closed';
     CREATE INDEX download_block ON download(blocked_by) WHERE blocked_by IS NOT NULL;
     CREATE INDEX download_running ON download(id) WHERE stage <> 'closed';
     CREATE INDEX download_title ON download(title);

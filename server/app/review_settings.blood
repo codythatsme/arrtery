@@ -18,6 +18,15 @@ priv fn inspect_setting(key: str, before: std.json.Value, input: std.json.Value,
             if a.purge { explanation(mut out,"purge","Permanently delete new bin entries after ${a.days} days.") }
             if plan.scheduled > 0 || plan.pending > 0 { explanation(mut out, "cancel_cleanup","Changing the policy cancels pending moves and current deletion dates.") }
         }
+        "music/settings" => {
+            let c = decode_form<MusicChoice>(input)?
+            if !c.enabled && console.yes(before, "enabled") {
+                explanation(mut out, "music", "Pause music tracking and hide Music. Keep your artists, requests and files.")
+            } else if c.enabled && c.folder != console.text(before,"folder") {
+                explanation(mut out, "music", "Keep your requests. No audio files will be moved or deleted.")
+                out.deferred.push("Check and scan the selected music folder before looking for music.")
+            }
+        }
         "folders" => {
             for root in ROOTS {
                 let folder = console.at(before, root)
@@ -118,7 +127,7 @@ priv fn inspect_account(p: Proposal, here: ServerContext, mut out: Impact) -> bo
             if console.text(p.input,"at") != "done" { return false }
             let step = store.setup()?
             difference(mut out, "setup", console.string(step), console.string("done"))
-            explanation(mut out, "close_imports", "Finishing setup permanently closes imports.")
+            explanation(mut out, "close_imports", "Finishing setup closes imports for films, shows and connections.")
             return step != "done"
         }
         "POST keys" => {

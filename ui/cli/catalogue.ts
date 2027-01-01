@@ -109,7 +109,7 @@ const host = [
 ]
 const service = [...host, text('user', 'Linux service account'), root]
 const access = ['read-only', 'full']
-const app = arg(pick('app', ['sonarr', 'radarr', 'prowlarr'], 'Application to import from'))
+const app = arg(pick('app', ['sonarr', 'radarr', 'prowlarr', 'lidarr'], 'Application to import from'))
 const machine = (path: string, summary: string, options: Options = {}) =>
   command(path, 'local', summary, options)
 const key = [
@@ -203,9 +203,9 @@ command('setup step', 'POST setup/step', 'Choose the next setup page', {
   action: 'at',
   check: 'status',
 })
-command('setup finish', 'POST setup/step', 'Finish setup and permanently close imports', {
+command('setup finish', 'POST setup/step', 'Finish setup and close video and connection imports', {
   action: 'done',
-  review: 'Setup imports will close permanently.',
+  review: 'Only music libraries can be imported after setup.',
   check: 'status',
   related: ['setup import list', 'recognition show', 'questions list', 'health'],
 })
@@ -215,14 +215,19 @@ const duringSetup = {
   wait: 'Discovery or reading finishes.',
   check: 'setup import list',
 } as const
-command('setup import find', 'POST setup/import', 'Find another app during setup', {
-  ...duringSetup,
-  args: [app],
-  options: [text('address', 'Host to check')],
-  action: 'find',
-  notes: 'Discovery finds addresses only. Use setup import read with the app API key before drafting.',
-  related: ['setup import read'],
-})
+command(
+  'setup import find',
+  'POST setup/import',
+  'Find an app to import from. After setup only Lidarr is available',
+  {
+    ...duringSetup,
+    args: [app],
+    options: [text('address', 'Host to check')],
+    action: 'find',
+    notes: 'Discovery finds addresses only. Use setup import read with the app API key before drafting.',
+    related: ['setup import read'],
+  },
+)
 command('setup import read', 'POST setup/import', 'Read a private import preview', {
   ...duringSetup,
   args: [app],
@@ -234,7 +239,7 @@ command('setup import read', 'POST setup/import', 'Read a private import preview
   ],
   action: 'read',
   notes:
-    'Use the API key from the app’s general settings. Ask for history and blocks on this read. For a large library, omit --wait and run setup import show REF --section summary --wait. Each read or discovery replaces this app’s previous preview.',
+    'Use the API key from the app’s general settings. For Sonarr and Radarr, ask for history and blocks on this read. For Lidarr, enable music first. For a large library, omit --wait and run setup import show REF --section summary --wait. Each read or discovery replaces this app’s previous preview.',
   related: ['setup import show', 'setup import draft'],
   example: 'sonarr --address http://localhost:8989 --secret-fd key=0',
 })
@@ -263,7 +268,7 @@ command('setup import list', 'client', 'List import references for this session'
     control(flag('verify', 'Check each reference against this server without contacting the source apps')),
   ],
   notes:
-    'Use --verify before drafting. Only ready references with action read can be drafted. A find result contains addresses only. Gone means read the app again. Closed means setup finished. Local expiry times are Unix seconds.',
+    'Use --verify before drafting. Only ready references with action read can be drafted. A find result contains addresses only. Gone means read the app again. Closed means the app is unavailable after setup. Local expiry times are Unix seconds.',
   example: '--verify',
   related: ['setup import show', 'setup import read'],
 })
@@ -302,6 +307,22 @@ command('setup import apply', 'POST setup/import', 'Apply reviewed imports while
   related: ['setup import draft', 'connections test', 'activity list', 'blocklist list', 'recognition show'],
 })
 
+command(
+  'settings music show',
+  'GET music/settings',
+  'Show whether music tracking is on and where music is filed',
+)
+command('settings music set', 'PUT music/settings', 'Enable or pause music tracking and choose a folder', {
+  options: [
+    bool('enabled', 'Enable the Music section'),
+    text('folder', 'Absolute path to the music library'),
+    flag('clear-folder', 'Track music without downloading'),
+  ],
+  only: ['folder clear-folder'],
+  read: 'music/settings',
+  check: 'settings music show',
+  example: '--enabled true --folder /media/music',
+})
 command('settings folders show', 'GET folders', 'Inspect library folders, disks, space and unreadable files')
 command('settings folders set', 'PUT folders', 'Change library locations or accept a replaced disk', {
   options: [
@@ -626,6 +647,93 @@ command('titles lookup', 'GET find/:kind/:key', 'Inspect a catalogue identity an
   args: [arg(kind), arg(field('key', 'pair', 'One catalogue KEY:VALUE'))],
   effect: 'Contacts an external catalogue.',
   example: 'film tmdb:9000041',
+})
+command('music list', 'GET music', 'List artists, songs, albums and active downloads', {
+  options: [
+    text('q', 'Filter by artist, album or song name'),
+    pick('show', ['all', 'songs', 'wanted', 'upcoming', 'here'], 'Which music to show'),
+    id('artist', 'Show just this artist'),
+    field('page', 'integer', 'Page number, starting at zero', { min: 0, max: 1000000 }),
+  ],
+  example: '--show wanted',
+})
+command('music find', 'GET music/find', 'Find an artist, album or song on MusicBrainz', {
+  args: [arg(text('q', 'Name to look up'))],
+  options: [pick('kind', ['artist', 'album', 'song'], 'What to find, default artist')],
+  effect: 'Contacts MusicBrainz.',
+  example: '"Summer Parade"',
+})
+command('music artist add', 'POST music/artists', 'Add an artist by MusicBrainz ID', {
+  args: [arg(text('mbid', 'Artist ID from music find'))],
+  options: [flag('follow', 'Request new studio albums and EPs from today')],
+  check: 'music list',
+  example: '59a82d01-4d8a-4d79-90c8-ac4bd5712ed8 --follow',
+})
+command(
+  'music artist follow',
+  'POST music/artists/:id',
+  'Choose whether to request new studio albums and EPs',
+  {
+    args: [arg(id('id', 'Artist number in Music')), arg(bool('follow', 'Follow new releases'))],
+    example: '7 true',
+    check: 'music list',
+  },
+)
+command(
+  'music artist forget',
+  'DELETE music/artists/:id',
+  'Forget an artist and their requests, keeping the files',
+  {
+    args: [arg(id('id', 'Artist number in Music'))],
+    review: 'Forgets tracking, album and song choices for this artist.',
+    check: 'music list',
+    example: '7 --preview',
+  },
+)
+command('music album add', 'POST music/albums', 'Request one album by MusicBrainz release group ID', {
+  args: [arg(text('mbid', 'Album ID from music find --kind album'))],
+  check: 'music list',
+  example: 'fc81d1ab-bb1e-4e22-be09-58d5c1290668',
+})
+command(
+  'music album request',
+  'POST music/albums/:id',
+  'Request an album or skip it, including when following the artist',
+  {
+    args: [arg(id('id', 'Album number in Music')), arg(bool('wanted', 'Request this album'))],
+    example: '9 true',
+    check: 'music list',
+  },
+)
+command('music album tracks', 'GET music/tracks', 'Show the songs on an official edition of an album', {
+  args: [arg(text('mbid', 'Release group ID from music list or music find --kind album'))],
+  effect: 'Contacts MusicBrainz.',
+  example: 'fc81d1ab-bb1e-4e22-be09-58d5c1290668',
+})
+command(
+  'music song add',
+  'POST music/songs',
+  'Request songs without following the artist or requesting a whole album',
+  {
+    args: [arg(repeat(text('recordings', 'Recording ID from music find --kind song or music album tracks')))],
+    options: [text('album', 'Release group ID from music album tracks, required for multiple songs')],
+    effect: 'Looks for a single first. An album download files only requested songs.',
+    check: 'music list',
+    example: '7c560b48-464c-4043-bba4-f614ed804b4f',
+  },
+)
+command(
+  'music song request',
+  'POST music/songs/:id',
+  'Request a song or stop tracking it, keeping any files',
+  {
+    args: [arg(id('id', 'Song number in Music')), arg(bool('wanted', 'Track this song'))],
+    example: '11 false',
+    check: 'music list',
+  },
+)
+command('music scan', 'POST music/scan', 'Check the music folder for local albums and songs', {
+  check: 'music list',
 })
 command('titles list', 'GET titles', 'Browse films and shows, one page at a time', {
   options: [

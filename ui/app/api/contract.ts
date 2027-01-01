@@ -37,7 +37,7 @@ export const importChoice = z.object({
   links: z.array(z.object({ index: z.number(), address: text, key: text, folder: text })),
 })
 export type ImportChoice = z.infer<typeof importChoice>
-export const application = z.enum(['sonarr', 'radarr', 'prowlarr'])
+export const application = z.enum(['sonarr', 'radarr', 'prowlarr', 'lidarr'])
 const preview = z.discriminatedUnion('action', [
   z.object({ action: z.literal('find'), app: application, address: text.optional() }),
   z.object({
@@ -84,6 +84,10 @@ export const reads = {
   theme: s.Theme,
   owner: s.Session,
   keys: s.Keys,
+  music: s.Music,
+  'music/find': s.MusicMatches,
+  'music/tracks': s.TrackList,
+  'music/settings': s.MusicSettings,
   folders: s.Folders,
   browse: s.Browse,
   parts: s.Parts,
@@ -140,6 +144,18 @@ export const writes = {
   'PUT owner': action(z.object({ password: text, new: text, end_keys: flag.optional() }), s.PasswordChanged),
   'POST keys': action(z.object({ name: text, read_only: flag.optional() }), s.NewKey),
   'DELETE keys/:id': action(empty, s.Done),
+  'PUT music/settings': action(s.MusicSettings, s.MusicSettings),
+  'POST music/artists': action(z.object({ mbid: text, follow: flag }), z.object({ artist: id })),
+  'POST music/albums': action(z.object({ mbid: text }), z.object({ artist: id })),
+  'POST music/artists/:id': action(z.object({ follow: flag }), s.Done),
+  'POST music/albums/:id': action(z.object({ wanted: flag }), s.Done),
+  'POST music/songs': action(
+    z.object({ recordings: z.array(text), album: text.optional() }),
+    z.object({ artist: id }),
+  ),
+  'POST music/songs/:id': action(z.object({ wanted: flag }), s.Done),
+  'DELETE music/artists/:id': action(empty, s.Done),
+  'POST music/scan': action(empty, s.Done),
   'PUT folders': action(
     z.object({
       tv: text.nullable(),
@@ -222,6 +238,14 @@ export type Result<K extends Write> = z.output<(typeof writes)[K]['result']>
 export type ResponseOf<K extends Read> = z.output<(typeof reads)[K]>
 export type ParametersByEndpoint = {
   state: { observe?: boolean }
+  music: {
+    q?: string
+    artist?: number
+    page?: number
+    show?: 'all' | 'songs' | 'wanted' | 'upcoming' | 'here'
+  }
+  'music/find': { q: string; kind?: 'artist' | 'album' | 'song' }
+  'music/tracks': { mbid: string }
   'languages/outlook': { subtitles: string; foreign: boolean }
   browse: { path: string }
   titles: { tag?: number; words?: string; kind?: string; sort?: string; status?: string; after?: string }

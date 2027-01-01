@@ -70,7 +70,7 @@ export function ImportSource({
   )
 }
 
-function ReadSource({
+export function ReadSource({
   app,
   back,
   ready,
@@ -167,7 +167,9 @@ function ReadSource({
           required
           value={address}
           placeholder={
-            finding ? 'Searching…' : 'http://server:' + { sonarr: 8989, radarr: 7878, prowlarr: 9696 }[app]
+            finding
+              ? 'Searching…'
+              : 'http://server:' + { sonarr: 8989, radarr: 7878, prowlarr: 9696, lidarr: 8686 }[app]
           }
           onValue={addressChanged}
         />
@@ -193,7 +195,7 @@ function ReadSource({
           autoComplete="off"
           hint={name + ' → Settings → General → API Key'}
         />
-        {app !== 'prowlarr' && (
+        {app !== 'prowlarr' && app !== 'lidarr' && (
           <Disclosure title="More to preview">
             <ChoiceBox
               label="Preview blocked releases (up to 5,000)"
@@ -217,7 +219,11 @@ function ReadSource({
 export function importLabel(plan: ImportPlan) {
   const c = plan.choice
   const items = [
-    c.root && count(selectedTitles(plan).length, plan.app === 'sonarr' ? 'show' : 'film'),
+    c.root &&
+      count(
+        selectedTitles(plan).length,
+        plan.app === 'lidarr' ? 'artist' : plan.app === 'sonarr' ? 'show' : 'film',
+      ),
     c.links.length ? count(c.links.length, plan.app === 'prowlarr' ? 'site' : 'downloader') : '',
     c.notifications?.length ? count(c.notifications.length, 'notification') : '',
     c.history && 'Activity',
@@ -237,10 +243,12 @@ export function ImportSummary({ plan, edit }: { plan: ImportPlan; edit?: () => v
   const unselected = p.links.filter((_, i) => !selectedLinks.has(i))
   const omitted = p.notifications.filter((_, i) => !c.notifications?.includes(i))
   const { following, missing } = trackingCounts(plan)
+  const albumCount =
+    app === 'lidarr' ? selected.reduce((n, t) => n + t.missing + t.present + t.unknown + t.upcoming, 0) : 0
   const notImported = [
     !c.naming && p.naming?.included.length && 'File names',
     !c.history && p.history?.ready && 'Activity',
-    c.root && !c.quality && 'Quality rules',
+    c.root && app !== 'lidarr' && !c.quality && 'Quality rules',
     c.root && !c.tracking && 'Monitoring',
     p.retention?.days && !c.retention_days && 'Retention period',
     p.blocks.length > c.blocks.length && count(p.blocks.length - c.blocks.length, 'blocked release'),
@@ -260,20 +268,36 @@ export function ImportSummary({ plan, edit }: { plan: ImportPlan; edit?: () => v
         <SetupFacts
           items={[
             !!c.root && [
-              app === 'sonarr' ? 'TV shows' : 'Films',
+              app === 'lidarr' ? 'Artists' : app === 'sonarr' ? 'TV shows' : 'Films',
               selected.length.toLocaleString() +
                 (tagged ? ' · ' + tagged.toLocaleString() + ' with tags' : ''),
             ],
-            !!c.root && ['Local folder', c.local || 'Choose a folder'],
+            !!c.root &&
+              app === 'lidarr' && [
+                'Albums',
+                albumCount.toLocaleString() +
+                  ' · ' +
+                  selected.reduce((n, t) => n + t.present, 0).toLocaleString() +
+                  ' reported on disk',
+              ],
+            !!c.root && ['Local folder', c.local || (app === 'lidarr' ? 'Tracking only' : 'Choose a folder')],
             !!c.root &&
               c.tracking && [
                 'Monitoring',
-                following ? count(following, 'title') + ' · Upcoming releases' : 'Upcoming releases off',
+                app === 'lidarr'
+                  ? c.upcoming
+                    ? count(following, 'artist') + ' · New albums'
+                    : 'Upcoming albums off'
+                  : following
+                    ? count(following, 'title') + ' · Upcoming releases'
+                    : 'Upcoming releases off',
               ],
             !!c.root &&
               c.tracking && [
                 'Older gaps',
-                missing ? count(missing, 'release') + ' requested' : 'None requested',
+                missing
+                  ? count(missing, app === 'lidarr' ? 'album' : 'release') + ' requested'
+                  : 'None requested',
               ],
             !!c.root &&
               c.quality && [
@@ -310,7 +334,7 @@ export function ImportSummary({ plan, edit }: { plan: ImportPlan; edit?: () => v
             {other.length > 0 && (
               <Disclosure
                 title={c.root ? 'Outside this folder' : 'Library skipped'}
-                value={count(other.length, 'title')}
+                value={count(other.length, app === 'lidarr' ? 'artist' : 'title')}
               >
                 <Omissions names={other.map((t) => t.name)} />
               </Disclosure>
@@ -345,7 +369,12 @@ function SkippedSettings({ plan: { app, preview: p } }: { plan: ImportPlan }) {
         </Disclosure>
       ))}
       <Disclosure title="Other settings not imported">
-        {app === 'prowlarr' ? (
+        {app === 'lidarr' ? (
+          <Muted>
+            Quality profiles, file naming, history and notifications stay in Lidarr. Only scanned tracks count
+            as local files.
+          </Muted>
+        ) : app === 'prowlarr' ? (
           <Muted>Proxy settings, cookies and quotas stay in Prowlarr. Selected sites connect directly.</Muted>
         ) : (
           <>
@@ -433,7 +462,11 @@ function ImportPreviewCard({
                     label="Local folder"
                     value={c.local}
                     onValue={(local) => set({ local })}
-                    hint="Use the path as it appears on the arrtery server."
+                    hint={
+                      app === 'lidarr'
+                        ? 'Choose your music folder on this server. Leave blank to track without downloading.'
+                        : 'Use the path as it appears on the arrtery server.'
+                    }
                   />
                   <Row>
                     <Browse path={c.local} onChoose={(local) => set({ local })} />
@@ -443,11 +476,13 @@ function ImportPreviewCard({
                     checked={c.tracking}
                     onChange={(tracking) => set({ tracking })}
                   />
-                  <Toggle
-                    label="Keep assigned resolutions"
-                    checked={c.quality}
-                    onChange={(quality) => set({ quality })}
-                  />
+                  {app !== 'lidarr' && (
+                    <Toggle
+                      label="Keep assigned resolutions"
+                      checked={c.quality}
+                      onChange={(quality) => set({ quality })}
+                    />
+                  )}
                   {p.retention &&
                     (p.retention.days !== null ? (
                       <ChoiceBox
@@ -562,7 +597,10 @@ function ImportPreviewCard({
               />
             )}
             {!!selected.length && (
-              <Disclosure title="Review titles" value={String(selected.length)}>
+              <Disclosure
+                title={app === 'lidarr' ? 'Review artists' : 'Review titles'}
+                value={String(selected.length)}
+              >
                 <TitleChoices key={c.root} plan={plan} change={change} />
               </Disclosure>
             )}
@@ -740,32 +778,44 @@ export function QualityRules({ plan, change }: PlanProps) {
 }
 
 export function TrackingChoices({ plan, change }: PlanProps) {
+  const music = plan.app === 'lidarr'
   const { choice: c } = plan
   const selected = selectedTitles(plan)
   const { following, missing } = trackingCounts(plan)
   return (
     <Section title={sources[plan.app]}>
       <Toggle
-        label="Monitor upcoming releases"
+        label={music ? 'Track upcoming albums' : 'Monitor upcoming releases'}
         checked={c.upcoming}
         hint={
           c.upcoming
-            ? 'Follow ' + count(following, 'title') + ' using the original monitoring rules.'
+            ? music
+              ? 'Keep scheduled album requests and follow ' +
+                count(following, 'artist') +
+                ' for new albums and EPs.'
+              : 'Follow ' + count(following, 'title') + ' using the original monitoring rules.'
             : 'New releases won’t be requested automatically.'
         }
         onChange={(upcoming) => change(revise(plan, { upcoming }))}
       />
-      <Disclosure title="Review titles" value={count(selected.length, 'title')}>
+      <Disclosure
+        title={music ? 'Review artists' : 'Review titles'}
+        value={count(selected.length, music ? 'artist' : 'title')}
+      >
         <TitleChoices key={c.root} plan={plan} change={change} />
       </Disclosure>
       {missing > 0 && (
-        <Notice>{count(missing, 'missing release')} requested. Existing files stay in place.</Notice>
+        <Notice>
+          {count(missing, music ? 'missing album' : 'missing release')} requested. Existing files stay in
+          place.
+        </Notice>
       )}
     </Section>
   )
 }
 
 function TitleChoices({ plan, change }: PlanProps) {
+  const music = plan.app === 'lidarr'
   const { preview: p, choice: c } = plan
   const set = (part: Partial<ImportChoice>) => change(revise(plan, part))
   function option(k: 'missing' | 'relaxed' | 'paused' | 'stop_future', id: number, label: string) {
@@ -786,7 +836,7 @@ function TitleChoices({ plan, change }: PlanProps) {
     <Stack>
       {selected.length > pageSize && (
         <Field
-          label="Filter titles"
+          label={music ? 'Filter artists' : 'Filter titles'}
           type="search"
           value={words}
           onValue={(v) => {
@@ -797,7 +847,7 @@ function TitleChoices({ plan, change }: PlanProps) {
       )}
       {selected.length > 1 && (
         <Toggle
-          label="Only show titles with missing releases"
+          label={music ? 'Only show artists with missing albums' : 'Only show titles with missing releases'}
           checked={onlyMissing}
           onChange={(v) => {
             filter(v)
@@ -805,11 +855,24 @@ function TitleChoices({ plan, change }: PlanProps) {
           }}
         />
       )}
-      {!visible.length && <Muted>No matching titles</Muted>}
+      {!visible.length && <Muted>{music ? 'No matching artists' : 'No matching titles'}</Muted>}
       {visible.slice(page * pageSize, (page + 1) * pageSize).map((t) => (
         <Disclosure key={t.id} title={t.name + ' · ' + t.missing + ' missing'}>
           <Muted>
-            {t.present} present · {t.upcoming} upcoming · {t.profile} · {t.allowed.join(', ')}
+            {music ? (
+              [
+                count(t.present, 'album') + ' reported on disk',
+                t.upcoming + ' upcoming',
+                t.unknown ? t.unknown + ' skipped or undated' : '',
+                t.monitored ? (t.future ? 'New albums on' : 'New albums off') : 'Unmonitored',
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            ) : (
+              <>
+                {t.present} present · {t.upcoming} upcoming · {t.profile} · {t.allowed.join(', ')}
+              </>
+            )}
           </Muted>
           {t.seasons.map((s) => (
             <Muted key={s.number}>
@@ -823,9 +886,15 @@ function TitleChoices({ plan, change }: PlanProps) {
             <>
               {t.missing > 0 &&
                 !c.paused.includes(t.id) &&
-                option('missing', t.id, 'Request missing releases')}
+                option('missing', t.id, music ? 'Request missing albums' : 'Request missing releases')}
               {option('paused', t.id, 'Pause monitoring')}
-              {t.future && option('stop_future', t.id, 'Ignore future seasons')}
+              {t.future &&
+                (!music || c.upcoming) &&
+                option(
+                  'stop_future',
+                  t.id,
+                  music ? 'Skip new albums after the scheduled releases' : 'Ignore future seasons',
+                )}
             </>
           )}
           {c.quality &&

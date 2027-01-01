@@ -190,9 +190,18 @@ function Home() {
                 <Panel>
                   <Data query={downloads}>
                     {(dl) =>
-                      dl.now.length ? (
+                      dl.now.length || dl.music.length ? (
                         <List>
-                          {dl.now.slice(0, 4).map((x) => (
+                          {dl.music.slice(0, dl.now.length ? 1 : 4).map((x) => (
+                            <Stack gap="sm" key={x.id}>
+                              <Link to="/music">{x.name}</Link>
+                              <Muted>
+                                {x.said} · {bytes(x.got)} of {bytes(x.bytes)}
+                              </Muted>
+                              <Meter label={x.name} value={x.got} max={x.bytes} />
+                            </Stack>
+                          ))}
+                          {dl.now.slice(0, dl.music.length ? 3 : 4).map((x) => (
                             <TitleRow key={x.id} item={x.title}>
                               <Row nowrap>
                                 <Poster item={x.title} size="sm" />

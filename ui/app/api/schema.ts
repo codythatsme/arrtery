@@ -103,11 +103,98 @@ export const ServerState = z.object({
   version: z.string(),
   setup: Step,
   signed_in: z.boolean(),
+  music: z.boolean(),
   access: z.enum(['anonymous', 'owner', 'full', 'read_only']),
   dry_run: z.boolean().nullable(),
   build: Build.nullable(),
 })
 export type ServerState = z.infer<typeof ServerState>
+
+export const MusicSettings = z.object({ enabled: z.boolean(), folder: z.string() })
+export type MusicSettings = z.infer<typeof MusicSettings>
+const artist = z.object({ mbid: z.string(), name: z.string(), detail: z.string() })
+const album = z.object({ mbid: z.string(), title: z.string(), released: z.string(), kind: z.string() })
+const song = z.object({
+  mbid: z.string(),
+  title: z.string(),
+  detail: z.string(),
+  length_ms: z.number(),
+  released: z.string(),
+})
+const recording = z.object({ artist, song, album: album.nullable(), album_artist: artist.nullable() })
+export type Recording = z.infer<typeof recording>
+const songState = z.object({ mbid: z.string(), wanted: z.boolean(), here: z.boolean() })
+export type SongState = z.infer<typeof songState>
+export const TrackList = z.object({
+  edition: z.string(),
+  tracks: z.array(z.object({ disc: z.number(), number: z.number(), recording })),
+  states: z.array(songState),
+})
+export const MusicMatches = z.object({
+  artists: z.array(artist),
+  albums: z.array(z.object({ artist, album })),
+  songs: z.array(recording),
+  states: z.array(songState),
+})
+export type MusicMatches = z.infer<typeof MusicMatches>
+export const MusicArtist = artist.extend({
+  id: z.number(),
+  mbid: z.string().nullable(),
+  following: z.boolean(),
+  refreshing: z.boolean(),
+  problem: z.string(),
+})
+export type MusicArtist = z.infer<typeof MusicArtist>
+export const MusicAlbum = album.extend({
+  id: z.number(),
+  artist: z.number(),
+  mbid: z.string().nullable(),
+  wanted: z.boolean(),
+  tracks: z.number(),
+  individual: z.number(),
+  reported: z.number(),
+  expected: z.number(),
+  said: z.string(),
+  due: z.number(),
+})
+export type MusicAlbum = z.infer<typeof MusicAlbum>
+export const MusicSong = song.extend({
+  id: z.number(),
+  artist: z.number(),
+  album: z.number().nullable(),
+  album_title: z.string(),
+  wanted: z.boolean(),
+  here: z.boolean(),
+  said: z.string(),
+  due: z.number(),
+})
+export type MusicSong = z.infer<typeof MusicSong>
+const musicDownload = z.object({
+  id: z.string(),
+  closing: z.boolean(),
+  album: z.number().nullable(),
+  song: z.number().nullable(),
+  name: z.string(),
+  downloader: z.string(),
+  got: z.number(),
+  bytes: z.number(),
+  said: z.string(),
+  question: z.string().nullable(),
+})
+export const Music = z.object({
+  total: z.number(),
+  page_size: z.number(),
+  artists: z.array(MusicArtist),
+  albums: z.array(MusicAlbum),
+  songs: z.array(MusicSong),
+  downloads: z.array(musicDownload),
+  folder: z.string(),
+  scanned: z.number(),
+  problem: z.string(),
+  waiting: z.string(),
+  today: z.string(),
+})
+export type Music = z.infer<typeof Music>
 
 export const Mode = z.enum(['system', 'light', 'dark'])
 export const Theme = z.object({
@@ -630,7 +717,12 @@ export const NextUp = z.object({
 })
 export type NextUp = z.infer<typeof NextUp>
 
-export const Downloads = z.object({ now: z.array(Download), next: z.array(NextUp), more: z.number() })
+export const Downloads = z.object({
+  now: z.array(Download),
+  music: z.array(musicDownload),
+  next: z.array(NextUp),
+  more: z.number(),
+})
 export type Downloads = z.infer<typeof Downloads>
 
 export const UntrackedDownload = z.object({
@@ -1122,8 +1214,8 @@ export const ImportPreview = z.object({
   conflicts: z.number(),
   conflict_details: z.array(
     z.object({
-      app: z.enum(['sonarr', 'radarr', 'prowlarr']),
-      kind: z.enum(['title', 'connection', 'notification', 'naming', 'retention']),
+      app: z.enum(['sonarr', 'radarr', 'prowlarr', 'lidarr']),
+      kind: z.enum(['title', 'artist', 'album', 'connection', 'notification', 'naming', 'retention']),
       reason: z.enum([
         'missing_identifiers',
         'identifier_mismatch',

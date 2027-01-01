@@ -1,0 +1,31 @@
+namespace app
+
+test "Lidarr preview groups records by stable artist, hides unsafe labels and never infers a gap from absent statistics" {
+    let artists = std.json.decode<Vec<std.json.Value>>(r#"[
+      {"id":7,"artistName":"Ocean Window","foreignArtistId":"4a27d009-7eec-4174-ace0-abe653fb3720","rootFolderPath":"/sound","monitored":true,"monitorNewItems":"new"},
+      {"id":8,"artistName":"Ocean Window","foreignArtistId":"6e65bad2-c843-4322-acc0-a5d52b13373a","path":"/sound/other","monitored":false},
+      {"id":9,"artistName":"leak-private-key","foreignArtistId":"8ca4cbac-10de-49ba-83cc-fef9f22b8e13","rootFolderPath":"/sound"}
+    ]"#)?
+    let albums = std.json.decode<Vec<std.json.Value>>(r#"[
+      {"id":11,"artistId":7,"title":"Glass","foreignAlbumId":"0bbd5269-31cd-4ac1-8b34-0b32dbb70a40","releaseDate":"2020-02-03T00:00:00Z","monitored":true,"statistics":{"trackFileCount":0}},
+      {"id":12,"artistId":7,"title":"Sun","foreignAlbumId":"315c788d-15dc-46c6-b4db-ab58dcd488b6","releaseDate":"2021-02-03","statistics":{"trackFileCount":4,"totalTrackCount":8}},
+      {"id":13,"artistId":7,"title":"Ocean","foreignAlbumId":"086b8b69-c9df-4de9-b516-0b30bb94bc4f","releaseDate":"2030-02-03","monitored":true,"statistics":{"trackFileCount":0}},
+      {"id":14,"artistId":7,"title":"Sky","foreignAlbumId":"565e993d-c230-445c-9576-f249765456d7","releaseDate":"2022-03-03","monitored":true},
+      {"id":15,"artistId":7,"title":"private-key","foreignAlbumId":"56bd9736-f8a4-4359-b01d-61022971d169","monitored":true},
+      {"id":16,"artistId":8,"title":"Glass","foreignAlbumId":"0bbd5269-31cd-4ac1-8b34-0b32dbb70a40"}
+    ]"#)?
+    let out = Imported { preview: ImportPreview { roots: ["/sound"] } }
+    out.read_music(artists, albums, "private-key", 1_767_225_600)?
+    assert out.music.len() == 2 && out.music[0].albums.len() == 4 && out.music[1].albums.is_empty()
+    let row = out.preview.titles[0]
+    assert row.future && row.missing == 1 && row.present == 1 && row.upcoming == 1 && row.unknown == 1
+    assert !out.preview.titles[1].monitored && !out.music[0].albums[3].monitored
+    assert !std.json.encode(out.preview).contains("private-key")
+    let slot = ImportSlot { session: 1, expires: 99, ticket: "", app: "lidarr", data: out }
+    let choice = ImportChoice { ticket: "", root: "/sound", local: "", history: .None, tracking: true, upcoming: true, quality: false, naming: false,
+        missing: [], paused: [], stop_future: [], relaxed: [], retention_days: .None, links: [], blocks: [] }
+    let plans = music_from(slot, choice)?
+    assert plans[0].follow && plans[0].upcoming && !plans[0].missing && !plans[1].follow
+    let paused = music_from(slot, ImportChoice { paused: [7], missing: [7], ..choice.clone() })?
+    assert !paused[0].follow && !paused[0].upcoming && !paused[0].missing
+}

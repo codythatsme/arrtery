@@ -199,7 +199,7 @@ pub fn SearchContext.came(b: SearchContext, u: UnitId, running: Vec<Download>) -
 priv fn shares_unit(o: Download, units: Vec<UnitId>) -> bool { o.units.any({ u => units.contains(u) }) }
 pub fn End.blames(e: End) -> bool {
     match e {
-        .Beaten | .Unplaced | .Excused | .Filed => false
+        .Beaten | .Unplaced | .Excused | .Stopped | .Filed => false
         .Bad | .Stalled | .Removed | .Cancelled => true
     }
 }
@@ -331,11 +331,12 @@ priv fn change(id: DownloadId, news: Option<(NewsKind, str)>, now: u64, how: (mu
     fail arrtery.Problem { cause: .Unclear, said: "Try again" }
 }
 
-/// The owner stops it. Its post is not tried again. The downloader hears of it at the next look.
-pub fn cancel(id: DownloadId, now: u64) -> bool needs { DownloadStore } fails { arrtery.Problem } {
+/// Withdrawing a music request leaves the post available if the owner asks again.
+/// Otherwise this post is rejected. The downloader hears of it at the next look.
+pub fn cancel(id: DownloadId, now: u64, withdraw_music: bool = false) -> bool needs { DownloadStore } fails { arrtery.Problem } {
     let r = change(id, .Some((.SetAside, "{it}: copy stopped")), now) { mut o =>
         if !o.is_live() { false } else {
-            o.stage = .Leaving { how: .Cancelled }
+            o.stage = .Leaving { how: if withdraw_music && o.music.is_some() { .Stopped } else { .Cancelled } }
             o.ended = now
             true
         }
@@ -356,7 +357,7 @@ priv fn add_password(id: DownloadId, word: str, now: u64) -> bool needs { Downlo
 /// The same for every copy of these units that is locked, because the owner is asked about one of them only.
 pub fn try_password(id: DownloadId, word: str, now: u64) -> bool needs { DownloadStore } fails { arrtery.Problem } {
     let .Some(o) = DownloadStore.get(id)? else { return false }
-    let locked = DownloadStore.running(.None)?.filter({ x => x.is_live() && x.is_locked() && shares_unit(x, o.units) })
+    let locked = DownloadStore.running(.None)?.filter({ x => x.is_live() && x.is_locked() && (x.id == o.id || shares_unit(x, o.units)) })
     // It may just be busy with the word before this one, while the others wait.
     let .Some(first) = locked.get_view(0) else { return false }
     let asked = first.id
@@ -400,8 +401,12 @@ pub fn forget_downloader(downloader: ConnectionId, now: u64) -> () needs { Downl
     let said = if all.len() == 1 { "{it}: stopped, downloader disconnected" } else { "${all.len()} downloads stopped, downloader disconnected" }
     for i in 0..all.len() {
         let _ = change(all[i].id, if i == 0 { .Some((.LetGo, said.clone())) } else { .None }, now) { mut o =>
-            o.stage = .Closed { how: .Unplaced }
-            o.ended = now
+            // Try next stays rejected. A stopped request can reclaim its copy if explicitly requested again.
+            if o.music.is_some() && o.stage is .Leaving { how } && how != .Stopped { o.stage = .Closed { how } }
+            else {
+                o.stage = .Closed { how: .Unplaced }
+                o.ended = now
+            }
             true
         }?
     }
@@ -430,6 +435,6 @@ pub fn questions(running: Vec<Download>) -> Vec<Question> {
 /// The download about whose password the owner is asked when this one is locked: itself, or another of the same units.
 pub fn asks_for_password(o: Download, running: Vec<Download>) -> Option<DownloadId> {
     if !o.is_live() || !o.is_locked() || o.untold { return .None }
-    for x in running { if x.is_live() && x.is_locked() && !x.untold && shares_unit(x, o.units) { return .Some(x.id) } }
+    for x in running { if x.is_live() && x.is_locked() && !x.untold && (x.id == o.id || shares_unit(x, o.units)) { return .Some(x.id) } }
     .None
 }

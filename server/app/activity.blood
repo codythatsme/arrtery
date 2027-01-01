@@ -73,7 +73,7 @@ priv fn title_ref(f: store.TitleRecord) -> TitleRef { TitleRef { id: f.title.id.
 
 // ---- downloads
 
-@derive(std.Json) priv struct DownloadsSaid { priv now: Vec<DownloadSaid>, priv next: Vec<NextSaid>, priv more: u64 }
+@derive(std.Json) priv struct DownloadsSaid { priv now: Vec<DownloadSaid>, priv music: Vec<MusicJob>, priv next: Vec<NextSaid>, priv more: u64 }
 @derive(std.Json) priv struct DownloadSaid { priv id: str, priv unit: u64, priv title: TitleRef, priv label: Option<str>, priv name: str, priv status: str, priv said: str, priv got: u64, priv bytes: u64, priv left_s: Option<u64>, priv rate: Option<u64>, priv downloader: str, priv problem: Option<ProblemSaid>, priv since: u64, priv question: Option<str> }
 @derive(std.Json) priv struct NextSaid { priv unit: u64, priv title: TitleRef, priv label: Option<str>, priv status: str, priv said: str, priv next_try: Option<u64> }
 
@@ -83,11 +83,12 @@ priv const NEXT_AT_ONCE: u64 = 40
 priv fn downloads() -> http.Response needs { Asking, store.TitleSummaries, core.DownloadStore } fails { native.DbError, arrtery.Problem } {
     let now = Now.seconds()
     let ab = summary_context()?
-    let running = core.DownloadStore.running(.None)?.filter({ o => o.is_live() })
+    let open = core.DownloadStore.running(.None)?
+    let running = open.filter({ o => o.is_live() })
     // As their downloaders get them.
     running.sort_by({ (a: core.Download, b: core.Download) -> Ordering => place_in_line(a).cmp(place_in_line(b)) })
     let ids: Vec<u64> = []
-    for o in running { if !ids.contains(o.title.n) { ids.push(o.title.n) } }
+    for o in running { if o.music.is_none() && !ids.contains(o.title.n) { ids.push(o.title.n) } }
     let busy = if ids.is_empty() { [] } else { store.title_records(.These { ids: ids.clone() })? }
     let out: Vec<DownloadSaid> = []
     for o in running {
@@ -97,7 +98,7 @@ priv fn downloads() -> http.Response needs { Asking, store.TitleSummaries, core.
         out.push(download_said(o, f, ab.around(f.title.name.kind, f.around), ahead, running))
     }
     let looking = still_looking(ab, now)?
-    answer(DownloadsSaid { now: out, next: looking.next, more: looking.more })
+    answer(DownloadsSaid { now: out, music: music_jobs(open, ab.names), next: looking.next, more: looking.more })
 }
 /// What moves comes first, then by how much it matters, then the oldest.
 priv fn place_in_line(o: core.Download) -> u64 {
@@ -225,10 +226,14 @@ priv fn drop_download(req: http.Request) -> http.Response needs { Asking, core.D
     if !o.is_live() { fail nobody }
     let open = o.units.filter({ u => !o.filled.contains(u) })
     // First, because whoever looks for these would download the next one the moment this one is over.
-    if then == "stop" { store.give_up_units(open, Now.seconds())? }
-    if !core.cancel(id, Now.seconds())? { fail nobody }
-    if then == "next" { store.look_soon(open)? }
+    if then == "stop" && o.music.is_none() { store.give_up_units(open, Now.seconds())? }
+    if !core.cancel(id, Now.seconds(), then == "stop")? { fail nobody }
     TaskSignals.wake("downloader ${o.downloader.n}")
+    if o.music.is_some() {
+        ChangeFeed.changed(["music", "downloads", "news"])
+        return done()
+    }
+    if then == "next" { store.look_soon(open)? }
     ChangeFeed.changed(["titles", "downloads", "title:${o.title.n}", "news", "overview", "blocklist", "suggestions"])
     done()
 }
@@ -466,8 +471,12 @@ priv fn questions() -> http.Response needs { Asking, core.DownloadStore } fails 
             }
             .Password { download, post } => {
                 let .Some(o) = running.find({ o => o.id == download }) else { continue }
-                let .Some(f) = store.title_record(o.title)? else { continue }
                 let said = "Check the download page or file name for the password to unpack this archive."
+                if o.music.is_some() {
+                    out.push(QuestionSaid { id: "p${download.n}", kind: "password", said, title: .None, label: .Some(o.what.clone()), name: .Some(post.clone()), files: [], count: 1, could_be: [], download: .Some("o${download.n}") })
+                    continue
+                }
+                let .Some(f) = store.title_record(o.title)? else { continue }
                 out.push(QuestionSaid { id: "p${download.n}", kind: "password", said, title: .Some(title_ref(f)), label: label_for(f, o.units), name: .Some(post.clone()), files: [], count: 1, could_be: [], download: .Some("o${download.n}") })
             }
             .Which { download, file } => {

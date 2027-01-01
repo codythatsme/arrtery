@@ -8,7 +8,14 @@ namespace store
 /// The first makes schema 2 of schema 1, the second schema 3 of schema 2, and so on. Each is SQL that changes tables and
 /// what is in them. Indexes and triggers need no step: `upgrade` takes those of the new schema. While a step runs there are no
 /// triggers, and foreign keys are checked at the end, so a table can be made anew, filled from the old one and renamed.
-priv const STEPS: [str; 0] = []
+priv const STEPS: [str; 1] = ["
+    $MUSIC_TABLES
+    CREATE TABLE next_download $DOWNLOAD_FIELDS
+    INSERT INTO next_download(id, rev, title, downloader, source, stage, how, post, season, crew, resolution, urgency, bytes, made, ended, blocked_by, rest)
+        SELECT id, rev, title, downloader, source, stage, how, post, season, crew, resolution, urgency, bytes, made, ended, blocked_by, rest FROM download;
+    DROP TABLE download;
+    ALTER TABLE next_download RENAME TO download;
+"]
 
 /// A schema, and the way to it from every earlier one.
 pub struct Schema { priv text: str, priv steps: Vec<str> }

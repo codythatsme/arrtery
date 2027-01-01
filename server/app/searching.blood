@@ -141,22 +141,23 @@ priv fn Seeker.let_go(mut s: Seeker) needs { Seeking } fails { native.DbError } 
 }
 priv fn budgets_of(all: Vec<store.SavedConnection>, now: u64) -> Vec<core.SearchBudget> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.SearchBudget> = []
-    for c in all {
-        if !is_source(c) || arrtery.site_limits(c.settings).mode != .All { continue }
-        let s = store.source_state(c.connection.id.n)? ?? store.SourceState { connection: c.connection.id.n, mark: "", looked: 0, per_day: 0, used: 0, renews: 0 }
-        let host = saved_host(c)
-        let limits = shared_limits(host, arrtery.site_limits(c.settings), all)
-        let used = site_usage(host, now)?
-        let recent = used.calls.filter({ at => now.saturating_sub(at) < SITE_HOUR })
-        let opens = if used.calls.is_empty() { 0 } else { used.calls[0].saturating_add(SITE_DAY) }
-        if !recent.is_empty() { opens = std.num.min(opens, recent[0].saturating_add(SITE_HOUR)) }
-        out.push(core.SearchBudget {
-            source: c.connection.id, per_day: s.per_day, used: s.used, renews: s.renews, well: c.connection.problem is .None && used.until <= now
-            hour: core.SearchWindow { limit: limits.hourly, used: recent.len() }
-            day: core.SearchWindow { limit: limits.daily, used: used.calls.len() }, opens
-        })
-    }
+    for c in all { if budget_of(c, all, now)? is .Some(b) { out.push(b.clone()) } }
     out
+}
+priv fn budget_of(c: store.SavedConnection, all: Vec<store.SavedConnection>, now: u64) -> Option<core.SearchBudget> needs { native.Db } fails { native.DbError } {
+    if !is_source(c) || arrtery.site_limits(c.settings).mode != .All { return .None }
+    let s = store.source_state(c.connection.id.n)? ?? store.SourceState { connection: c.connection.id.n, mark: "", looked: 0, per_day: 0, used: 0, renews: 0 }
+    let host = saved_host(c)
+    let limits = shared_limits(host, arrtery.site_limits(c.settings), all)
+    let used = site_usage(host, now)?
+    let recent = used.calls.filter({ at => now.saturating_sub(at) < SITE_HOUR })
+    let opens = if used.calls.is_empty() { 0 } else { used.calls[0].saturating_add(SITE_DAY) }
+    if !recent.is_empty() { opens = std.num.min(opens, recent[0].saturating_add(SITE_HOUR)) }
+    .Some(core.SearchBudget {
+        source: c.connection.id, per_day: s.per_day, used: s.used, renews: s.renews, well: c.connection.problem is .None && used.until <= now
+        hour: core.SearchWindow { limit: limits.hourly, used: recent.len() }
+        day: core.SearchWindow { limit: limits.daily, used: used.calls.len() }, opens
+    })
 }
 
 // ---- one title

@@ -125,13 +125,14 @@ priv fn end_word(e: core.End) -> str {
         .Beaten => "beaten"
         .Removed => "removed"
         .Cancelled => "cancelled"
+        .Stopped => "stopped"
         .Unplaced => "unplaced"
         .Excused => "excused"
     }
 }
 priv fn end_of(s: str) -> core.End fails { native.DbError } {
     if s.starts_with("bad ") { return .Bad { fault_kind: fault_kind_of(s[4..]) } }
-    for e in [core.End.Filed, .Stalled, .Beaten, .Removed, .Cancelled, .Unplaced, .Excused] {
+    for e in [core.End.Filed, .Stalled, .Beaten, .Removed, .Cancelled, .Stopped, .Unplaced, .Excused] {
         if end_word(e) == s { return e }
     }
     fail garbled("a download that ended “$s”")
@@ -259,7 +260,9 @@ priv fn olds_in(text: str) -> Vec<core.ReplacedFile> fails { native.DbError } { 
 @derive(sql.Row) pub struct DownloadRow {
     pub id: u64
     pub rev: u64
-    pub title: u64
+    pub title: Option<u64>
+    pub album: Option<u64>
+    pub song: Option<u64>
     pub downloader: u64
     pub source: u64
     pub stage: str
@@ -278,7 +281,7 @@ priv fn olds_in(text: str) -> Vec<core.ReplacedFile> fails { native.DbError } { 
 pub fn DownloadRow.download(r: DownloadRow) -> core.Download fails { native.DbError } {
     let d = doc_of<DownloadDoc>(r.rest, "download ${r.id}")?
     core.Download {
-        id: core.DownloadId { n: r.id }, rev: r.rev, title: core.TitleId { n: r.title }, units: unit_ids(d.units), what: d.what.clone(), replaces: d.replaces, downloader: core.ConnectionId { n: r.downloader },
+        id: core.DownloadId { n: r.id }, rev: r.rev, title: core.TitleId { n: r.title ?? 0 }, music: music_target(r.album, r.song), units: unit_ids(d.units), what: d.what.clone(), replaces: d.replaces, downloader: core.ConnectionId { n: r.downloader },
         source: core.ConnectionId { n: r.source }, post: r.post.clone(), prints: d.prints.clone(), season: r.season, group: r.crew.clone(), bytes: unsigned(r.bytes), holds: d.holds, resolution: resolution_of(r.resolution),
         urgency: urgency_of(r.urgency), made: unsigned(r.made), stage: stage_of(r.stage, r.how)?, untold: d.untold, skip: d.skip.clone(), passwords: d.passwords.clone(), taken: d.taken.clone(),
         refused: d.refused.map({ x => core.Refused { name: x.name.clone(), fault: x.fault.fault() } }), unsure: d.unsure.clone(), filled: unit_ids(d.filled), absent: d.absent, together: d.together,

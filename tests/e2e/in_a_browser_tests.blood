@@ -25,7 +25,7 @@ priv fn first_look_is_over() needs { Effects } { let _ = expect_eventually("the 
     assert_no_strangers()
 } }
 
-@tag("app") test "review three imports together in browser setup" { provide { TestEnv.Set } {
+@tag("app") test "review four imports together with optional music in browser setup" { provide { TestEnv.Set } {
     library()
     verify_scenarios(["setup-import"])
     assert get("/api/state").text("setup") == "done"
@@ -33,6 +33,28 @@ priv fn first_look_is_over() needs { Effects } { let _ = expect_eventually("the 
     assert get("/api/folders").show("tv/path | films/path") == "${tv()} | ${films()}"
     assert titles("").len() == 5
     assert connected().len() == 1
+    assert get("/api/state").is("music")
+    assert get("/api/music").num("total") == 2
+    assert_no_strangers()
+} }
+
+@tag("app") test "music can be enabled after setup and followed from its own page" { provide { TestEnv.Set } {
+    library()
+    setup_is_done()
+    verify_scenarios(["music"])
+    assert !get("/api/state").is("music")
+    assert titles("").is_empty()
+    assert_no_strangers()
+} }
+
+@tag("app") test "music song search and selecting album tracks in a browser" { provide { TestEnv.Set } {
+    library()
+    let _ = put("/api/music/settings", "{enabled: true, folder: ''}")
+    setup_is_done()
+    verify_scenarios(["songs"])
+    let c = collection()
+    assert c.all("songs").len() == 3 && !c.is("artists/0/following") && !c.is("albums/0/wanted")
+    assert get("/api/music?show=wanted").all("songs").len() == 3 && titles("").is_empty()
     assert_no_strangers()
 } }
 

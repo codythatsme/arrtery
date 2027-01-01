@@ -3,7 +3,7 @@
 namespace app
 
 priv struct Walked {
-    priv videos: Vec<core.Entry> = []
+    priv media: Vec<core.Entry> = []
     priv captions: Vec<str> = []
     priv blind: Vec<str> = []                  // folders that could not be read, links that lead nowhere, and videos that are listed and
                                           // cannot be asked about. "" is the root itself
@@ -20,24 +20,27 @@ priv struct QueuedFolder { priv path: str, priv below: str, priv depth: u64 }
 /// Links are followed when they lead out of the root, and once. A folder that cannot be read is told as blind, and so
 /// is a link that leads nowhere, and one that was there a moment ago: a disk may go away in the middle, and then nothing in it is missing.
 priv fn walk(top: str, tell: Vec<core.Entry> -> bool from {}) -> Walked needs { std.sys.Fs } {
+    walk_media(top, false, tell)
+}
+priv fn walk_media(top: str, music: bool, tell: Vec<core.Entry> -> bool from {}) -> Walked needs { std.sys.Fs } {
     let w = Walked {}
     let real_top = std.sys.Fs.resolve(top) ?? top.clone()
     let led: Vec<str> = []
-    let first = read_hall(QueuedFolder { path: top.clone(), below: "", depth: 0 }, real_top, mut led, mut w)
-    if !tell(w.videos) {
+    let first = read_hall(QueuedFolder { path: top.clone(), below: "", depth: 0 }, real_top, mut led, mut w, music)
+    if !tell(w.media) {
         w.stopped = true
         return w
     }
     for h in first {
-        let from = w.videos.len()
+        let from = w.media.len()
         let todo: Vec<QueuedFolder> = [h.clone()]
         while todo.try_pop() is .Some(next) {
-            let more = read_hall(next, real_top, mut led, mut w)
+            let more = read_hall(next, real_top, mut led, mut w, music)
             // In the order of their names, so that two looks at one disk go the same way.
             more.reverse()
             todo.append_move(move more)
         }
-        if !tell(w.videos.slice(from, w.videos.len())) {
+        if !tell(w.media.slice(from, w.media.len())) {
             w.stopped = true
             return w
         }
@@ -46,7 +49,7 @@ priv fn walk(top: str, tell: Vec<core.Entry> -> bool from {}) -> Walked needs { 
 }
 
 /// Notes what is in one folder, and answers the folders in it.
-priv fn read_hall(h: QueuedFolder, real_top: str, mut led: Vec<str>, mut w: Walked) -> Vec<QueuedFolder> needs { std.sys.Fs } {
+priv fn read_hall(h: QueuedFolder, real_top: str, mut led: Vec<str>, mut w: Walked, music: bool = false) -> Vec<QueuedFolder> needs { std.sys.Fs } {
     let out: Vec<QueuedFolder> = []
     let listing = std.sys.Fs.list_lossless(h.path) catch { std.sys.IoError { .. } => {
         w.blind.push(h.below.clone())
@@ -84,9 +87,9 @@ priv fn read_hall(h: QueuedFolder, real_top: str, mut led: Vec<str>, mut w: Walk
             continue
         }
         if kind != .File { continue }
-        if core.is_captions(e.name) { w.captions.push(below) } else if core.is_video(e.name) {
+        if !music && core.is_captions(e.name) { w.captions.push(below) } else if (if music { core.is_audio(e.name) } else { core.is_video(e.name) }) {
             match (try follow(path)) {
-                .Ok(s) => w.videos.push(core.Entry { path: below, bytes: s.len, stamp: file_stamp(s) })
+                .Ok(s) => w.media.push(core.Entry { path: below, bytes: s.len, stamp: file_stamp(s) })
                 // It is there and does not say how large it is. Some shares list a name and do not know it when they are
                 // asked for it. That says nothing about what else is in the folder.
                 .Err(_) => w.blind.push(below)

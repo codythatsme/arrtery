@@ -1,4 +1,5 @@
 import * as paths from 'node:path'
+import { lidarr } from './music.ts'
 import { compare, range, enumerate, integer, partition, splitOnce, trimChars } from './fixtures.ts'
 import { Reply, as_json } from './serve.ts'
 
@@ -54,7 +55,8 @@ export class SetupSource {
       return as_json([{ id: 1, enableRss: true, enableAutomaticSearch: true, enableInteractiveSearch: true }])
     }
     const [app, , path] = partition(trimChars(r.path, '/', 'l'), '/')
-    if (!['sonarr', 'radarr'].includes(app)) {
+    if (app === 'lidarr' && path !== 'api/v1/downloadclient') return lidarr(this.mock.home, path)
+    if (!['sonarr', 'radarr', 'lidarr'].includes(app)) {
       return new Reply(404)
     }
     const root = paths.join(this.mock.home, 'media', app === 'sonarr' ? 'tv' : 'films')
@@ -164,7 +166,7 @@ export class SetupSource {
         { id: 3, name: 'Watch', implementation: 'CustomScript', tags: [], onDownload: true },
       ])
     }
-    if (path === 'api/v3/downloadclient') {
+    if (path === 'api/v3/downloadclient' || (app === 'lidarr' && path === 'api/v1/downloadclient')) {
       return as_json([
         {
           name: 'News',

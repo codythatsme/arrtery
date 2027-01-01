@@ -1,6 +1,6 @@
 # <img src="assets/icon.svg" width="32" height="32" alt=""> arrtery
 
-arrtery manages a film and TV library on your own machine. It searches Usenet and torrent indexers, downloads releases, organises files and fetches subtitles.
+arrtery manages a film and TV library on your own machine, with optional music tracking. It searches Usenet and torrent indexers, downloads releases, organises files and fetches subtitles.
 
 [Website](https://arrtery.app/) · [Benchmarks](https://arrtery.app/#benchmarks) · [Desktop screenshot](assets/screens/home.png) · [Mobile screenshot](assets/screens/ask.png)
 
@@ -36,6 +36,25 @@ For a headless server, see `arrtery service install --help` or use the [Docker C
 | Torrents | Torznab | qBittorrent or Transmission |
 
 To try arrtery alongside another library manager, turn on **Dry run** during setup. arrtery searches your indexers and logs what it would download without changing your media.
+
+## Music
+
+Turn on **Enable music tracking** when choosing folders in setup, or later under **Settings → Music tracking**. Music gets its own sidebar entry. You can track releases without choosing a folder.
+
+- **Follow an artist** to request new studio albums and EPs from today. Older releases stay unrequested until you choose them. **Request album** works without following the artist. Catalogue searches and followed artist updates use [MusicBrainz](https://musicbrainz.org/).
+- **Request a song** from **Add music → Song**, or choose **Tracks** on an album and select one or more songs. This leaves artist follows and full-album requests unchanged. Use **Songs** to see your selections. Stopping tracking keeps your files.
+- **Choose a separate music folder** to scan existing audio and file downloads. Songs go in `Artist/Album (Year)/` when the album is known, otherwise in `Artist/Singles/`. You can put disc folders under an album. A song filed on its own still lets you request the full album.
+- **Import from Lidarr** to preview artists, monitoring and albums. Select older gaps explicitly. Setup can also bring over supported downloaders. After setup, start the import from an empty Music page or from Music tracking in Settings. Imports leave Lidarr unchanged and keep **Dry run** on until you turn it off. Only a folder scan confirms which tracks are present locally.
+
+arrtery looks for a single first using your existing indexers and downloaders. If only the album is available, it files every requested song it can match and skips the rest. A torrent client can keep the full download for seeding. MusicBrainz recording IDs in file tags identify the same performance on different albums. For untagged files, arrtery checks the artist and full version name. If several recordings share both, it needs a recording ID. Live recordings, remixes and covers are separate choices.
+
+For existing album folders, **On disk** means arrtery found at least one track there. Check the track count or use **Tracks** to request missing songs. Songs that arrtery filed individually don’t count as a full album.
+
+Song and album downloads appear in **Music** and **Activity**. **Try next release** rejects that copy and keeps the request active. **Stop download** withdraws the request. You can request it again later.
+
+From the terminal, use `arrtery music find "Song title" --kind song` and `arrtery music song add RECORDING_ID`. To pick several tracks at once, use `arrtery music album tracks ALBUM_ID` followed by `arrtery music song add RECORDING_ID ANOTHER_ID --album ALBUM_ID`. Both commands use the album’s MusicBrainz release group ID.
+
+Turning music tracking off hides Music and pauses searches. Your collection and files stay in place.
 
 ## CLI
 

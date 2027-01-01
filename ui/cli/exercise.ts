@@ -111,6 +111,13 @@ const phrase = 'Cloud & Moon + ½'
 const cursor = '7+9/%12=='
 const queries: QueryExamples = {
   state: ['status', [], { observe: 'true' }],
+  music: [
+    'music list',
+    ['--q', phrase, '--show', 'wanted', '--artist', '4', '--page', '2'],
+    { q: phrase, show: 'wanted', artist: '4', page: '2' },
+  ],
+  'music/find': ['music find', [phrase, '--kind', 'song'], { q: phrase, kind: 'song' }],
+  'music/tracks': ['music album tracks', [phrase], { mbid: phrase }],
   browse: ['settings folders browse', ['/media/' + phrase], { path: '/media/' + phrase }],
   titles: [
     'titles list',
@@ -460,6 +467,8 @@ async function refuse(name: string, args: string[], code: number) {
 // empty override, and every kind of answer to a question. Check the exact
 // wire values as well as their types.
 async function variants() {
+  const album = 'fc81d1ab-bb1e-4e22-be09-58d5c1290668'
+  const recordings = ['7c560b48-464c-4043-bba4-f614ed804b4f', 'f724815c-c075-4619-ad16-a0269f18a004']
   const all = [
     { name: 'Tide.mkv', units: [3, 8] },
     { name: 'Moon.mkv', never: true },
@@ -477,6 +486,7 @@ async function variants() {
       { theme: 'inherit', browser: 'aabbccddeeff' },
     ],
     ['settings dry-run off', ['--only-new'], { only: false, only_new: true }],
+    ['music song add', [...recordings, '--album', album], { recordings, album }],
     ['recognition ignore', ['7', '--folder'], { never: true, folder: true }],
     [
       'titles add',

@@ -18,9 +18,14 @@ pub layer Torznab(config: arrtery.PartConfig): arrtery.Source needs { digest.C, 
     let memory: std.sync.Mutex<sites.Memory> = sites.open_memory()
     defer sites.close_memory(move memory)
     fn find(query: arrtery.Query, after: str) -> arrtery.Page fails { arrtery.Problem } {
-        sites.find(site, memory, query, after, item_of) catch { arrtery.Problem { cause, said, until } => fail arrtery.Problem { cause, said: if cause == .Setup && site.api != "" { "$said $WHERE" } else { said }, until } }
+        let page = sites.find(site, memory, query, after, item_of) catch { arrtery.Problem { cause, said, until } => fail arrtery.Problem { cause, said: if cause == .Setup && site.api != "" { "$said $WHERE" } else { said }, until } }
+        // The opaque offer key carries the requested media kind through to inspection of the torrent.
+        if query.want is .Album | .Song { for o in mut page.offers { o.key = "audio:${o.key}" } }
+        page
     }
-    fn fetch(key: str) -> arrtery.Payload fails { arrtery.Fault, arrtery.Problem } { fetch(site, memory, key)? }
+    fn fetch(key: str) -> arrtery.Payload fails { arrtery.Fault, arrtery.Problem } {
+        if key.starts_with("audio:") { fetch(site, memory, key[6..].clone(), true)? } else { fetch(site, memory, key, false)? }
+    }
     fn title() -> str { sites.title_in(memory) }
 }
 priv const WHERE: str = "With Prowlarr, end the address with an indexer's number: http://192.0.2.10:9696/1"

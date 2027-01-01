@@ -1,0 +1,117 @@
+/// Recognising music in releases and on disk. Album downloads keep the names of their tracks.
+namespace core
+
+pub fn is_audio(path: str) -> bool {
+    arrtery.audio_extension(ending(path))
+}
+
+/// Some downloaders list each file, others only the containing folder. Inspect both before
+/// filing anything, including when the indexer originally handed us just a magnet link.
+pub fn album_has_program(job: Vec<arrtery.File>, entries: Vec<Entry>) -> bool {
+    job.any({ f => arrtery.program_extension(ending(f.name)) }) || entries.any({ e => arrtery.program_extension(ending(e.path)) })
+}
+
+pub fn music_folder(artist: str, album: str, released: str) -> str {
+    let year = arrtery.cut(released, 0, 4)
+    let suffix = if year == "" { "" } else { " ($year)" }
+    "${safe_name(artist)}/${safe_within(album, LONGEST - suffix.len())}$suffix"
+}
+
+/// The folders right under the artist name the album. Discs beneath it belong together.
+pub fn music_in(path: str) -> Option<(arrtery.Artist, arrtery.Album)> {
+    let parts = path.split("/")
+    if parts.len() < 3 || !is_audio(path) { return .None }
+    let name = parts[0].trim()
+    let title = parts[1].trim()
+    let released = ""
+    if title.len() > 7 {
+        let n = title.len()
+        let tail = arrtery.cut(title, n - 7, n)
+        let end = arrtery.music_date(arrtery.cut(tail, 2, 6))
+        let start = arrtery.music_date(arrtery.cut(title, 0, 4))
+        let bracketed = arrtery.music_date(arrtery.cut(title, 1, 5))
+        if end != "" && (tail == " ($end)" || tail == " [$end]") {
+            title = arrtery.cut(title, 0, n - 7).trim()
+            released = end
+        } else if start != "" && title.starts_with("$start - ") {
+            title = arrtery.cut(title, 7, n).trim()
+            released = start
+        } else if bracketed != "" && (title.starts_with("[$bracketed] ") || title.starts_with("($bracketed) ")) {
+            title = arrtery.cut(title, if arrtery.cut(title, 7, 9) == "- " { 9 } else { 7 }, n).trim()
+            released = bracketed
+        }
+    }
+    if title == "" || name == "" { return .None }
+    let kind = music_kind(title)
+    .Some((arrtery.Artist { mbid: "", name }, arrtery.Album { mbid: "", title, released, kind }))
+}
+
+priv fn music_kind(dir: str) -> str {
+    let words = plain_words(dir)
+    if words == "live" || words.starts_with("live at ") || words.starts_with("live in ") || marked_version(dir, "Live") { "Live" }
+    else if words.ends_with(" remixes") || words.ends_with(" remix") || words is "remix" | "remixes" { "Remix" } else { "Album" }
+}
+
+/// Use only safe path components. Different discs can have tracks with identical names.
+pub fn track_name(path: str, album: str = "") -> str {
+    let filename = "${safe_name(without_ending(name_of(path)))}.${ending(path)}"
+    let dir = plain_words(name_of(folder_of(path)))
+    for prefix in ["cd", "disc", "disk"] {
+        if !dir.starts_with(prefix) { continue }
+        let number = dir[prefix.len()..].trim()
+        if number.len() <= 3 && (std.num.parse_u64(number) ?? 0) > 0 { filename = "Disc $number/$filename" }
+    }
+    for parent in folder_of(path).split("/") {
+        if music_kind(parent) != "Album" && !(" ${plain_words(parent)} ").contains(" ${plain_words(album)} ") {
+            return "${safe_name(parent)}/$filename"
+        }
+    }
+    filename
+}
+
+/// Music has no resolution, episode or language. Require a whole artist and album name,
+/// with no other title words, and an audio format. Prefer a lossless copy.
+pub fn album_score(artist: str, album: str, date: str, offer: arrtery.Offer) -> u64 {
+    audio_score(artist, album, date, offer, false)
+}
+pub fn song_score(artist: str, title: str, date: str, offer: arrtery.Offer, whole_single: bool = false) -> u64 {
+    audio_score(artist, title, date, offer, true, whole_single)
+}
+priv fn audio_score(artist: str, album: str, date: str, offer: arrtery.Offer, song: bool, whole_single: bool = false) -> u64 {
+    if offer.copies == .Some(0) || offer.bytes > 12_000_000_000 || offer.title.len() > 1_024 { return 0 }
+    let a = plain_words(artist)
+    let b = plain_words(album)
+    let year = arrtery.cut(date, 0, 4)
+    let words = plain_words(offer.title)
+    if a == "" || b == "" || !words.starts_with("$a ") { return 0 }
+    let rest = words[a.len()..].trim()
+    if year != "" && rest.starts_with("$year ") && !rest.starts_with("$b ") { rest = rest[year.len()..].trim() }
+    if !rest.starts_with("$b ") { return 0 }
+    let tags = std.text.split_whitespace(rest[b.len()..])
+    let score: u64 = 0
+    let dated = false
+    let labelled = false
+    for i in 0..tags.len() {
+        let word = tags[i]
+        if word == year {
+            dated = true
+            continue
+        }
+        if word == "lossless" || arrtery.audio_extension(word) {
+            score = if word == "lossless" || arrtery.lossless_extension(word) { 3 } else { 1 }
+            continue
+        }
+        if song && word is "single" | "track" { labelled = true; continue }
+        if song && word is "ep" | "album" | "2cd" | "3cd" | "4cd" | "deluxe" | "remaster" | "remastered" { return 0 }
+        match word {
+            "web" | "dl" | "webrip" | "cd" | "2cd" | "3cd" | "4cd" | "cdrip" | "vinyl" | "lp" | "ep" | "album" |
+            "16" | "24" | "bit" | "16bit" | "24bit" | "44" | "1" | "48" | "96" | "192" | "khz" | "1khz" | "48khz" | "96khz" | "192khz" |
+            "320" | "kbps" | "320kbps" | "vbr" | "v0" | "cbr" | "deluxe" | "edition" | "remastered" | "remaster" | "hi" | "res" => {}
+            "mkv" | "mp4" | "avi" | "exe" | "video" | "single" | "tribute" | "karaoke" | "discography" | "remix" | "live" | "cover" | "720p" | "1080p" | "2160p" => return 0
+            // A final group tag is common, but a second year or other edition is ambiguous.
+            _ => if score == 0 || i + 1 < tags.len() || std.text.skip_bytes(word, 0, { c => std.text.is_ascii_digit(c) }) == word.len() || !std.text.lower(offer.title.trim()).ends_with("-$word") { return 0 }
+        }
+    }
+    // An imported single takes every track. Don't accept an unlabelled album with the same title.
+    if score == 0 || (whole_single && !labelled) { 0 } else if dated { score + 1 } else { score }
+}

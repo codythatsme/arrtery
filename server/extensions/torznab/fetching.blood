@@ -5,7 +5,7 @@ namespace torznab
 /// A whole show in small pieces does not come to this.
 priv const LARGEST: u64 = 33_554_432
 
-priv fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> arrtery.Payload needs { digest.C, arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
+priv fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str, audio: bool) -> arrtery.Payload needs { digest.C, arrtery.Web, std.sys.Clock } fails { arrtery.Fault, arrtery.Problem } {
     let known = sites.recall(memory, key) ?? look_again(s, memory, key)?
     let (link, magnet, hash) = (sites.attr(known, LINK), sites.attr(known, MAGNET), sites.attr(known, HASH))
     let promised = sites.number(sites.attr(known, BYTES))
@@ -19,7 +19,7 @@ priv fn fetch(s: sites.Site, memory: std.sync.Mutex<sites.Memory>, key: str) -> 
     }
     let extras = torrents.Owed.read(known).extras()
     if got is .Some(g) && g is .File { body, torrent } {
-        if torrents.doubt(torrent.files, promised) is .Some(f) { fail f.clone() }
+        if torrents.doubt(torrent.files, promised, audio) is .Some(f) { fail f.clone() }
         return arrtery.Payload { kind: torrents.FILE.clone(), body: body.clone(), prints: torrent.prints(), bytes: torrent.bytes, extras }
     }
     if got is .Some(g) && g is .Magnet { link } { magnet = link.clone() }

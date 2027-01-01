@@ -1,12 +1,18 @@
 /// Downloads, how they end, and what is remembered of that.
 namespace core
 
+/// The video library, albums and recordings each have their own sequence of ids.
+@derive(Copy, Eq, Show) pub enum MusicId { Album { id: u64 }, Song { id: u64 } }
+pub fn Download.album_id(o: Download) -> Option<u64> { if o.music is .Some(.Album { id }) { .Some(id) } else { .None } }
+pub fn Download.song_id(o: Download) -> Option<u64> { if o.music is .Some(.Song { id }) { .Some(id) } else { .None } }
+
 /// arrtery asking one downloader for one post. Written down before the downloader hears of it, and never forgotten:
 /// one that has been settled is what keeps its post from being tried again.
 @derive(Eq, Show) pub struct Download {
     pub id: DownloadId = DownloadId { n: 0 }        // the ledger gives it out
     pub rev: u64 = 0                          // goes up with every change, so that two writers never undo each other
-    pub title: TitleId
+    pub title: TitleId                       // zero for a music download, which has no video units
+    pub music: Option<MusicId> = .None
     pub units: Vec<UnitId>                    // what it is for
     pub what: str = ""                        // the same in words: "Harbour Lights S01E02"
     pub replaces: bool = false                // these units are here, and this copy would be better
@@ -60,7 +66,8 @@ pub fn ReplacedFile.is(o: ReplacedFile, f: File) -> bool { o.file == f.id && o.b
     Stalled                               // nothing moved for too long, and nothing on our side was in the way
     Beaten                                // everything it was for came from elsewhere
     Removed                               // somebody took it out of the downloader
-    Cancelled                             // the owner stopped it here
+    Cancelled                             // the owner rejected this post
+    Stopped                               // the owner withdrew the request without rejecting the post
     Unplaced                              // its downloader was disconnected
     Excused                               // it failed on a bad day of its downloader, so nobody knows whether it is good
 }
@@ -70,6 +77,7 @@ pub fn ReplacedFile.is(o: ReplacedFile, f: File) -> bool { o.file == f.id && o.b
 pub fn Download.called(o: Download, me: str) -> str { if o.goes_by == "" { o.id.told(me) } else { o.goes_by.clone() } }
 /// Somebody else began it, so nothing is ever asked of its downloader but the files.
 pub fn Download.is_adopted(o: Download) -> bool { o.goes_by != "" }
+pub fn Download.brought(o: Download) -> bool { if o.music.is_some() { !o.taken.is_empty() } else { !o.filled.is_empty() } }
 pub fn Download.is_open(o: Download) -> bool { !(o.stage is .Closed) }
 /// Still hoping: neither closed nor on its way out.
 pub fn Download.is_live(o: Download) -> bool { o.stage is .Asked | .Held }
@@ -124,7 +132,7 @@ pub fn Tried.rules_out(t: Tried, prints: Vec<str>, downloader: ConnectionId, uni
     if t.released || !share_print(t.prints, prints) { return false }
     let here = t.downloader is .None || t.downloader == .Some(downloader)
     match t.end {
-        .Beaten | .Unplaced | .Excused => false
+        .Beaten | .Unplaced | .Excused | .Stopped => false
         .Bad { fault_kind } => match fault_kind {
             .Missing | .Unclear => here && now < t.at + FAILED_FOR
             .Unasked => here && now < t.at + UNASKED_FOR
@@ -152,7 +160,7 @@ pub fn End.said(e: End) -> str {
         .Stalled => "Stalled"
         .Beaten => "Another copy was faster"
         .Removed => "Removed from the downloader"
-        .Cancelled => "Stopped"
+        .Cancelled | .Stopped => "Stopped"
         .Unplaced => "Downloader disconnected"
         .Excused => "Downloader trouble"
     }

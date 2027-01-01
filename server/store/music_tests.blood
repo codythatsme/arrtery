@@ -1,0 +1,193 @@
+namespace store
+
+priv const BAND: arrtery.Artist = arrtery.Artist { mbid: "59a82d01-4d8a-4d79-90c8-ac4bd5712ed8", name: "Summer Parade" }
+priv const RECORD: arrtery.Album = arrtery.Album { mbid: "fc81d1ab-bb1e-4e22-be09-58d5c1290668", title: "Red Umbrellas", released: "2020-01-02" }
+
+test "music is opt in, following requests only new studio records, and individual choices survive a refresh" {
+    provide { native.C, native.Db.Memory } {
+        lay_out()?
+        let now: u64 = 1_767_225_600
+        assert !music_enabled()?
+        assert add_music(BAND, .None, true, now)? == .None
+        assert set_music(true, "", "")?
+        let id = add_music(BAND, .None, true, now)? ?? 0
+        assert id != 0 && music_day(now) == "2026-01-01"
+        let artist = artist_due(now)? ?? DueArtist { id: 0, mbid: "", page: 0 }
+        assert artist.id == id
+        let today = arrtery.Album { mbid: "e20b4a35-12d5-40b1-abde-a9fa8b532192", title: "Still Snowing", released: "2026-01-01" }
+        let later = arrtery.Album { mbid: "51ac9f54-5738-4028-91f3-d4c08eea36a5", title: "White Sun", released: "2026-02-14", kind: "EP" }
+        let live = arrtery.Album { mbid: "6e4898ec-07c7-4920-8d84-55d70cd75b18", title: "Our Town", released: "2026-01-01", kind: "Live" }
+        discography(artist, [RECORD, today.clone(), later, live], 0, "", now)?
+        let all = music_page("", "all", 0, 0, now)?
+        assert all.total == 1 && all.albums.len() == 4 && all.artists[0].following
+        let wanted = music_page("", "wanted", 0, 0, now)?.albums
+        assert wanted.len() == 1 && wanted[0].title == "Still Snowing"
+        assert music_page("sun", "upcoming", 0, 0, now)?.albums[0].wanted
+        assert music_page("absent", "all", 0, 0, now)?.total == 0
+        assert request_album(wanted[0].id, false)?
+        assert add_music(BAND, .Some(RECORD), false, now)? == .Some(id)
+        discography(artist, [RECORD, today], 0, "", now)?
+        assert music_page("", "all", id, 0, now)?.albums.len() == 4
+        assert follow_artist(id, false, now)?
+        let left = music_page("", "wanted", id, 0, now)?.albums
+        assert left.len() == 1 && left[0].title == RECORD.title
+        assert set_music(false, "", "")?
+        assert !request_album(left[0].id, false)?
+        assert set_music(true, "", "")?
+        assert music_page("", "wanted", id, 0, now)?.albums == left
+        assert forget_artist(id)?
+        assert music_page("", "all", 0, 0, now)?.total == 0
+        assert native.value<u64>(sql"SELECT count(*) FROM title")? == 0
+    }
+}
+
+test "following catches a later announcement across pages and retries without requesting an undated release" {
+    provide { native.C, native.Db.Memory } {
+        lay_out()?
+        let now: u64 = 1_767_225_600
+        assert set_music(true, "/music", "disk")?
+        music_scanned("/music", "disk", [], [], now)?
+        let id = add_music(BAND, .None, true, now)? ?? 0
+        let first = DueArtist { id, mbid: BAND.mbid.clone(), page: 0 }
+        discography(first, [RECORD], 0, "", now)?
+        assert artist_due(now + 86_399)?.is_none()
+        assert artist_due(now + 86_400)? == .Some(first.clone())
+        let announced = arrtery.Album { mbid: "51ac9f54-5738-4028-91f3-d4c08eea36a5", title: "White Sun", released: "2026-01" }
+        discography(first, [announced.clone()], 100, "", now + 86_400)?
+        let more = DueArtist { page: 100, ..first.clone() }
+        assert artist_due(now + 86_401)? == .Some(more.clone())
+        discography(more, [], 100, "Busy", now + 86_401)?
+        assert artist_due(now + 86_402)?.is_none() && music_due(now + 86_402)?.is_none()
+        assert artist_due(now + 90_001)? == .Some(more.clone())
+        discography(more, [RECORD], 0, "", now + 90_001)?
+        let released = arrtery.Album { released: "2026-01-05", ..announced }
+        discography(first, [released], 0, "", now + 3 * 86_400)?
+        assert music_due(now + 3 * 86_400)?.is_none()
+        assert music_due(now + 4 * 86_400)? is .Some(b) && b.title == "White Sun"
+        assert music_page("", "all", id, 0, now)?.albums.len() == 2
+    }
+}
+
+test "a folder alone cannot choose between two artists with the same name" {
+    provide { native.C, native.Db.Memory } {
+        lay_out()?
+        assert set_music(true, "/music", "disk")?
+        let other = arrtery.Artist { mbid: "6e4898ec-07c7-4920-8d84-55d70cd75b18", ..BAND }
+        let first = add_music(BAND, .None, false, 1)? ?? 0
+        let second = add_music(other, .None, false, 1)? ?? 0
+        assert first != second
+        music_scanned("/music", "disk", [], [core.Entry { path: "Summer Parade/Red Umbrellas (2020)/01.flac", bytes: 10 }], 2)?
+        let page = music_page("umbrella", "here", 0, 0, 2)?
+        assert page.total == 1 && page.artists[0].mbid.is_none() && page.albums[0].tracks == 1
+        assert music_page("", "all", 0, 0, 2)?.total == 3
+        assert music_page("", "all", first, 0, 2)?.albums.is_empty()
+        assert music_page("", "all", second, 0, 2)?.albums.is_empty()
+    }
+}
+
+test "recognize an existing album before searching, preserve files on an incomplete scan, and retire only missing observations" {
+    provide { native.C, native.Db.Memory } {
+        lay_out()?
+        let now: u64 = 1_767_225_600
+        let path = "/music"
+        assert set_music(true, path, "disk")?
+        let files: Vec<core.Entry> = [core.Entry { path: "Summer Parade/Red Umbrellas (2020)/01.flac", bytes: 12 }, core.Entry { path: "Summer Parade/Red Umbrellas (2020)/02.flac", bytes: 7 }]
+        music_scanned(path, "disk", [], files, now)?
+        let local = music_page("", "here", 0, 0, now)?
+        assert local.total == 1 && local.albums[0].tracks == 2
+        assert add_music(BAND, .Some(RECORD), false, now)? == .Some(local.artists[0].id)
+        assert music_page("", "all", 0, 0, now)?.albums.len() == 1
+        assert music_due(now)?.is_none()
+        let seen = music_files()?
+        music_scanned(path, "disk", seen, [], now, Map.new(), ["Summer Parade"], "Unreadable subfolder")?
+        assert music_files()?.len() == 2 && music_settings()?.scanned == now
+        music_scanned(path, "wrong", seen, [], now)?
+        assert music_files()?.len() == 2
+        let track = "Summer Parade/Red Umbrellas (2020)/03.flac"
+        save_music_files(local.albums[0].id, [MusicFile { album: .Some(local.albums[0].id), song: .None, recording: "", stamp: "1/2/20/4/5", path: track.clone(), bytes: 20 }])?
+        music_scanned(path, "disk", seen, [], now)?
+        assert music_files()?.len() == 1
+        let _ = add_music(arrtery.Artist { mbid: "6e4898ec-07c7-4920-8d84-55d70cd75b18", name: BAND.name.clone() }, .None, false, now)?
+        music_scanned(path, "disk", music_files()?, [core.Entry { path: track, bytes: 20, stamp: "1/2/20/4/6" }], now)?
+        assert music_due(now)?.is_none() && music_files()?[0].album == .Some(local.albums[0].id)
+        music_scanned(path, "disk", music_files()?, [], now)?
+        assert music_due(now)? is .Some(b) && b.title == RECORD.title
+        music_scan_problem(path, "Unplugged")?
+        assert music_due(now)?.is_none()
+        rescan_music()?
+        assert music_due(now)?.is_none()
+    }
+}
+
+test "music import rechecks the chosen path, leaves missing albums alone and preserves later choices" {
+    provide { native.C, native.Db.Memory } {
+        lay_out()?
+        let now: u64 = 1_767_225_600
+        let roots: Vec<arrtery.Pair> = [arrtery.Pair { key: "music", value: "/music" }]
+        let held = arrtery.Album { mbid: "6e4898ec-07c7-4920-8d84-55d70cd75b18", title: "Soon", released: "2026-01-18" }
+        let present = arrtery.Album { mbid: "51ac9f54-5738-4028-91f3-d4c08eea36a5", title: "Clouds", released: "2020-01-01" }
+        let choice = ImportArtist { source_id: 7, artist: BAND, follow: true, upcoming: true, albums: [
+            ImportAlbum { source_id: 11, album: RECORD, monitored: true, reported: 0, expected: 4 },
+            ImportAlbum { source_id: 12, album: present.clone(), monitored: true, reported: 2, expected: 8 },
+            ImportAlbum { source_id: 13, album: held, monitored: false, reported: 0, expected: 0 }
+        ] }
+        assert set_music(true, "/elsewhere", "")?
+        assert import_setup([], [], roots, now, [], ImportedNames {}, [], [choice.clone()])? == .None
+        assert music_page("", "all", 0, 0, now)?.total == 0
+        assert set_music(true, "/music", "")?
+        assert import_setup([], [], roots, now, [], ImportedNames {}, [], [choice.clone()])? == .Some([])
+        assert music_page("", "wanted", 0, 0, now)?.albums.is_empty()
+        assert music_page("", "here", 0, 0, now)?.albums.is_empty()
+        let page = music_page("", "all", 0, 0, now)?
+        assert page.artists[0].following && !page.albums[0].wanted && page.albums[2].reported == 2
+        assert request_album(page.albums[1].id, true)?
+        assert import_setup([], [], roots, now, [], ImportedNames {}, [], [choice])? == .Some([ImportConflict { app: "lidarr", kind: "artist", reason: "local_changes", source_id: .Some(7), local_id: .Some(page.artists[0].id) }])
+        assert music_page("", "wanted", 0, 0, now)?.albums.len() == 1
+        assert add_music(BAND, .Some(present), false, now)? == .Some(page.artists[0].id)
+        assert music_page("clouds", "wanted", 0, 0, now)?.albums[0].reported == 0
+        assert native.value<u64>(sql"SELECT count(*) FROM title")? == 0
+    }
+}
+
+test "the shared ledger rechecks album requests, blocks duplicates, and never invents a title" {
+    provide { Hashed, digest.C, native.C } { provide { native.Db.Memory, DbDownloads } {
+        lay_out()?
+        let now: u64 = 1_767_225_600
+        set("setup", "done")?
+        assert set_music(true, "/music", "disk")?
+        let artist = add_music(BAND, .Some(RECORD), false, now)? ?? 0
+        music_scanned("/music", "disk", [], [], now)?
+        let album = music_page("", "wanted", 0, 0, now)?.albums[0].id
+        let d = core.Download { title: core.TitleId { n: 0 }, music: .Some(.Album { id: album }), downloader: core.ConnectionId { n: 4 }, source: core.ConnectionId { n: 2 },
+            post: "Summer Parade Red Umbrellas FLAC", prints: ["record-print"], units: [], made: now }
+        let payload = arrtery.Payload { kind: "application/x-nzb", body: [], prints: ["record-print"] }
+        set("only look", "yes")?
+        assert core.DownloadStore.open(d, payload, [], [])? == .None
+        unset("only look")?
+        assert request_album(album, false)?
+        assert core.DownloadStore.open(d, payload, [], [])? == .None
+        assert request_album(album, true)?
+        if music_due(now)? is .Some(b) {
+            reject_music(b, ["bad offer"], .Bad { fault_kind: .Damaged }, now)?
+            assert core.DownloadStore.open(core.Download { prints: ["bad offer"], ..d.clone() }, payload, [], [])?.is_none()
+        }
+        let id = core.DownloadStore.open(d, payload, [], [])? ?? core.DownloadId { n: 0 }
+        assert id.n > 0 && music_downloads()?[0].album_id() == .Some(album)
+        assert core.DownloadStore.open(d, payload, [], [])? == .None
+        assert music_due(now)?.is_none() && !set_music(false, "", "")? && !forget_artist(artist)?
+        assert download_title(id, 4)? == .None && !request_album(album, false)?
+        assert core.cancel(id, now, true)?
+        assert music_downloads()?[0].stage == .Leaving { how: .Stopped }
+        assert music_page("", "wanted", 0, 0, now)?.albums.is_empty()
+        assert native.value<u64>(sql"SELECT count(*) FROM news WHERE title IS NULL")? == 1
+        assert native.value<u64>(sql"SELECT count(*) FROM event WHERE title IS NULL")? == 1
+        core.forget_downloader(d.downloader, now)?
+        assert !core.DownloadStore.take_up(id, core.ConnectionId { n: 5 }, now)?
+        assert request_album(album, true)?
+        if music_due(now)? is .Some(b) { music_search_result(b, now, now + 3_600, "No matches")? }
+        assert music_due(now)?.is_none() && core.DownloadStore.take_up(id, core.ConnectionId { n: 5 }, now)?
+        assert core.cancel(id, now)?
+        core.forget_downloader(core.ConnectionId { n: 5 }, now)?
+        assert !core.DownloadStore.take_up(id, d.downloader, now)? && core.DownloadStore.open(d, payload, [], [])?.is_none()
+    } }
+}

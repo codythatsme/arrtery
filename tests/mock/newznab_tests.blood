@@ -24,18 +24,27 @@ test "an indexer says what it can do to anybody, and whatever is wrong inside a 
     let caps = visit("/newznab/api?t=caps").text()
     assert xml_attr(xml_tag(caps, "tv-search"), "supportedParams").contains("tvdbid")
     assert xml_attr(xml_tag(caps, "limits"), "max") == "100"
-    assert listed(xml_attrs(caps, "category", "id")) == listed(["2000", "5000"])
+    assert listed(xml_attrs(caps, "category", "id")) == listed(["2000", "3000", "5000"])
+    assert xml_attr(xml_tag(caps, "audio-search"), "supportedParams").contains("artist,album")
     assert !xml_attr(xml_tag(visit("/newznab2/api?t=caps").text(), "tv-search"), "supportedParams").contains("tvdbid")
     for (site, query, code) in [
         ("newznab?nonsense", "t=search", "100")
         (HARBOUR, "t=get&id=${"0".repeat(32)}", "300")
         (HARBOUR, "t=get", "200")
-        (HARBOUR, "t=music", "202")
+        (LANTERN, "t=music", "202")
         (LANTERN, "t=movie&imdbid=tt99000001", "201")       // it knows no ids
     ] {
         let said = indexer_says(site, query)
         if xml_attr(xml_tag(said, "error"), "code") != code { wrong("$site answers $query with $said, not with the error $code") }
     }
+} }
+
+test "album searches use an audio category with artist fields or with words" { provide { TestEnv.Set } {
+    start_stopped_mock()
+    let albums = titles_at(HARBOUR, "t=music&artist=Summer%20Parade&album=Red%20Umbrellas")
+    assert albums == ["Summer Parade - Red Umbrellas (2020) FLAC"]
+    assert titles_at(LANTERN, "t=search&cat=3000&q=Summer%20Parade%20Red%20Umbrellas") == albums
+    assert titles_at(HARBOUR, "t=search&cat=2000&q=Summer%20Parade%20Red%20Umbrellas").is_empty()
 } }
 
 test "an item has all that a source reads, and another indexer has the same post under a name of its own" { provide { TestEnv.Set } {

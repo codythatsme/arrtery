@@ -226,6 +226,7 @@ export function Setup({
   const session = useImportSession(signed)
   const { plans, restoring } = session
   const folders = useRead('folders', {}, signed)
+  const music = useRead('music/settings', {}, signed)
   const connections = useRead('connections', {}, signed)
   const quality = useRead('quality', {}, signed)
   const languages = useRead('languages', {}, signed)
@@ -233,7 +234,7 @@ export function Setup({
   const recognition = useRead('recognition', {}, signed)
   const dryRun = useRead('dry-run', {}, signed)
   const dry = dryRun.data?.only ?? !!state.dry_run
-  const waiting = [folders, connections, languages, quality, parts, dryRun].find((q) => !q.data)
+  const waiting = [folders, music, connections, languages, quality, parts, dryRun].find((q) => !q.data)
   const filmKey = connections.data?.connections.find((c) => c.part === 'tmdb')?.settings.key
   const needsFilmKey =
     parts.data?.parts.some((p) => p.id === 'tmdb' && p.settings.some((f) => f.key === 'key' && f.needed)) &&
@@ -254,7 +255,12 @@ export function Setup({
   const conflicts = plans.some((p) => {
     if (p.app === app) return false
     const kind = requiredFolder(p)
-    return !!importProblem(p) || (kind && folders.data?.[kind]?.path !== p.choice.local)
+    return (
+      !!importProblem(p) ||
+      (kind === 'music'
+        ? !music.data?.enabled || music.data.folder !== p.choice.local
+        : kind && folders.data?.[kind]?.path !== p.choice.local)
+    )
   })
   const items: SetupItem<Stop>[] = steps.map((id, index) => {
     const item: SetupItem<Stop> = {
@@ -275,7 +281,8 @@ export function Setup({
             : folders.data?.tv
               ? 'TV shows'
               : 'Not set up'
-      item.skipped = !roots.length && !plans.length
+      if (music.data?.enabled) item.summary = roots.length ? item.summary + ' · Music' : 'Music'
+      item.skipped = !roots.length && !plans.length && !music.data?.enabled
       const warning =
         roots.map((f) => folderProblem(f, dry)).find(Boolean) ||
         (recognition.data?.odd.length ? 'Check the folder type' : undefined) ||
@@ -335,7 +342,7 @@ export function Setup({
       const following = counts.reduce((sum, t) => sum + t.following, 0)
       const missing = counts.reduce((sum, t) => sum + t.missing, 0)
       item.summary =
-        (following ? count(following, 'title') : 'Upcoming off') +
+        (following ? 'Following ' + following.toLocaleString() : 'Upcoming off') +
         (missing ? ' · ' + count(missing, 'gap') + ' requested' : ' · No older gaps')
     }
     const status = Object.values(forms[id] ?? {})
@@ -356,6 +363,7 @@ export function Setup({
       const library = (d: Folders) => (
         <FolderSetup
           d={d}
+          music={music.data}
           dry={dry}
           needsFilmKey={needsFilmKey}
           active={here}
@@ -388,7 +396,7 @@ export function Setup({
       return (
         <SetupCard
           title="Tracking"
-          description="Follow new releases without filling old gaps. Open a title to request missing releases."
+          description="Follow new releases without filling old gaps. Choose any older releases you want to request."
           {...navigation}
         >
           {tracking.map((plan) => (

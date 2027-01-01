@@ -1,3 +1,4 @@
+import { MusicPreferences } from './music-settings'
 import { NamingForm } from './naming'
 import { CleanupSettings } from './cleanup'
 import { Blocklist } from './blocklist'
@@ -20,6 +21,7 @@ import {
   Cable,
   Folder,
   FolderX,
+  Music,
   SlidersHorizontal,
   Subtitles,
   Tags,
@@ -53,6 +55,7 @@ export function DryRun() {
 export const settings = {
   Library: [
     ['folders', 'Library folders', Folder, FoldersForm],
+    ['music', 'Music tracking', Music, MusicPreferences],
     ['naming', 'File names', FilePenLine, NamingForm],
     ['tags', 'Tags', Tags, TagSettings],
     ['quality', 'Video quality', FileVideo, QualityForm],

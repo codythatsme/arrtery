@@ -1,0 +1,144 @@
+/// Only the recording id, never an album id or a release-specific track id. Read headers
+/// and skip over pictures and samples. The caller validates the returned identifier.
+namespace media
+
+pub fn recording_tag() -> str needs { Bytes } fails { Unread } {
+    let w = Window { size: Bytes.size()?, ahead: 4_096 }
+    let b = w.take(0, 10)?
+    if is_at(b, 0, "fLaC") { return flac_recording(mut w)? }
+    if is_at(b, 0, "ID3") { return id3_recording(mut w, b)? }
+    if is_at(b, 0, "OggS") { return ogg_recording(mut w)? }
+    if is_mp4(b) { return mp4_recording(mut w)? }
+    ""
+}
+
+priv fn flac_recording(mut w: Window) -> str needs { Bytes } fails { Unread } {
+    let at: u64 = 4
+    for _ in 0..128 {
+        let block = w.take(at, 4)?
+        if block.len() < 4 { break }
+        let kind = byte_at(block, 0)
+        let n = be(block, 1, 3)
+        at += 4
+        if at + n > w.size { break }
+        if kind & 127 == 4 { return comment_id(w.take(at, std.num.min(n, 262_144))?, 0) }
+        if kind & 128 != 0 { break }
+        at += n
+    }
+    ""
+}
+
+/// The two first packets are identification and comments in both Vorbis and Opus.
+priv fn ogg_recording(mut w: Window) -> str needs { Bytes } fails { Unread } {
+    let at: u64 = 0
+    let first = true
+    let packet: Vec<u8> = []
+    for _ in 0..8 {
+        let page = w.take(at, 27)?
+        if page.len() < 27 || !is_at(page, 0, "OggS") { break }
+        let n = byte_at(page, 26)
+        let table = w.take(at + 27, n)?
+        if table.len() != n { break }
+        at += 27 + n
+        let length: u64 = 0
+        for seg in table {
+            length += seg.to_u64()
+            if seg == 255 { continue }
+            if first { first = false } else {
+                packet.append_cloned(w.take(at, length)?)
+                if is_at(packet, 0, "OpusTags") { return comment_id(packet, 8) }
+                if byte_at(packet, 0) == 3 && is_at(packet, 1, "vorbis") { return comment_id(packet, 7) }
+                return ""
+            }
+            at += length
+            length = 0
+        }
+        if !first && length > 0 { packet.append_cloned(w.take(at, length)?) }
+        at += length
+    }
+    ""
+}
+
+/// Both formats use little-endian comment lengths, including the vendor prefix.
+priv fn comment_id(b: [u8], from: u64) -> str {
+    let at = from + 4 + le(b, from, 4)
+    let count = le(b, at, 4)
+    at += 4
+    let key = "MUSICBRAINZ_TRACKID="
+    for _ in 0..std.num.min(count, 4096) {
+        if at + 4 > b.len { break }
+        let length = le(b, at, 4)
+        at += 4
+        if at + length > b.len { break }
+        if length == key.len() + 36 && std.text.eq_ignore_ascii_case(words_in(b[at..at + key.len()]), key) {
+            return words_in(b[at + key.len()..at + length])
+        }
+        at += length
+    }
+    ""
+}
+
+priv fn sync_size(b: [u8], at: u64) -> u64 {
+    let n: u64 = 0
+    for i in at..at + 4 {
+        let c = byte_at(b, i)
+        if c >= 128 { return 0 }
+        n = (n << 7) | c
+    }
+    n
+}
+priv fn id3_recording(mut w: Window, head: [u8]) -> str needs { Bytes } fails { Unread } {
+    let version = byte_at(head, 3)
+    if version != 3 && version != 4 { return "" }
+    let end = std.num.min(w.size, 10 + sync_size(head, 6))
+    let at: u64 = 10
+    if byte_at(head, 5) & 64 != 0 {
+        let extended = w.take(at, 4)?
+        at += if version == 4 { sync_size(extended, 0) } else { 4 + be(extended, 0, 4) }
+    }
+    let owner = "http://musicbrainz.org"
+    for _ in 0..512 {
+        if at + 10 > end { break }
+        let frame = w.take(at, 10)?
+        let length = if version == 4 { sync_size(frame, 4) } else { be(frame, 4, 4) }
+        at += 10
+        if length == 0 || at + length > end { break }
+        if is_at(frame, 0, "UFID") && length == owner.len() + 37 {
+            let id = w.take(at, length)?
+            if id.len() == length && is_at(id, 0, owner) && id[owner.len()] == 0 { return words_in(id.view_of()[owner.len() + 1..]) }
+        }
+        at += length
+    }
+    ""
+}
+
+priv fn mp4_recording(mut w: Window) -> str needs { Bytes } fails { Unread } {
+    let (from, to): (u64, u64) = (0, w.size)
+    for kind in ["moov", "udta", "meta", "ilst"] {
+        let found = false
+        each_part<Unread>(mut w, from, to) { mut _win, p =>
+            if p.kind != kind { return true }
+            from = p.body + (if kind == "meta" { 4 } else { 0 })
+            to = p.end
+            found = true
+            false
+        }?
+        if !found { return "" }
+    }
+    let result = ""
+    each_part<Unread>(mut w, from, to) { mut win, tag =>
+        if tag.kind != "----" { return true }
+        let (name, owner, value) = ("", "", "")
+        each_part<Unread>(mut win, tag.body, tag.end) { mut reader, p =>
+            if p.end < p.body || p.end - p.body > 256 { return true }
+            let b = reader.take(p.body, p.end - p.body)?
+            if b.len() > 4 && p.kind == "mean" { owner = words_in(b.view_of()[4..]) }
+            if b.len() > 4 && p.kind == "name" { name = words_in(b.view_of()[4..]) }
+            if b.len() == 44 && p.kind == "data" { value = words_in(b.view_of()[8..]) }
+            true
+        }?
+        if name == "MusicBrainz Track Id" && owner == "com.apple.iTunes" { result = value }
+        result.is_empty()
+    }?
+    result
+}

@@ -40,6 +40,16 @@ priv fn rest_of(tried: Vec<Tried>, unit: UnitId, from: u64) -> Option<RetryPause
     if n < IN_A_ROW { return .None }
     .Some(RetryPause { copies: n, until: last + pause_after(n) })
 }
+/// Music attempts already belong to a single album or recording. A rejected indexer response cost no download.
+pub fn music_rest(tried: Vec<Tried>, now: u64) -> Option<RetryPause> {
+    let copies: u64 = 0
+    for t in tried {
+        if t.downloader.is_none() || t.at + REMEMBERED <= now { continue }
+        if t.end is .Filed | .Stopped { copies = 0 }
+        if t.end is .Bad { fault_kind } && fault_kind is .Damaged | .Unfit { copies += 1 }
+    }
+    if copies < IN_A_ROW { .None } else { .Some(RetryPause { copies, until: now + pause_after(copies) }) }
+}
 pub fn RetryPause.said(r: RetryPause) -> str { "${r.copies} bad copies, pausing" }
 
 /// What all of it came to in one day. `last`: when the last of them was thrown away.

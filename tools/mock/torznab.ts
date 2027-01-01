@@ -76,7 +76,7 @@ export class Tracker extends Indexer {
       )
       if (p.title.kind === 'show') {
         attrs.push(...[['tvdbid', p.title.tvdb_id]])
-      } else {
+      } else if (p.title.kind === 'film') {
         attrs.push(
           ...[
             ['imdb', p.title.imdb_id.slice(2)],

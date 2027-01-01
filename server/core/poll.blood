@@ -36,6 +36,7 @@ pub shareable service Filer {
 
 /// What one look at one downloader came to.
 pub struct PollResult {
+    pub puts: Option<arrtery.Place> = .None
     pub problem: Option<arrtery.Problem> = .None    // nothing moves there, and why
     pub ours: Option<arrtery.Problem> = .None    // the book itself could not be read or written
     pub bad_day: bool = false                 // everything fails there lately, whatever it is
@@ -75,6 +76,7 @@ pub fn tend(downloader_status: ConnectionId, me: str, seconds: () -> u64 from { 
     }
     // A slow answer can take longer than APART. Count a missing job from when the answer arrived.
     let now = seconds()
+    r.puts = v.puts.clone()
     r.problem = v.problem.clone()
     r.hints = v.hints.clone()
     r.seen = v.jobs.map({ j => j.id.clone() })
@@ -154,7 +156,8 @@ priv fn give_back(s: FailureStreak, now: u64) -> () needs { DownloadStore } fail
     let ids: Vec<DownloadId> = []
     for p in s.posts {
         let .Some(o) = DownloadStore.get(p.id)? else { continue }
-        if DownloadStore.tried(p.title)?.any({ t => t.end == .Excused && share_print(t.prints, o.prints) }) { continue }
+        let tried = if p.music is .Some(id) { DownloadStore.music_attempts(id)? } else { DownloadStore.tried(p.title)? }
+        if tried.any({ t => t.end == .Excused && share_print(t.prints, o.prints) }) { continue }
         ids.push(p.id)
     }
     if ids.is_empty() { return }
@@ -224,7 +227,7 @@ priv fn quiet() -> Vec<News> { [] }
 /// `said`: a sentence, with "{it}" where the name of what was ordered goes.
 priv fn told_people(o: Download, what: NewsKind, said: str, now: u64) -> Vec<News> {
     let name = if o.what == "" { o.post.clone() } else { o.what.clone() }
-    [News { at: now, what, said: said.replace("{it}", name), title: .Some(o.title), units: o.units.clone() }]
+    [News { at: now, what, said: said.replace("{it}", name), title: if o.music.is_some() { .None } else { .Some(o.title) }, units: o.units.clone() }]
 }
 /// "Harbour Lights, season 1, episode 2 is ready to watch." Of several, how many.
 priv fn said_ready(o: Download, new: u64) -> str {
@@ -256,7 +259,7 @@ priv fn last_problem(mut o: Download, s: arrtery.Problem, now: u64) -> () needs 
 
 priv fn step(mut o: Download, v: arrtery.DownloaderView, mut room: u64, me: str, now: u64) -> () needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem, Changed } {
     let told = o.called(me)
-    if o.is_live() && !o.replaces {
+    if o.is_live() && !o.replaces && o.music.is_none() {
         // Whatever else came first, one that somebody picked is wanted. Only what it brought itself counts.
         let here = Filer.here(o.units)?.filter({ h => !o.chosen || h.by == .Some(o.id) })
         if o.units.all({ u => here.any({ h => h.unit == u }) }) {
@@ -401,15 +404,22 @@ priv fn hold(mut o: Download, seen: Option<arrtery.Job>, stuck: Option<arrtery.P
 /// Takes whatever is whole and needed, whether or not the job ever ends well. Answers how many files it has, whether a
 /// needed one is still to come, and whether one is still being brought to its place.
 priv fn gather(mut o: Download, told: str, now: u64) -> (u64, bool, bool) needs { arrtery.Downloader, Filer, DownloadStore } fails { arrtery.Problem, Changed } {
+    // Wait for the complete music job before filing anything, even for one song.
+    if o.music.is_some() && !(o.job is .Some(j) && j.state == .Done) { return (0, false, false) }
     let coming = false
     let busy = false
     let files = arrtery.Downloader.files(told)?
+    // Check all destinations together, including clients that list individual tracks.
+    let music = o.music.is_some()
+    if music && (!o.taken.is_empty() || !o.refused.is_empty()) { return (files.len(), false, false) }
     let open = files.filter({ f => !o.taken.contains(f.name) && !o.refused.any({ r => r.name == f.name }) })
     if open.is_empty() { return (files.len(), false, false) }
     let useless = Filer.useless(o, open.map({ f => f.name.clone() }))?
+    // A client can mark a torrent complete without fetching optional artwork.
+    if music && open.any({ f => f.hold is .Coming && !useless.contains(f.name) }) { return (files.len(), true, false) }
     for f in open {
         if useless.contains(f.name) {
-            if f.hold is .Coming && !o.skip.contains(f.name) {
+            if o.music.is_none() && f.hold is .Coming && !o.skip.contains(f.name) {
                 o.skip.push(f.name.clone())
                 o.untold = true
             }
@@ -420,6 +430,7 @@ priv fn gather(mut o: Download, told: str, now: u64) -> (u64, bool, bool) needs 
             .Lent { at } => if !take(mut o, f.name, files, at, false, now)? { busy = true }
             .Yours { at } => if !take(mut o, f.name, files, at, at.belongs(told) && !o.is_adopted(), now)? { busy = true }
         }
+        if music { break }
     }
     (files.len(), coming, busy)
 }
@@ -500,16 +511,20 @@ priv fn settle(mut o: Download, job: arrtery.Job, listed: u64, coming: bool, now
         .Done => {
             if coming || listed == 0 {
                 // It says it is finished and has not shown everything. Wait for it, but not for ever.
-                if too_still { leave(mut o, if o.filled.is_empty() { .Stalled } else { .Filed }, now)? }
+                if too_still { leave(mut o, if o.brought() { .Filed } else { .Stalled }, now)? }
                 return
             }
-            if !o.filled.is_empty() {
+            if o.brought() {
+                if o.music.is_some() {
+                    leave_name_info(mut o, .Filed, told_people(o, .Here, "{it}: ready to listen", now), now)?
+                    return
+                }
                 leave(mut o, .Filed, now)?
                 return
             }
             // Between the start of this look and now everything it was for may have come from elsewhere.
             let here = Filer.here(o.units)?
-            if !o.replaces && !o.chosen && o.units.all({ u => here.any({ h => h.unit == u }) }) {
+            if o.music.is_none() && !o.replaces && !o.chosen && o.units.all({ u => here.any({ h => h.unit == u }) }) {
                 leave(mut o, .Beaten, now)?
                 return
             }
@@ -550,7 +565,7 @@ priv fn news_of(o: Download, how: End, now: u64) -> Vec<News> {
             let said = if theirs == "" { how.said() } else { theirs }
             told_people(o, .SetAside, "{it}: copy failed, trying another · $said$why", now)
         }
-        .Filed | .Beaten | .Cancelled | .Unplaced | .Excused => quiet()
+        .Filed | .Beaten | .Cancelled | .Stopped | .Unplaced | .Excused => quiet()
     }
 }
 priv fn close(mut o: Download, how: End, now: u64) -> () needs { DownloadStore } fails { arrtery.Problem, Changed } {
@@ -571,7 +586,8 @@ priv fn let_go(mut o: Download, how: End, told: str, seen: bool, now: u64) -> ()
     if seen && !o.is_adopted() {
         // It may have gone on since we gave it up. Nothing that is whole is ever thrown away.
         let (asked, brought) = (o.unsure.clone(), o.filled.len())
-        if how is .Stalled | .Bad | .Filed { if gather(mut o, told, now)?.2 { return } }
+        // A completed music job was already handled in full. Only video can gain a useful file after settlement.
+        if o.music.is_none() && (how is .Stalled | .Bad | .Filed) { if gather(mut o, told, now)?.2 { return } }
         // Once everything is here nobody is asked any more. That the file goes is still said.
         if o.unsure.is_empty() && o.filled.len() == brought { o.unsure = move asked }
         // What is left in a place that was this download's alone is ours to throw away.
@@ -581,6 +597,6 @@ priv fn let_go(mut o: Download, how: End, told: str, seen: bool, now: u64) -> ()
     }
     if !o.is_adopted() { arrtery.Downloader.drop(told, .AfterUse)? }
     // What came in the end after all is not held against its post.
-    let all = !o.filled.is_empty() && o.units.all({ u => o.filled.contains(u) })
-    close(mut o, if all && how != .Cancelled { .Filed } else { how }, now)?
+    let all = o.brought() && o.units.all({ u => o.filled.contains(u) })
+    close(mut o, if all && !(how is .Cancelled | .Stopped) { .Filed } else { how }, now)?
 }

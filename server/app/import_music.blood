@@ -1,0 +1,120 @@
+/// Read Lidarr's two flat lists. Only the fields below can reach the review or collection.
+namespace app
+
+priv fn music_label(text: str, key: str) -> str {
+    let name = text.trim()
+    if name.is_empty() || !one_line(name) || name.len() > 500 || name.contains("://") || (!key.is_empty() && name.contains(key)) { "" } else { name }
+}
+priv fn music_type(v: std.json.Value) -> str {
+    let secondary = field_list(v, "secondaryTypes")
+    for t in secondary {
+        let kind = std.text.lower(t.as_str() ?? "")
+        if kind is "live" | "remix" { return if kind == "live" { "Live" } else { "Remix" } }
+    }
+    if !secondary.is_empty() { return "Other" }
+    match std.text.lower(field_text(v, "albumType")) {
+        "album" => "Album"
+        "ep" => "EP"
+        "single" => "Single"
+        _ => "Other"
+    }
+}
+pub fn Imported.read_music(mut out: Imported, artists: Vec<std.json.Value>, albums: Vec<std.json.Value>, key: str, now: u64) fails { ApiError } {
+    if artists.len() > 20_000 || albums.len() > 250_000 { fail bad("address", "This music library is too large to import in one pass.") }
+    let index: Map<u64,u64> = Map.new()
+    let known: Map<str,bool> = Map.new()
+    let today = store.music_day(now)
+    for v in artists {
+        let id = field_n(v, "id")
+        let name = music_label(field_text(v, "artistName"), key)
+        let mbid = arrtery.music_id(field_text(v, "foreignArtistId")) ?? (arrtery.music_id(field_text(v, "mbId")) ?? "")
+        let path = field_text(v, "path")
+        let root = field_text(v, "rootFolderPath")
+        if root == "" {
+            let roots = out.preview.roots.filter({ r => path.starts_with("$r/") || path.starts_with("$r\\") })
+            if roots.len() == 1 { root = roots[0].clone() }
+        }
+        if id == 0 || index.contains(id) { fail bad("address", "Artist identifiers are missing or repeated. Read the library again.") }
+        if name == "" || mbid == "" || known.contains(mbid) || !out.preview.roots.contains(root) {
+            out.skip("artist", if !out.preview.roots.contains(root) { "Unknown music folder" } else { "Missing or duplicate artist identity" }, "Artist #$id")
+            continue
+        }
+        index.insert(id, out.music.len())
+        known.insert(mbid.clone(), true)
+        let monitored = field_on(v, "monitored")
+        let future = monitored && (field_text(v, "monitorNewItems") is "new" | "all")
+        let detail = music_label(field_text(v, "disambiguation"), key)
+        out.music.push(store.ImportArtist { source_id: id, artist: arrtery.Artist { mbid, name: name.clone(), detail } })
+        out.preview.titles.push(ImportSummary { id, name, root, monitored, future })
+    }
+    let records: Map<str,bool> = Map.new()
+    for v in albums {
+        let .Some(i) = index.get_cloned(field_n(v, "artistId")) else { continue }
+        let mbid = arrtery.music_id(field_text(v, "foreignAlbumId")) ?? ""
+        let title = music_label(field_text(v, "title"), key)
+        if mbid == "" || title == "" || records.contains(mbid) {
+            out.skip("album", "Missing or duplicate album identity", "Album #${field_n(v, "id")}")
+            continue
+        }
+        records.insert(mbid.clone(), true)
+        let released = arrtery.music_date(field_text(v, "releaseDate"))
+        let stats = v.get_view("statistics")
+        let reported = if stats is .Some(x) { field_n(x, "trackFileCount") } else { 0 }
+        let expected = if stats is .Some(x) { field_n(x, "totalTrackCount") } else { 0 }
+        if reported > 100_000 || expected > 100_000 { fail bad("address", "An album has an invalid track count.") }
+        // An absent file count is not evidence that an album is missing.
+        let monitored = field_on(v, "monitored") && stats is .Some(x) && x.get_view("trackFileCount") is .Some(n) && n.as_u64().is_some()
+        let album = arrtery.Album { mbid, title, released: released.clone(), kind: music_type(v) }
+        let single = std.text.lower(field_text(v, "albumType")) == "single"
+        out.music[i].albums.push(store.ImportAlbum { source_id: field_n(v, "id"), album, reported, expected, monitored, single })
+        if reported > 0 { out.preview.titles[i].present += 1 }
+        else if !monitored || released.len() != 10 { out.preview.titles[i].unknown += 1 }
+        else if released > today { out.preview.titles[i].upcoming += 1 }
+        else { out.preview.titles[i].missing += 1 }
+    }
+}
+
+priv fn check_music_import(c: ImportChoice) needs { native.Db } fails { native.DbError, ApiError } {
+    let s = store.music_settings()?
+    if !s.enabled { fail bad("app", "Enable music tracking before importing from Lidarr.") }
+    if c.root != "" && c.local != s.path { fail bad("local", "Choose the matching music folder first.") }
+    if c.naming || c.quality || c.history == .Some(true) || !c.blocks.is_empty() || !c.notifications.is_empty() || c.retention_days.is_some() || !c.relaxed.is_empty() {
+        fail bad("choices", "Choose artist tracking, albums and downloaders for Lidarr.")
+    }
+}
+priv fn music_from(slot: ImportSlot, choice: ImportChoice) -> Vec<store.ImportArtist> fails { ApiError } {
+    if choice.root == "" { return [] }
+    if !slot.data.preview.roots.contains(choice.root) { fail bad("root", "Choose the original music folder.") }
+    let out: Vec<store.ImportArtist> = []
+    for i in 0..slot.data.music.len() {
+        let row = slot.data.preview.titles.get_view(i) ?? continue
+        if row.root != choice.root { continue }
+        let on = choice.tracking && row.monitored && !choice.paused.contains(row.id)
+        out.push(store.ImportArtist {
+            follow: on && choice.upcoming && row.future && !choice.stop_future.contains(row.id)
+            upcoming: on && choice.upcoming
+            missing: on && choice.missing.contains(row.id)
+            ..slot.data.music[i].clone()
+        })
+    }
+    out
+}
+
+/// After setup a music library can still be connected. It cannot change settings or connections.
+priv fn check_music_only(slot: ImportSlot, count: u64, choice: ImportChoice, links: bool) fails { ApiError } {
+    if count != 1 || slot.app != "lidarr" || slot.data.preview.state != "ready" || choice.root == "" || links {
+        fail bad("choices", "After setup, choose one Lidarr library and leave out downloaders.")
+    }
+}
+priv fn apply_music_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs { native.Db, Imports, Now, DryRun, ChangeFeed, TaskSignals } fails { native.DbError, ApiError } {
+    if !DryRun.only() { fail bad("dry_run", "Turn on Dry run before importing.") }
+    let choice = choices.get_view(0) ?? { fail bad("choices", "Choose a Lidarr library.") }
+    let slot = preview_of(choice.ticket, session)?
+    check_music_only(slot, choices.len(), choice, !choice.links.is_empty())?
+    check_music_import(choice)?
+    let skipped = store.import_music_only(choice.local, music_from(slot, choice)?, Now.seconds(), DryRun.fixed())? ?? { fail bad("choices", "Music settings or Dry run changed. Review the library again.") }
+    Imports.discard(choice.ticket, session)
+    TaskSignals.wake("music")
+    ChangeFeed.changed(["music"])
+    answer(ImportPreview { state: "applied", conflicts: skipped.len(), conflict_details: skipped })
+}

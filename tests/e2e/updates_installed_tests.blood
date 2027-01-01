@@ -1,6 +1,12 @@
 /// Updating an installed copy against mock downloads.
 namespace tests
 
+// The test release adds exactly one step to the schema frozen in the repository.
+priv fn current_schema() -> i64 needs { Effects } {
+    names_in("${root()}/server/store/released").filter({ name => name.ends_with(".sql") }).len().to_i64()
+}
+priv fn next_schema() -> i64 needs { Effects } { current_schema() + 1 }
+
 priv fn installed_copy(page: str = "page") needs { Effects } {
     start_mock([])
     prepare_install(page)
@@ -27,7 +33,7 @@ priv fn unchanged_install() needs { Effects } {
     assert running_version() == our_version()
     assert update_status().is_null("progress")
     only_release(our_version())
-    assert db_number(sql"PRAGMA user_version") == 1
+    assert db_number(sql"PRAGMA user_version") == current_schema()
 }
 priv fn update_failure() -> Json needs { Effects } { patiently { => update_status().at("failed") } }
 priv fn failed_update(words: [str]) needs { Effects } {
@@ -52,7 +58,7 @@ test "an update replaces the program in place and keeps the household" { provide
     assert Server.pid() == pid && Server.alive()
     assert get("/api/languages").rows("subtitles", "") == ["nl"]
     assert db_texts(sql"SELECT said FROM next_release ORDER BY id") == ["counted to 1500000", "the owner is rowan"]
-    assert db_number(sql"PRAGMA user_version") == 2
+    assert db_number(sql"PRAGMA user_version") == next_schema()
     proven()
     only_release(next_version())
     assert call(Server.port(), Ask { path: "/" }).text().contains("arrtery ${next_version()}")
@@ -63,7 +69,7 @@ test "an update replaces the program in place and keeps the household" { provide
         let _ = expect_success(program(["node", "-e", "const mask=require('node:fs').readFileSync('/proc/$pid/status','utf8').match(/^SigIgn:\\s+([0-9a-f]+)/m)[1]; if(BigInt('0x'+mask)&(1n<<14n))process.exit(1)"], []))
     }
     let kept = before_update()
-    assert kept.len() == 1 && db_number_in(kept[0], sql"PRAGMA user_version") == 1
+    assert kept.len() == 1 && db_number_in(kept[0], sql"PRAGMA user_version") == current_schema()
     Server.restart_gently()
     assert running_version() == next_version()
     assert_no_strangers()
@@ -160,7 +166,7 @@ test "an update that cannot make its backup leaves the program running" { provid
     let trouble = expect_eventually("the backup failure", 60) { => update_failure() }
     assert trouble.text("said").contains("backups")
     assert Server.pid() == pid && running_version() == our_version()
-    assert db_number(sql"PRAGMA user_version") == 1
+    assert db_number(sql"PRAGMA user_version") == current_schema()
     check_link(our_version())
     assert !news_with("Update to ${next_version()} failed").is_empty()
     remove(backups)
@@ -176,7 +182,7 @@ test "a failed update recovers when the new program keeps stopping unexpectedly"
     for _ in 0..3 { Server.restart() }
     assert running_version() == our_version()
     assert update_status().text("failed/said").contains("stopped unexpectedly")
-    assert db_number(sql"PRAGMA user_version") == 1
+    assert db_number(sql"PRAGMA user_version") == current_schema()
     check_link(our_version())
     assert get("/api/owner").text("name") == "rowan"
 } }
@@ -232,7 +238,7 @@ test "an update keeps Dry run on" { provide { TestEnv.Set } {
 priv fn consistent_version() -> str needs { Effects } {
     let v = running_version()
     assert v == our_version() || v == next_version()
-    assert db_number(sql"PRAGMA user_version") == (if v == our_version() { 1 } else { 2 })
+    assert db_number(sql"PRAGMA user_version") == (if v == our_version() { current_schema() } else { next_schema() })
     assert db_texts(sql"PRAGMA quick_check") == ["ok"]
     assert get("/api/owner").text("name") == "rowan"
     check_link(v)
@@ -265,7 +271,7 @@ priv fn reset_install_fixture(program: str) needs { Effects } {
         link_to("${release_dir(our_version())}/arrtery", install_link())
     }
     if exists(release_dir(next_version())) { remove(release_dir(next_version())) }
-    if db_number(sql"PRAGMA user_version") == 2 {
+    if db_number(sql"PRAGMA user_version") == next_schema() {
         let backups = before_update()
         clear_test_db()
         copy(last_of(backups), database())
@@ -332,7 +338,7 @@ test "a new release upgrades the database and an older program leaves it alone" 
     let _ = post("/api/keys", "{name: Script}")
     let _ = Server.stop()
     let original = db_content(database())
-    assert db_number(sql"PRAGMA user_version") == 1
+    assert db_number(sql"PRAGMA user_version") == current_schema()
     use_next()
     assert cli(["check"], 0).contains("Database from version ${our_version()}. It is upgraded when arrtery starts.")
     assert cli(["owner", "reset", "--preview", "--out", "${folder()}/new"], 1).contains("Start arrtery once to upgrade it.")
@@ -345,7 +351,7 @@ test "a new release upgrades the database and an older program leaves it alone" 
     let kept = before_update()
     assert kept.len() == 1 && db_content(kept[0]) == original
     let changed = db_content(database())
-    assert db_number(sql"PRAGMA user_version") == 2
+    assert db_number(sql"PRAGMA user_version") == next_schema()
     use_current()
     let no = why_it_does_not_start([])
     for said in [no.clone(), cli(["check"], 1), cli(["owner", "reset", "--preview", "--out", "${folder()}/new"], 1)] {
@@ -367,8 +373,8 @@ test "a restore upgrades a release backup without changing the backup" { provide
     clear_test_db()
     use_next()
     let _ = approved_local(["restore", first.clone(), "--home", home()], 0)
-    assert db_number_in(first, sql"PRAGMA user_version") == 1
-    assert db_number(sql"PRAGMA user_version") == 2
+    assert db_number_in(first, sql"PRAGMA user_version") == current_schema()
+    assert db_number(sql"PRAGMA user_version") == next_schema()
     Server.start()
     assert running_version() == next_version()
     let _ = post("/api/session", OWNER)
@@ -402,7 +408,7 @@ test "power loss during a database upgrade leaves a whole database" { provide { 
         if i == 0 {
             let _ = expect_eventually_every(10, "the backup before the upgrade", 20) { => before_update().any({ path => path.ends_with(".db") }) }
         } else if i == 25 {
-            let _ = expect_eventually_every(10, "the upgrade to commit", 20) { => db_number(sql"PRAGMA user_version") == 2 }
+            let _ = expect_eventually_every(10, "the upgrade to commit", 20) { => db_number(sql"PRAGMA user_version") == next_schema() }
         } else {
             rest((elapsed * (2 * i - 1) / 32).to_i64())
         }
@@ -411,8 +417,8 @@ test "power loss during a database upgrade leaves a whole database" { provide { 
         assert db_texts(sql"PRAGMA quick_check") == ["ok"]
         let n = db_number(sql"PRAGMA user_version")
         if !seen.contains(n) { seen.push(n) }
-        if n == 1 { assert db_content(database()) == whole } else { assert !cli(["check"], 0).contains("ERROR") }
+        if n == current_schema() { assert db_content(database()) == whole } else { assert !cli(["check"], 0).contains("ERROR") }
     }
     seen.sort()
-    assert seen == [1, 2]
+    assert seen == [current_schema(), next_schema()]
 } }
