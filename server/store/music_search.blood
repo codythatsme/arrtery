@@ -7,6 +7,7 @@ namespace store
     pub released: str
     pub tries: u64
     pub song: bool
+    pub single: bool
     pub detail: str
     pub album: str
     pub album_artist: str
@@ -54,12 +55,12 @@ priv fn available(m: core.MusicId, now: u64, resume: bool = false) -> sql.Query 
 }
 priv fn album_columns() -> sql.Query {
     sql"b.id AS id, a.name AS artist, b.title AS title, b.released AS released, b.tries AS tries,
-        0 AS song, '' AS detail, '' AS album, '' AS album_artist, '' AS album_released, b.due AS due"
+        0 AS song, b.kind = 'Single' AS single, '' AS detail, '' AS album, '' AS album_artist, '' AS album_released, b.due AS due"
 }
 
 pub fn music_due(now: u64) -> Option<MusicSearch> needs { native.Db } fails { native.DbError } {
     native.first<MusicSearch>(sql"SELECT ${album_columns()} ${albums_ready(now)}
-        UNION ALL SELECT s.id, a.name, s.title, s.released, s.tries, 1, s.detail, coalesce(b.title,''), coalesce((SELECT name FROM music_artist WHERE id = b.artist), a.name), coalesce(b.released,''), s.due
+        UNION ALL SELECT s.id, a.name, s.title, s.released, s.tries, 1, b.kind IS 'Single', s.detail, coalesce(b.title,''), coalesce((SELECT name FROM music_artist WHERE id = b.artist), a.name), coalesce(b.released,''), s.due
         ${songs_ready(now)} ORDER BY due, song, released DESC, id LIMIT 1")?
 }
 pub fn still_seeking(b: MusicSearch, now: u64) -> bool needs { native.Db } fails { native.DbError } {

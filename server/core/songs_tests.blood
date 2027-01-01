@@ -6,6 +6,10 @@ test "song comparisons keep versions apart and understand numbered tracks and ar
     }
     assert track_words("01. High Street (Live).flac", "Summer Parade") == "high street live"
     assert track_words("High Street - DJ Remix.flac", "Summer Parade") != "high street"
+    for dir in ["Live at the Pier", "Remixes"] {
+        let file = "Summer Parade/Red Umbrellas (2020)/$dir/CD 2/01 - High Street.flac"
+        assert track_words(file, "Summer Parade") == "" && track_words(track_name(file), "Summer Parade") == ""
+    }
     assert track_words("1979.flac", "Artist") == "1979"
     for file in ["99 Lights.flac", "Summer Parade - 99 Lights.mp3", "02 - 99 Lights.flac", "02 99 Lights.flac", "Summer Parade - 10. 99 Lights.ogg"] {
         assert track_words(file, "Summer Parade") == "99 lights"
@@ -20,6 +24,8 @@ test "song comparisons keep versions apart and understand numbered tracks and ar
 test "single searches reject other versions, artists, editions and non-audio posts" {
     let o = arrtery.Offer { key: "", kind: "", title: "Summer Parade - High Street (Single) 2020 MP3 320" }
     assert song_score("Summer Parade", "High Street", "2020", o) == 2
+    assert song_score("Summer Parade", "High Street", "2020", o, true) == 2
+    assert song_score("Summer Parade", "High Street", "2020", arrtery.Offer { title: "Summer Parade - High Street [FLAC]", ..o.clone() }, true) == 0
     assert song_score("Summer Parade", "High Street", "2020", arrtery.Offer { title: "Summer Parade - High Street [FLAC]", ..o.clone() }) == 3
     for title in ["Summer Parade - High Street (Live) FLAC", "Summer Parade - High Street Remix MP3", "Summer Parade - High Street Album FLAC", "Slow Circuits - High Street FLAC", "Summer Parade - High Street 2021 FLAC", "Summer Parade High Street Karaoke FLAC", "Summer Parade High Street.mp4"] {
         assert song_score("Summer Parade", "High Street", "2020", arrtery.Offer { title: title.clone(), ..o.clone() }) == 0

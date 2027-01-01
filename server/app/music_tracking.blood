@@ -7,6 +7,7 @@ priv bundle MusicTracking = { native.Db, native.Disk, core.Sources, core.Downloa
 priv fn track_music(development: bool) needs { MusicTracking } {
     let initial = true
     let scan_after: u64 = 0
+    let waiting: Option<MusicWait> = .None
     while TaskSignals.open() {
         let wait: u64 = 60_000
         try {
@@ -39,8 +40,8 @@ priv fn track_music(development: bool) needs { MusicTracking } {
                     wait = 1_200
                 }
                 if ready && TaskSignals.open() && store.music_due(now)? is .Some(b) {
-                    if search_music(b, now)? { wait = std.num.min(wait, 5_000) }
-                }
+                    if search_music(b, now, mut waiting)? { wait = std.num.min(wait, 5_000) }
+                } else { waiting = .None }
             }
         } catch {
             native.DbError { said, .. } | arrtery.Problem { said, .. } | ApiError { said, .. } => log_error("Music tracking failed: $said")
@@ -83,6 +84,8 @@ priv fn MusicPass.query(p: MusicPass) -> arrtery.Query {
 }
 
 priv struct MusicOffer { priv source: core.ConnectionId, priv downloader: core.ConnectionId, priv offer: arrtery.Offer, priv score: u64 }
+/// With a small allowance the single search, album search and grab can fall in different windows.
+priv struct MusicWait { priv target: core.MusicId, priv pass: u64, priv offer: Option<MusicOffer> = .None }
 priv fn check_music_disk(s: store.MusicSettings) -> Option<core.Space> needs { native.Db, native.Disk, DryRun, std.sys.Fs } fails { native.DbError } {
     let g = look_at(s.path, "music")
     if !g.there || s.mark != g.mark || (!DryRun.only() && (!g.writable || s.mark == "")) {
@@ -97,7 +100,7 @@ priv fn check_music_disk(s: store.MusicSettings) -> Option<core.Space> needs { n
 priv fn retry_music(tries: u64, answered: bool) -> u64 {
     if !answered { 900 } else if tries == 0 { 3_600 } else if tries < 4 { 21_600 } else { 86_400 }
 }
-priv fn search_music(b: store.MusicSearch, now: u64) -> bool needs { MusicTracking } fails { native.DbError, arrtery.Problem } {
+priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Option<MusicWait>) -> bool needs { MusicTracking } fails { native.DbError, arrtery.Problem } {
     let all = store.connections()?
     let clients: Vec<core.DownloaderStatus> = []
     for d in downloader_statuses_of(all, DownloaderStates.all()) {
@@ -119,23 +122,35 @@ priv fn search_music(b: store.MusicSearch, now: u64) -> bool needs { MusicTracki
     let said = ""
     let only = DryRun.only()
     // Try singles across all sites before spending an album grab. Re-read allowances between passes.
-    let passes: Vec<MusicPass> = [MusicPass { artist: b.artist.clone(), title: name.clone(), released: b.released.clone(), single: b.song }]
+    let passes: Vec<MusicPass> = [MusicPass { artist: b.artist.clone(), title: name.clone(), released: b.released.clone(), single: b.song || b.single }]
     if b.song && b.album != "" && b.album_released <= store.music_day(now) {
-        passes.push(MusicPass { artist: b.album_artist.clone(), title: b.album.clone(), released: b.album_released.clone(), single: false })
+        passes.push(MusicPass { artist: b.album_artist.clone(), title: b.album.clone(), released: b.album_released.clone(), single: b.single })
     }
-    for p in passes {
+    let start = if waiting is .Some(w) && w.target == b.target() && w.pass < passes.len() { w.pass } else { waiting = .None; 0 }
+    for pass in start..passes.len() {
+        let p = passes[pass]
         let query = p.query()
         let found: Vec<MusicOffer> = []
         let budgets = budgets_of(all, now)?
-        if !budgets.any({ site => site.left(.Whenever, now) > 0 }) { if !answered { return false } else { break } }
+        if budgets.is_empty() { waiting = .None; return false }
+        let retry: Option<MusicOffer> = if waiting is .Some(w) { w.offer.clone() } else { .None }
+        waiting = .None
+        let asked = false
         for site in budgets {
+            if retry is .Some(f) && f.source == site.source {
+                if site.left(.Soon, now) > 0 { found.push(f.clone()) }
+                continue
+            }
+            let only_one = site.per_day == 1 || site.hour.limit == 1 || site.day.limit == 1
+            let left = site.left(if only_one { .Soon } else { .Whenever }, now)
             let after = ""
-            for _ in 0..std.num.min(site.left(.Whenever, now), 2) {
+            for _ in 0..std.num.min(left, 2) {
                 if !TaskSignals.open() || DryRun.only() != only || !store.still_seeking(b, now)? { return false }
+                asked = true
                 let page = core.Sources.find(site.source, query, after) ?? break
                 answered = true
                 for o in page.offers {
-                    let score = if p.single { core.song_score(p.artist, p.title, p.released, o) } else { core.album_score(p.artist, p.title, p.released, o) }
+                    let score = if p.single { core.song_score(p.artist, p.title, p.released, o, !b.song) } else { core.album_score(p.artist, p.title, p.released, o) }
                     if score == 0 { continue }
                     if !clients.any({ d => d.accepts.contains(o.kind) }) {
                         incompatible = true
@@ -154,6 +169,10 @@ priv fn search_music(b: store.MusicSearch, now: u64) -> bool needs { MusicTracki
                 if page.more == "" || found.any({ f => f.source == site.source }) { break }
                 after = page.more.clone()
             }
+        }
+        if !asked && found.is_empty() {
+            waiting = .Some(MusicWait { target: b.target(), pass, offer: retry })
+            return false
         }
         found.sort_by { (a: MusicOffer, b: MusicOffer) -> Ordering => b.score.cmp(a.score) }
         said = if !answered { "Waiting for an indexer" } else if ruled_out { "No other matching release yet" }
@@ -189,7 +208,13 @@ priv fn search_music(b: store.MusicSearch, now: u64) -> bool needs { MusicTracki
                     }
                     continue
                 }
-                arrtery.Problem { .. } => continue
+                arrtery.Problem { until, .. } => {
+                    if until > now {
+                        waiting = .Some(MusicWait { target: b.target(), pass, offer: .Some(f.clone()) })
+                        return false
+                    }
+                    continue
+                }
             }
             let bytes = if payload.bytes > 0 { payload.bytes } else { o.bytes }
             if bytes > 12_000_000_000 || DryRun.only() || store.music_settings()? != s || read_mark(s.path) != s.mark { continue }

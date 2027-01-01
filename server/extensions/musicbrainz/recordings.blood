@@ -54,7 +54,11 @@ priv fn recording(n: std.json.DocNode) -> Option<arrtery.Recording> {
     }
     if groups.is_empty() { return .Some(arrtery.Recording { artist, song: song_of(n)? }) }
     groups.sort_by({ (a: Appearance, b: Appearance) -> Ordering => by_release(a, b) })
-    let song = song_of(n, groups[0].album.kind)?
+    // A compilation makes a good destination, but says nothing about the performance.
+    let kind = ""
+    if !groups.any({ g => g.album.kind is "Album" | "EP" | "Single" }) &&
+        groups.find({ g => g.album.kind is "Live" | "Remix" }) is .Some(v) { kind = v.album.kind.clone() }
+    let song = song_of(n, kind)?
     if groups[0].single { return .Some(arrtery.Recording { artist, song }) }
     let album_artist = album_credit(groups[0].artist, artist)
     .Some(arrtery.Recording { artist, song, album: .Some(groups[0].album.clone()), album_artist })

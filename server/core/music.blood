@@ -42,10 +42,14 @@ pub fn music_in(path: str) -> Option<(arrtery.Artist, arrtery.Album)> {
         }
     }
     if title == "" || name == "" { return .None }
-    let words = plain_words(title)
-    let kind = if words == "live" || words.starts_with("live at ") || words.starts_with("live in ") || words.ends_with(" live") { "Live" }
-        else if words.ends_with(" remixes") || words.ends_with(" remix") || words == "remixes" { "Remix" } else { "Album" }
+    let kind = music_kind(title)
     .Some((arrtery.Artist { mbid: "", name }, arrtery.Album { mbid: "", title, released, kind }))
+}
+
+priv fn music_kind(dir: str) -> str {
+    let words = plain_words(dir)
+    if words == "live" || words.starts_with("live at ") || words.starts_with("live in ") || words.ends_with(" live") { "Live" }
+    else if words.ends_with(" remixes") || words.ends_with(" remix") || words is "remix" | "remixes" { "Remix" } else { "Album" }
 }
 
 /// Use only safe path components. Different discs can have tracks with identical names.
@@ -55,7 +59,10 @@ pub fn track_name(path: str) -> str {
     for prefix in ["cd", "disc", "disk"] {
         if !dir.starts_with(prefix) { continue }
         let number = dir[prefix.len()..].trim()
-        if number.len() <= 3 && (std.num.parse_u64(number) ?? 0) > 0 { return "Disc $number/$filename" }
+        if number.len() <= 3 && (std.num.parse_u64(number) ?? 0) > 0 { filename = "Disc $number/$filename" }
+    }
+    for parent in folder_of(path).split("/") {
+        if music_kind(parent) != "Album" { return "${safe_name(parent)}/$filename" }
     }
     filename
 }
@@ -65,10 +72,10 @@ pub fn track_name(path: str) -> str {
 pub fn album_score(artist: str, album: str, date: str, offer: arrtery.Offer) -> u64 {
     audio_score(artist, album, date, offer, false)
 }
-pub fn song_score(artist: str, title: str, date: str, offer: arrtery.Offer) -> u64 {
-    audio_score(artist, title, date, offer, true)
+pub fn song_score(artist: str, title: str, date: str, offer: arrtery.Offer, whole_single: bool = false) -> u64 {
+    audio_score(artist, title, date, offer, true, whole_single)
 }
-priv fn audio_score(artist: str, album: str, date: str, offer: arrtery.Offer, song: bool) -> u64 {
+priv fn audio_score(artist: str, album: str, date: str, offer: arrtery.Offer, song: bool, whole_single: bool = false) -> u64 {
     if offer.copies == .Some(0) || offer.bytes > 12_000_000_000 || offer.title.len() > 1_024 { return 0 }
     let a = plain_words(artist)
     let b = plain_words(album)
@@ -81,6 +88,7 @@ priv fn audio_score(artist: str, album: str, date: str, offer: arrtery.Offer, so
     let tags = std.text.split_whitespace(rest[b.len()..])
     let score: u64 = 0
     let dated = false
+    let labelled = false
     for i in 0..tags.len() {
         let word = tags[i]
         if word == year {
@@ -91,7 +99,7 @@ priv fn audio_score(artist: str, album: str, date: str, offer: arrtery.Offer, so
             score = if word == "lossless" || arrtery.lossless_extension(word) { 3 } else { 1 }
             continue
         }
-        if song && word is "single" | "track" { continue }
+        if song && word is "single" | "track" { labelled = true; continue }
         if song && word is "ep" | "album" | "2cd" | "3cd" | "4cd" | "deluxe" | "remaster" | "remastered" { return 0 }
         match word {
             "web" | "dl" | "webrip" | "cd" | "2cd" | "3cd" | "4cd" | "cdrip" | "vinyl" | "lp" | "ep" | "album" |
@@ -102,5 +110,6 @@ priv fn audio_score(artist: str, album: str, date: str, offer: arrtery.Offer, so
             _ => if score == 0 || i + 1 < tags.len() || std.text.skip_bytes(word, 0, { c => std.text.is_ascii_digit(c) }) == word.len() || !std.text.lower(offer.title.trim()).ends_with("-$word") { return 0 }
         }
     }
-    if score == 0 { 0 } else if dated { score + 1 } else { score }
+    // An imported single takes every track. Don't accept an unlabelled album with the same title.
+    if score == 0 || (whole_single && !labelled) { 0 } else if dated { score + 1 } else { score }
 }
