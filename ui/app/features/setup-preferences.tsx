@@ -67,9 +67,7 @@ export function SetupQuality({
         choices={data.choices}
       />
       <QualityPicker label="TV episode" value={tv} onChange={(tv) => change({ tv })} choices={data.choices} />
-      <Disclosure title="Exclude releases" value={Object.values(exclude).filter(Boolean).length || undefined}>
-        <Exclusions exclude={exclude} onChange={(exclude) => change({ exclude })} />
-      </Disclosure>
+      <Exclusions exclude={exclude} onChange={(exclude) => change({ exclude })} />
       {held > 0 && (
         <ChoiceBox
           label={'Permanently resume ' + held + ' titles paused for custom format scores'}

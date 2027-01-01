@@ -7,22 +7,27 @@ priv fn last_backup() -> i64 needs { Effects } {
     if last is .Null { 0 } else { last.num("") }
 }
 
-test "nobody is asked for a newer one before the owner wants it" { provide { TestEnv.Set } {
+test "daily update checks are on by default and stay off across restarts when disabled" { provide { TestEnv.Set } {
     arrtery()
     let _ = mock_set("releases", "{version: '99.0.0'}")
     owner()
-    assert updates().show("tell | newest | looked") == "false | null | null"
+    assert updates().is("tell")
+    let _ = expect_eventually("the first update check", 20) { => updates().is("newest") }
+    assert put("/api/updates", "{tell: false}").show("tell | newest | looked") == "false | null | null"
+    Server.restart()
+    assert !updates().is("tell")
+    let last = last_backup()
     advance_clock("3d")
-    // The same loop makes the backups, so it came by.
-    let _ = expect_eventually("a backup", 20) { => last_backup() > 0 }
-    assert listed(each_shown(asked("github", ""), "path")) == "[]"
+    let _ = expect_eventually("another backup", 20) { => last_backup() > last }
+    assert asked("github", "").len() == 1
+    assert put("/api/updates", "{tell: true}").is("tell")
+    let _ = expect_eventually("checks to resume", 20) { => updates().is("newest") }
 } }
 
 test "a newer one is looked for once a day and only what is newer is told" { provide { TestEnv.Set } {
     arrtery()
-    owner()
     let _ = mock_set("releases", "{version: '99.1.0', kind: prerelease}")
-    assert put("/api/updates", "{tell: true}").is("tell")
+    owner()
     let _ = expect_eventually("it to be looked for", 20) { => updates().is("looked") }
     assert updates().is_null("newest")
     let _ = mock_set("releases", "{version: '99.0.0'}")
@@ -43,9 +48,8 @@ test "a newer one is looked for once a day and only what is newer is told" { pro
 
 test "when github does not answer nothing is lost and it tries again" { provide { TestEnv.Set } {
     arrtery()
-    owner()
     trouble("github", "how: error")
-    let _ = put("/api/updates", "{tell: true}")
+    owner()
     let problem = expect_eventually("it to say so", 20) { => updates().at("problem") }
     assert problem.text("said").contains("GitHub")
     // It is nobody's trouble but GitHub's, so nothing calls for the owner.

@@ -270,6 +270,16 @@ export function FoldersForm() {
   const q = useRead('folders')
   return <Data query={q}>{(d) => <Paths d={d} />}</Data>
 }
+const libraries = [
+  ['films', 'Films'],
+  ['tv', 'TV shows'],
+] as const
+const formats = [
+  ['full_disc', 'Full discs'],
+  ['remux', 'Remuxes'],
+  ['three_d', '3D releases'],
+] as const
+
 export function Exclusions({
   exclude,
   onChange,
@@ -277,24 +287,30 @@ export function Exclusions({
   exclude: Quality['exclude']
   onChange: (exclude: Quality['exclude']) => void
 }) {
+  const selected = Object.values(exclude).flatMap(Object.values).filter(Boolean).length
   return (
-    <>
-      {(
-        [
-          ['full_disc', 'Full discs'],
-          ['remux', 'All remuxes'],
-          ['tv_1080p_remux', '1080p TV remuxes without an imported profile'],
-          ['three_d', '3D releases'],
-        ] as const
-      ).map(([k, label]) => (
-        <Toggle
-          key={k}
-          label={label}
-          checked={exclude[k]}
-          onChange={(v) => onChange({ ...exclude, [k]: v })}
-        />
-      ))}
-    </>
+    <Disclosure title="Exclude releases" value={selected ? selected + ' selected' : 'None'}>
+      <Muted>
+        Skip these formats for automatic downloads, even when a quality profile allows them. Files in your
+        library stay in place.
+      </Muted>
+      <Grid>
+        {libraries.map(([kind, title]) => (
+          <Section key={kind} title={title} label={title}>
+            <Stack>
+              {formats.map(([key, label]) => (
+                <Toggle
+                  key={key}
+                  label={label}
+                  checked={exclude[kind][key]}
+                  onChange={(value) => onChange({ ...exclude, [kind]: { ...exclude[kind], [key]: value } })}
+                />
+              ))}
+            </Stack>
+          </Section>
+        ))}
+      </Grid>
+    </Disclosure>
   )
 }
 
@@ -321,12 +337,7 @@ function QualityFields({ d }: { d: Quality }) {
     >
       <QualityPicker label="Film" value={films} onChange={(films) => change({ films })} choices={d.choices} />
       <QualityPicker label="TV episode" value={tv} onChange={(tv) => change({ tv })} choices={d.choices} />
-      <Disclosure
-        title="Exclude releases"
-        value={Object.values(exclude).filter(Boolean).length + ' selected'}
-      >
-        <Exclusions exclude={exclude} onChange={(exclude) => change({ exclude })} />
-      </Disclosure>
+      <Exclusions exclude={exclude} onChange={(exclude) => change({ exclude })} />
       {held > 0 && (
         <ChoiceBox
           label={'Permanently resume ' + held + ' titles paused for custom format scores'}
@@ -342,6 +353,17 @@ export function QualityForm() {
   const q = useRead('quality')
   return <Data query={q}>{(d) => <QualityFields d={d} />}</Data>
 }
+function SubtitleScope({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <Toggle
+      label="Skip existing videos in automatic subtitle searches"
+      hint="Searches start with videos added after you turn this on. You can still search manually for any video."
+      checked={checked}
+      onChange={onChange}
+    />
+  )
+}
+
 export function CaptionOptions({ value, onChange }: { value: Languages; onChange: (v: Languages) => void }) {
   return (
     <>
@@ -360,11 +382,7 @@ export function CaptionOptions({ value, onChange }: { value: Languages; onChange
         checked={value.foreign}
         onChange={(foreign) => onChange({ ...value, foreign })}
       />
-      <Toggle
-        label="Only fetch subtitles for new videos"
-        checked={value.only_new}
-        onChange={(only_new) => onChange({ ...value, only_new })}
-      />
+      <SubtitleScope checked={value.only_new} onChange={(only_new) => onChange({ ...value, only_new })} />
     </>
   )
 }
@@ -380,7 +398,7 @@ function LanguageFields({ d }: { d: Languages }) {
   const outlook = useRead(
     'languages/outlook',
     { subtitles: codes.join(','), foreign: value.foreign },
-    !!codes.length,
+    !!codes.length && !value.only_new,
   )
   return (
     <Form
@@ -485,7 +503,7 @@ export function AddressForm({ d }: { d: Address }) {
       <Field
         label="Public address"
         placeholder={d.seen ?? 'Automatic'}
-        hint="Leave blank to use the address seen at sign-in."
+        hint="Leave blank to use the address arrtery detected at sign-in."
         value={value}
         onValue={(value) => change({ value })}
       />
@@ -553,7 +571,7 @@ export function DryRunForm({ d }: { d: DryRun }) {
       <Muted>Dry run saves requests without downloading or changing files.</Muted>
       {d.shut && <Notice>Read-only folders · {d.shut}</Notice>}
       {d.begins && <Notice>Turning off dry run starts {d.begins}</Notice>}
-      {d.subtitles && <Toggle label="Only fetch subtitles for new videos" checked={onlyNew} onChange={set} />}
+      {d.subtitles && <SubtitleScope checked={onlyNew} onChange={set} />}
       {d.fixed ? (
         <Notice>Dry run is locked by the server. Restart without the dry run option to change this.</Notice>
       ) : (

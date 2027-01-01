@@ -262,7 +262,14 @@ export type ParametersByEndpoint = {
   'music/tracks': { mbid: string }
   'languages/outlook': { subtitles: string; foreign: boolean }
   browse: { path: string }
-  titles: { tag?: number; words?: string; kind?: string; sort?: string; status?: string; after?: string }
+  titles: {
+    tag?: number
+    page?: number
+    words?: string
+    kind?: string
+    sort?: string
+    status?: string
+  }
   find: { words: string; kind?: string }
   'find/:kind/:key': { kind: string; key: string }
   'units/:id/subtitles': { id: number; language?: string; foreign?: boolean }

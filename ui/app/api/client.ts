@@ -206,8 +206,9 @@ export function usePages<K extends 'titles' | 'news' | 'plays' | 'blocklist'>(
   return useInfiniteQuery({
     enabled,
     queryKey: [key, params, 'pages'],
-    queryFn: ({ signal, pageParam }) => get(key, { ...params, after: pageParam }, signal),
-    initialPageParam: null as string | null,
+    queryFn: ({ signal, pageParam }) =>
+      get(key, { ...params, [key === 'titles' ? 'page' : 'after']: pageParam }, signal),
+    initialPageParam: null as number | string | null,
     getNextPageParam: (page) => page.next,
   })
 }

@@ -241,7 +241,55 @@ priv fn drop_download(req: http.Request) -> http.Response needs { Asking, core.D
 // ---- copies to choose from
 
 @derive(std.Json) priv struct OffersSaid { priv unit: u64, priv looking: bool, priv at: Option<u64>, priv offers: Vec<OfferSaid>, priv problem: Option<ProblemSaid> }
-@derive(std.Json) priv struct OfferSaid { priv id: str, priv name: str, priv resolution: Option<str>, priv bytes: u64, priv posted: Option<u64>, priv source: str, priv way: Option<str>, priv verdict: str, priv said: str, priv block: Option<u64> }
+@derive(std.Json) priv struct OfferSaid { priv id: str, priv name: str, priv resolution: Option<str>, priv media: ReleaseMedia, priv bytes: u64, priv posted: Option<u64>, priv source: str, priv way: Option<str>, priv seeders: Option<u64>, priv verdict: str, priv said: str, priv block: Option<u64> }
+
+@derive(std.Json) priv struct ReleaseMedia {
+    priv format: str
+    priv video: str
+    priv audio: str
+    priv languages: Vec<str>
+    priv group: str
+    priv pack: bool
+}
+
+/// Only describe the public release label. A hidden name must not leak through its group or other metadata.
+priv fn release_media(label: str) -> ReleaseMedia {
+    let r = parse.read(label)
+    let format: Vec<str> = []
+    if r.origin is .Some(origin) {
+        format.push(match origin {
+            .Web => "WEB-DL", .WebRip => "WEBRip", .Disc => "Blu-ray", .Tv => "TV"
+            .Dvd => "DVD", .Cinema => "CAM", .Screener => "Screener"
+        })
+    }
+    if r.whole_disc { format.push("Full disc") }
+    if r.remux { format.push("Remux") }
+    if r.three_d { format.push("3D") }
+    let video: Vec<str> = []
+    if r.video is .Some(codec) {
+        video.push(match codec {
+            .H264 => "H.264", .H265 => "H.265", .Av1 => "AV1", .Vp9 => "VP9"
+            .Xvid => "Xvid", .Mpeg2 => "MPEG-2", .Vc1 => "VC-1"
+        })
+    }
+    if r.bits is .Some(bits) { video.push("$bits-bit") }
+    for hdr in r.bright {
+        video.push(match hdr { .Hdr => "HDR", .Hdr10Plus => "HDR10+", .DolbyVision => "Dolby Vision", .Hlg => "HLG" })
+    }
+    let audio: Vec<str> = []
+    for codec in r.sounds {
+        audio.push(match codec {
+            .Mp3 => "MP3", .Aac => "AAC", .Ac3 => "AC3", .Eac3 => "EAC3", .Dts => "DTS"
+            .DtsHd => "DTS-HD", .TrueHd => "TrueHD", .Opus => "Opus", .Flac => "FLAC", .Pcm => "PCM"
+        })
+    }
+    if !r.channels.is_empty() { audio.push(r.channels.clone()) }
+    if r.atmos { audio.push("Atmos") }
+    ReleaseMedia {
+        format: std.text.join(format, " "), video: std.text.join(video, " "), audio: std.text.join(audio, " ")
+        languages: r.languages.clone(), group: r.group.clone(), pack: r.says is .Seasons | .Everything
+    }
+}
 
 /// What was found this long ago is looked for again when somebody opens the page.
 priv const LOOK_AGAIN: u64 = 600
@@ -269,9 +317,6 @@ priv fn offers_seen(unit: core.UnitId, f: store.TitleRecord, l: OfferSearch, now
     let held = OfferCache.of(f.title.id.n, now).filter({ o => b.sources.contains(o.source) })
     let candidates = candidates_in(held, matcher_of(f)?).filter({ c => c.read.units.contains(unit) && !(c.read.sure is .No) })
     let (top, rest): (Vec<OfferSaid>, Vec<OfferSaid>) = ([], [])
-    // The same upload may be there twice. Which way it comes says something only where there are two.
-    let parts: Vec<str> = []
-    for c in all { if is_source(c) && !parts.contains(c.connection.part) { parts.push(c.connection.part.clone()) } }
     for v in core.decide(b, candidates) {
         let c = candidates[v.at]
         let print = core.offer_print(c.source, c.offer.key)
@@ -280,7 +325,13 @@ priv fn offers_seen(unit: core.UnitId, f: store.TitleRecord, l: OfferSearch, now
         let block = b.blocks.matching(c.source, c.offer)
         let word = if block.is_some() { "blocked" } else if coming { "coming" } else if here { "here" } else if v.good() { if rest.is_empty() { "best" } else { "fine" } } else if v.no.all({ n => n is .Waiting }) { "fine" } else { "no" }
         let said = if block is .Some(h) { h.reason.clone() } else if coming { "Already downloading" } else if here { "In library" } else { reasons(v) }
-        let x = OfferSaid { id: offer_id(c.source, c.offer.key), block: if block is .Some(h) { .Some(h.id) } else { .None }, name: core.release_label(c.offer.title, "Release name hidden"), resolution: if c.read.resolution is .Some(k) { .Some(resolution_said(.Some(k))) } else { .None }, bytes: c.offer.bytes, posted: if c.offer.posted > 0 { .Some(c.offer.posted) } else { .None }, source: name_in(a.names, c.source), way: if parts.len() > 1 { some_text(way_of(c.offer.kind)) } else { .None }, verdict: word, said }
+        let name = core.release_label(c.offer.title, "Release name hidden")
+        let x = OfferSaid {
+            id: offer_id(c.source, c.offer.key), block: if block is .Some(h) { .Some(h.id) } else { .None }
+            name: name.clone(), resolution: if c.read.resolution is .Some(k) { .Some(resolution_said(.Some(k))) } else { .None }
+            media: release_media(name), bytes: c.offer.bytes, posted: if c.offer.posted > 0 { .Some(c.offer.posted) } else { .None }
+            source: name_in(a.names, c.source), way: some_text(way_of(c.offer.kind)), seeders: c.offer.copies, verdict: word, said
+        }
         if coming || here { top.push(x) } else { rest.push(x) }
     }
     top.append_move(move rest)

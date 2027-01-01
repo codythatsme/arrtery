@@ -33,9 +33,9 @@ test "release exclusions save separately from lifting score-only pauses" {
         let two = add_title(NewTitle { kind: .Film, name: "Three Orchards", lead: "tmdb", ids: pairs(["tmdb 721"]) }, NOW)?
         let _ = native.run(sql"UPDATE title SET hold = $SCORE_RULES, allowed = '720p', resolution = '720p', size = 'standard' WHERE id = ${one.n}")?
         let _ = native.run(sql"UPDATE title SET hold = 'Upgrade cutoff · Custom format rules', allowed = '720p', resolution = '720p', size = 'standard' WHERE id = ${two.n}")?
-        let filter = core.Exclusions { full_disc: true, remux: false, three_d: true }
-        assert !exclusions()?.full_disc && quality_holds()? == QualityHolds { shows: 1, films: 0, other: 1 }
-        assert !set_quality(core.Quality.default(), .Some(filter), 2)? && !exclusions()?.full_disc
+        let filter = core.Exclusions { tv: core.Formats { full_disc: true }, films: core.Formats { three_d: true } }
+        assert exclusions()? == core.Exclusions {} && quality_holds()? == QualityHolds { shows: 1, films: 0, other: 1 }
+        assert !set_quality(core.Quality.default(), .Some(filter), 2)? && exclusions()? == core.Exclusions {}
         assert set_quality(core.Quality.default(), .Some(filter), 0)? && exclusions()? == filter
         assert quality_holds()?.shows == 1
         assert set_quality(core.Quality.default(), .None, 1)?

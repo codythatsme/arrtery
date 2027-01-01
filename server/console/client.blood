@@ -21,7 +21,8 @@ priv fn read_filters(c: Call, skip: str) -> Vec<str> {
 priv fn next_page(c: Call, data: std.json.Value) -> Vec<str> {
     let cursor = match c.leaf.path {
         "activity list" => "before"
-        "titles list" | "watching list" | "news" | "blocklist list" => "after"
+        "titles list" => "page"
+        "watching list" | "news" | "blocklist list" => "after"
         "setup import show" => if text(data,"section") is "titles" | "blocks" { "page" } else { return [] }
         _ => return []
     }
@@ -29,7 +30,7 @@ priv fn next_page(c: Call, data: std.json.Value) -> Vec<str> {
     if next.is_null() || value_text(next) == "" || value_text(next) == c.word(cursor) { return [] }
     let words: Vec<str> = ["arrtery"]
     words.append_move(c.leaf.path.split(" "))
-    if cursor == "page" { words.push(c.word("ref")) }
+    if c.leaf.path == "setup import show" { words.push(c.word("ref")) }
     words.append_move(read_filters(c,cursor))
     words.push("--$cursor=${value_text(next)}")
     words

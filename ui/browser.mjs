@@ -293,7 +293,12 @@ async function review({ goto, shoot, page, button, base, context, see }, prefix)
   const picker = page.getByLabel('TV episode resolution')
   await picker.selectOption(changed)
   const saved = await context.request.put(url, {
-    data: { tv, films, exclude: { ...exclude, remux: !exclude.remux }, resume_scores: 0 },
+    data: {
+      tv,
+      films,
+      exclude: { ...exclude, tv: { ...exclude.tv, remux: !exclude.tv.remux } },
+      resume_scores: 0,
+    },
     headers: { 'X-Arrtery': '1', 'X-Arrtery-Revision': previous.headers()['x-arrtery-revision'] },
   })
   assert.ok(saved.ok())
@@ -696,14 +701,40 @@ async function library({ page, loc, goto, button, see, shoot }) {
   await toggle.click()
   assert.equal(await sort.inputValue(), '')
 
-  await page.route('**/api/titles?after=*', (route) => route.abort(), { times: 1 })
-  await button('Load more')
+  await page.route('**/api/titles?page=2', (route) => route.abort(), { times: 1 })
+  const next = page.getByRole('button', { name: 'Next page', exact: true })
+  assert.equal(await next.count(), 2)
+  const checkPagers = async () => {
+    const pagers = page.getByRole('navigation', { name: 'Library pages' })
+    assert.equal(await pagers.count(), 2)
+    for (const pager of await pagers.all()) {
+      assert.ok(
+        await pager.evaluate((el) => {
+          const top = el.firstElementChild.getBoundingClientRect().top
+          return el.scrollWidth <= el.clientWidth && el.lastElementChild.getBoundingClientRect().top === top
+        }),
+        'Keep pagination on one line',
+      )
+    }
+  }
+  await checkPagers()
+  await next.last().click()
   await see(/Cannot reach arrtery/)
-  await loc('link', /Salt and Satellites/).waitFor()
-  const retry = page.waitForResponse('**/api/titles?after=*')
+  const retry = page.waitForResponse('**/api/titles?page=2')
   await button('Try again')
   assert.ok((await retry).ok())
-  await page.getByRole('alert').waitFor({ state: 'hidden' })
+  await loc('link', /Moth Season/).waitFor()
+  assert.equal(await loc('link', /Salt and Satellites/).count(), 0)
+  assert.ok(await next.first().isDisabled())
+  await loc('button', 'Page 1 of 2').first().click()
+  await loc('link', /Salt and Satellites/).waitFor()
+  await next.first().click()
+  await loc('link', /Moth Season/).click()
+  await loc('heading', 'Moth Season').waitFor()
+  await page.goBack()
+  await loc('link', /Moth Season/).waitFor()
+  assert.equal(await loc('button', 'Page 2 of 2').getAttribute('aria-current'), 'page')
+  await shoot('phone-library-page-2')
 
   // On Back, wait for the saved tag instead of showing unrelated titles.
   const tags = loc('combobox', 'Tags')
@@ -720,6 +751,22 @@ async function library({ page, loc, goto, button, see, shoot }) {
   await button('Retry tags')
   await see('1 title · 1 with files')
   assert.equal(await tags.inputValue(), '1')
+
+  // The same controls must also fit a library with hundreds of pages.
+  await page.route('**/api/titles?*', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    await route.fulfill({ response, json: { ...data, total: 11220, pages: 187 } })
+  })
+  await page.setViewportSize({ width: 320, height: 640 })
+  await goto('library')
+  await button('Page 187 of 187')
+  await loc('button', 'Previous page').waitFor()
+  await button('Previous page')
+  await page.locator('[aria-current="page"][aria-label="Page 186 of 187"]').first().waitFor()
+  await checkPagers()
+  await page.setViewportSize(desktop)
+  await checkPagers()
 }
 
 async function titleSearch({ page, context, base, goto, loc, see, button, section, shoot, api, signIn }) {
@@ -748,13 +795,13 @@ async function titleSearch({ page, context, base, goto, loc, see, button, sectio
   const sample = await api('titles')
   let attempts = 0
   await page.route('**/api/titles?words=pages*', (route) => {
-    const more = new URL(route.request().url()).searchParams.get('after') === 'more'
+    const more = new URL(route.request().url()).searchParams.get('page') === '2'
     if (more && ++attempts === 1) return route.abort()
     return route.fulfill({
       json: {
         ...sample,
         total: 8,
-        next: more ? null : 'more',
+        next: more ? null : 2,
         titles: more ? sample.titles.slice(7, 8) : sample.titles.slice(0, 7),
       },
     })
@@ -1516,6 +1563,29 @@ async function namingImport(p, prefix) {
 }
 
 async function reviewLibrarySettings({ goto, page, loc, button, fill, see, shoot }, prefix) {
+  await goto('settings/quality')
+  const exclusions = page.locator('summary').filter({ hasText: 'Exclude releases' })
+  await exclusions.click()
+  const films = loc('switch', 'Remuxes', loc('region', 'Films'))
+  const shows = loc('switch', 'Remuxes', loc('region', 'TV shows'))
+  await films.click()
+  await button('Save quality')
+  await see('Saved')
+  await page.reload()
+  await exclusions.click()
+  assert.equal(await films.getAttribute('aria-checked'), 'true')
+  assert.equal(await shows.getAttribute('aria-checked'), 'false')
+  await shoot(prefix + '-exclusions', { fullPage: true })
+
+  const seen = 'https://media.example.test:8443'
+  await page.route('**/api/address', (route) => route.fulfill({ json: { address: null, seen, links: true } }))
+  await goto('settings/address')
+  const address = loc('textbox', 'Public address')
+  assert.equal(await address.getAttribute('placeholder'), seen)
+  assert.equal(await address.inputValue(), '')
+  await goto('settings/about')
+  assert.equal(await loc('switch', 'Check for updates daily').getAttribute('aria-checked'), 'true')
+
   const dialog = page.getByRole('dialog')
   await goto('settings/folders')
   await button('Browse films folder')
@@ -1549,13 +1619,13 @@ async function reviewLibrarySettings({ goto, page, loc, button, fill, see, shoot
   await shoot(prefix + '-notification-events')
   await page.keyboard.press('Escape')
   await goto('settings/cleanup')
-  const purge = loc('switch', 'Permanently delete new bin entries')
+  const purge = loc('switch', 'Permanently delete binned videos after a delay')
   assert.equal(await purge.getAttribute('aria-checked'), 'false')
   await purge.click()
-  await fill('Days to keep videos', '0')
+  await fill('Days to keep videos in the bin', '0')
   await see('Enter a whole number from 1 to 3650.')
   assert.ok(await loc('button', 'Save TV settings').isDisabled())
-  await fill('Days to keep videos', '14')
+  await fill('Days to keep videos in the bin', '14')
   await see(/Deletion is permanent/)
   assert.ok(await loc('button', 'Save TV settings').isEnabled())
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -1564,7 +1634,21 @@ async function reviewLibrarySettings({ goto, page, loc, button, fill, see, shoot
 async function reviewBlocks({ goto, button, fill, see, shoot, page, confirm }, prefix) {
   await goto('title/14')
   await button('Video quality')
-  await inspect(page.getByRole('dialog'), '1080p')
+  const releases = page.getByRole('dialog', { name: 'Available releases' })
+  const rows = releases.locator('.inspector > summary')
+  await rows.first().getByText('Moth.Season.2026.1080p.WEB.H264-EXAMPLE').waitFor()
+  assert.match(await rows.first().innerText(), /1080p WEB-DL/)
+  assert.match(await rows.first().innerText(), /Usenet/)
+  assert.ok(await releases.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await shoot(prefix + '-releases')
+  await releases.getByLabel('Sort by').selectOption('seeders')
+  assert.match(await rows.first().innerText(), /28 seeders/)
+  await fill('Filter releases', 'remux h.265')
+  assert.equal(await rows.count(), 1)
+  assert.match(await rows.first().innerText(), /Too large/)
+  await fill('Filter releases', '')
+  await releases.getByLabel('Sort by').selectOption('rank')
+  await inspect(releases, '1080p')
   await button('Block release')
   assert.equal(await page.getByRole('dialog').count(), 1)
   await fill('Reason (optional)', 'Commentary only')
@@ -2167,10 +2251,18 @@ async function setup(p) {
   assert.ok(await proceed.isDisabled())
   await paused.check()
   await shoot('setup-quality')
+  await expand(page, 'Exclude releases')
+  const remuxes = page.getByRole('switch', { name: 'Remuxes' })
+  assert.equal(await remuxes.count(), 2)
+  await remuxes.last().click()
+  assert.equal(await remuxes.first().getAttribute('aria-checked'), 'false')
   const quality = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/api/quality'))
   await button('Continue')
   const body = (await quality).postDataJSON()
-  assert.deepEqual(body.exclude, { full_disc: false, remux: false, tv_1080p_remux: true, three_d: false })
+  assert.deepEqual(body.exclude, {
+    films: { full_disc: false, remux: false, three_d: false },
+    tv: { full_disc: false, remux: true, three_d: false },
+  })
   assert.equal(body.resume_scores, 0)
   await see('Step 7 of 8')
   await button('Set up OpenSubtitles')

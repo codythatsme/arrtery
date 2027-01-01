@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useRef } from 'react'
-import { usePages, useDebounced, useRead } from '../api/client'
+import { useDebounced, useRead } from '../api/client'
 import {
   Link,
   Button,
@@ -10,7 +10,6 @@ import {
   Grid,
   Loading,
   Modal,
-  More,
   Muted,
   Notice,
   Page,
@@ -18,7 +17,7 @@ import {
   Select,
   Stack,
 } from '../design'
-import { LibraryTools } from '../design/library'
+import { LibraryPages, LibraryTools } from '../design/library'
 import { count } from '../format'
 import { Cover, StatusTag, statuses } from '../features/media'
 import { SearchTitles } from '../features/search'
@@ -26,7 +25,7 @@ import { useVisitState } from '../features/visit'
 
 export const Route = createFileRoute('/library')({ component: Library })
 
-const defaults = { filter: '', kind: '', sort: '', status: '', selection: '', expanded: false }
+const defaults = { page: 1, filter: '', kind: '', sort: '', status: '', selection: '', expanded: false }
 const kinds = [
   ['', 'All titles'],
   ['film', 'Films'],
@@ -41,10 +40,14 @@ const sorts = [
 
 function Library() {
   const [view, setView] = useVisitState(defaults)
-  const { filter, kind, sort, status, selection, expanded } = view
+  const { page, filter, kind, sort, status, selection, expanded } = view
   const input = useRef<HTMLInputElement>(null)
   function change(patch: Partial<typeof defaults>) {
-    setView({ ...view, ...patch })
+    setView({ ...view, ...patch, page: 1 })
+  }
+  function go(page: number) {
+    setView({ ...view, page })
+    window.scrollTo({ top: 0 })
   }
 
   const tags = useRead('tags')
@@ -56,8 +59,11 @@ function Library() {
     change({ ...defaults, sort, expanded })
     input.current?.focus()
   }
-  const query = usePages('titles', { words, kind, sort, status, tag: tag?.id }, !resolvingTag)
-  const first = resolvingTag ? undefined : query.data?.pages[0]
+  const query = useRead('titles', { words, kind, sort, status, tag: tag?.id, page }, !resolvingTag)
+  const data = resolvingTag ? undefined : query.data
+  const pagination = data && data.pages > 1 && (
+    <LibraryPages current={Math.min(page, data.pages)} pages={data.pages} go={go} />
+  )
   const summary = [
     kind && kinds.find(([value]) => value === kind)?.[1],
     status && states.find(([value]) => value === status)?.[1],
@@ -67,14 +73,14 @@ function Library() {
   ]
     .filter(Boolean)
     .join(' · ')
-  const result = first
-    ? count(first.total, 'title') + (first.total ? ' · ' + first.here.toLocaleString() + ' with files' : '')
+  const result = data
+    ? count(data.total, 'title') + (data.total ? ' · ' + data.here.toLocaleString() + ' with files' : '')
     : ''
   return (
     <Page
       title="Library"
       actions={
-        !first?.unknown && (
+        !data?.unknown && (
           <Button asChild>
             <Link to="/recognition">Review matches</Link>
           </Button>
@@ -83,7 +89,7 @@ function Library() {
     >
       <LibraryTools
         expanded={expanded}
-        toggle={() => change({ expanded: !expanded })}
+        toggle={() => setView({ ...view, expanded: !expanded })}
         field={
           <Field
             ref={input}
@@ -95,6 +101,7 @@ function Library() {
         }
         summary={summary}
         result={result}
+        pagination={pagination}
         clear={filtered ? clearFilters : undefined}
       >
         <Select label="Type" value={kind} onValue={(kind) => change({ kind })} options={kinds} />
@@ -134,70 +141,66 @@ function Library() {
         tags.isPending && <Loading />
       ) : (
         <Data query={query}>
-          {({ pages }) => {
-            const first = pages[0]!
-            const all = pages.flatMap((p) => p.titles)
-            return (
-              <Stack gap="lg">
-                {first.unknown > 0 && (
-                  <Notice>
-                    <Stack gap="xs">
-                      {count(first.unknown, 'unidentified video')}
-                      {first.unnamed.map((n) => (
-                        <Muted key={n}>{n}</Muted>
-                      ))}
-                      <Row>
-                        <Button asChild size="sm">
-                          <Link to="/recognition">Review matches</Link>
-                        </Button>
-                      </Row>
-                    </Stack>
-                  </Notice>
-                )}
-                {all.length ? (
-                  <Grid kind="posters">
-                    {all.map((item) => (
-                      <Cover
-                        key={item.id}
-                        item={item}
-                        extra={
-                          <Row>
-                            {item.status === 'here' ? (
-                              <Muted>Available</Muted>
-                            ) : (
-                              <StatusTag status={item.status} />
-                            )}
-                            {item.kind === 'show' && (
-                              <Muted>
-                                {item.here}/{item.of}
-                                {item.status === 'suspect' && ' in library'}
-                              </Muted>
-                            )}
-                          </Row>
-                        }
-                      />
+          {({ titles, unknown, unnamed }) => (
+            <Stack gap="lg">
+              {unknown > 0 && (
+                <Notice>
+                  <Stack gap="xs">
+                    {count(unknown, 'unidentified video')}
+                    {unnamed.map((n) => (
+                      <Muted key={n}>{n}</Muted>
                     ))}
-                  </Grid>
-                ) : (
-                  (filtered || !first.unknown) && (
-                    <Empty title={filtered ? 'No matching titles' : 'Your library is empty'}>
-                      {filtered && <Muted>Try a different title or clear the filters.</Muted>}
-                      {words ? (
-                        <Modal title="Search catalogues" trigger={<Button>Search catalogues</Button>}>
-                          <SearchTitles mode="add" initial={words} />
-                        </Modal>
-                      ) : (
-                        <Button asChild>
-                          <Link to="/add">Search catalogues</Link>
-                        </Button>
-                      )}
-                    </Empty>
-                  )
-                )}
-                <More query={query} />
-              </Stack>
-            )
-          }}
+                    <Row>
+                      <Button asChild size="sm">
+                        <Link to="/recognition">Review matches</Link>
+                      </Button>
+                    </Row>
+                  </Stack>
+                </Notice>
+              )}
+              {titles.length ? (
+                <Grid kind="posters">
+                  {titles.map((item) => (
+                    <Cover
+                      key={item.id}
+                      item={item}
+                      extra={
+                        <Row>
+                          {item.status === 'here' ? (
+                            <Muted>Available</Muted>
+                          ) : (
+                            <StatusTag status={item.status} />
+                          )}
+                          {item.kind === 'show' && (
+                            <Muted>
+                              {item.here}/{item.of}
+                              {item.status === 'suspect' && ' in library'}
+                            </Muted>
+                          )}
+                        </Row>
+                      }
+                    />
+                  ))}
+                </Grid>
+              ) : (
+                (filtered || !unknown) && (
+                  <Empty title={filtered ? 'No matching titles' : 'Your library is empty'}>
+                    {filtered && <Muted>Try a different title or clear the filters.</Muted>}
+                    {words ? (
+                      <Modal title="Search catalogues" trigger={<Button>Search catalogues</Button>}>
+                        <SearchTitles mode="add" initial={words} />
+                      </Modal>
+                    ) : (
+                      <Button asChild>
+                        <Link to="/add">Search catalogues</Link>
+                      </Button>
+                    )}
+                  </Empty>
+                )
+              )}
+              {pagination}
+            </Stack>
+          )}
         </Data>
       )}
     </Page>

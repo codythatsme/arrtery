@@ -597,11 +597,11 @@ test "quality saves release exclusions across restarts" { provide { TestEnv.Set 
     let tv = "tv: {resolution: '720p', size: small}"
     assert q.at("exclude") == example("quality.json", []).at("exclude")
     assert q.at("holds") == example("quality.json", []).at("holds")
-    let body = "$tv, films: {resolution: '4k', size: best}, exclude: {full_disc: true, remux: false, tv_1080p_remux: false, three_d: true}"
+    let body = "$tv, films: {resolution: '4k', size: best}, exclude: {films: {full_disc: true, remux: false, three_d: true}, tv: {full_disc: false, remux: true, three_d: false}}"
     let _ = expect_refusal(409, "PUT", "/api/quality", "{$body, resume_scores: 1}")
     assert get("/api/quality") == q
     let got = put("/api/quality", "{$body, resume_scores: 0}")
-    assert got.show("exclude/full_disc | exclude/remux | exclude/tv_1080p_remux | exclude/three_d") == "true | false | false | true"
+    assert got.show("exclude/films/full_disc | exclude/films/remux | exclude/films/three_d | exclude/tv/full_disc | exclude/tv/remux | exclude/tv/three_d") == "true | false | true | false | true | false"
     assert got.show("tv/resolution | tv/size | films/resolution | films/size") == "720p | small | 4k | best"
     for bad in ["{resolution: '8k', size: best}", "{resolution: '4k', size: huge}", "{resolution: SD, size: best}"] { assert expect_refusal(400, "PUT", "/api/quality", "{$tv, films: $bad}").text("field") == "films" }
     let _ = expect_refusal(400, "PUT", "/api/quality", "{$tv}")
