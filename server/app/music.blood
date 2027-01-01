@@ -65,16 +65,22 @@ priv fn check_download_folder(path: str, folder: str, puts: Option<arrtery.Place
     if plain_path(folder.trim()) is .Some(named) { separate_music(path, named, "folder")? }
     if puts is .Some(p) && p.root == arrtery.MACHINE { separate_music(path, joined("/", p.path), "folder")? }
 }
-/// A remote program may choose its own folder. Wait for the first poll before reading its disk.
-priv fn music_apart(path: str) -> bool needs { native.Db, DownloaderStates, std.sys.Fs } fails { native.DbError, ApiError } {
+/// A remote program may choose its own folder. A failed poll cannot confirm the location.
+priv fn music_apart(path: str, scanning: bool = false) -> bool needs { native.Db, DownloaderStates, std.sys.Fs } fails { native.DbError, ApiError } {
     let statuses = DownloaderStates.all()
     let ready = true
     for d in store.connections()? {
         if !is_downloader(d) { continue }
         let folder = d.settings.lookup(WORKPLACE) ?? ""
         let seen = statuses.find({ x => x.id == d.connection.id.n })
-        if !fetches_itself(d.connection.part) && folder.trim() == "" && !(seen is .Some(x) && x.looked) { ready = false }
-        check_download_folder(path, folder, if seen is .Some(x) { x.puts.clone() } else { .None })?
+        let puts: Option<arrtery.Place> = if seen is .Some(x) { x.puts.clone() } else { .None }
+        check_download_folder(path, folder, puts)?
+        if scanning && !fetches_itself(d.connection.part) && plain_path(folder.trim()).is_none() && puts.is_none() {
+            if seen is .Some(x) && x.looked {
+                fail bad("folder", "Waiting for ${d.connection.name} to report its finished downloads folder. You can set the folder in Connections.")
+            }
+            ready = false
+        }
     }
     ready
 }

@@ -103,9 +103,13 @@ test "recognize an existing album before searching, preserve files on an incompl
         assert music_files()?.len() == 2 && music_settings()?.scanned == now
         music_scanned(path, "wrong", seen, [], now)?
         assert music_files()?.len() == 2
-        save_music_files(local.albums[0].id, [MusicFile { album: .Some(local.albums[0].id), song: .None, recording: "", stamp: "", path: "Summer Parade/Red Umbrellas (2020)/03.flac", bytes: 20 }])?
+        let track = "Summer Parade/Red Umbrellas (2020)/03.flac"
+        save_music_files(local.albums[0].id, [MusicFile { album: .Some(local.albums[0].id), song: .None, recording: "", stamp: "1/2/20/4/5", path: track.clone(), bytes: 20 }])?
         music_scanned(path, "disk", seen, [], now)?
         assert music_files()?.len() == 1
+        let _ = add_music(arrtery.Artist { mbid: "6e4898ec-07c7-4920-8d84-55d70cd75b18", name: BAND.name.clone() }, .None, false, now)?
+        music_scanned(path, "disk", music_files()?, [core.Entry { path: track, bytes: 20, stamp: "1/2/20/4/6" }], now)?
+        assert music_due(now)?.is_none() && music_files()?[0].album == .Some(local.albums[0].id)
         music_scanned(path, "disk", music_files()?, [], now)?
         assert music_due(now)? is .Some(b) && b.title == RECORD.title
         music_scan_problem(path, "Unplugged")?
@@ -179,6 +183,8 @@ test "the shared ledger rechecks album requests, blocks duplicates, and never in
         assert native.value<u64>(sql"SELECT count(*) FROM event WHERE title IS NULL")? == 1
         core.forget_downloader(d.downloader, now)?
         assert !core.DownloadStore.take_up(id, core.ConnectionId { n: 5 }, now)?
-        assert request_album(album, true)? && core.DownloadStore.take_up(id, core.ConnectionId { n: 5 }, now)?
+        assert request_album(album, true)?
+        if music_due(now)? is .Some(b) { music_search_result(b, now, now + 3_600, "No matches")? }
+        assert music_due(now)?.is_none() && core.DownloadStore.take_up(id, core.ConnectionId { n: 5 }, now)?
     } }
 }

@@ -31,25 +31,25 @@ priv fn ready_disk() -> sql.Query {
     sql"EXISTS(SELECT 1 FROM music_settings WHERE enabled AND path <> '' AND scanned > 0)"
 }
 
-priv fn albums_ready(now: u64) -> sql.Query {
+priv fn albums_ready(now: u64, resume: bool = false) -> sql.Query {
     sql"FROM music_album b JOIN music_artist a ON b.artist = a.id
-        WHERE ${missing_album(now)} AND b.due <= $now AND ${ready_disk()}
+        WHERE ${missing_album(now)} AND ($resume OR b.due <= $now) AND ${ready_disk()}
         AND NOT EXISTS(SELECT 1 FROM download WHERE album = b.id AND stage <> 'closed')
         AND NOT EXISTS(SELECT 1 FROM music_song s JOIN download d ON d.song = s.id WHERE s.album = b.id AND d.stage <> 'closed')"
 }
 
 /// A download for another song on the same album might already bring this one too.
-priv fn songs_ready(now: u64) -> sql.Query {
+priv fn songs_ready(now: u64, resume: bool = false) -> sql.Query {
     sql"FROM music_song s JOIN music_artist a ON a.id = s.artist LEFT JOIN music_album b ON b.id = s.album
-        WHERE ${missing_song(now)} AND s.due <= $now AND ${ready_disk()}
+        WHERE ${missing_song(now)} AND ($resume OR s.due <= $now) AND ${ready_disk()}
         AND NOT EXISTS(SELECT 1 FROM download WHERE song = s.id AND stage <> 'closed')
         AND NOT EXISTS(SELECT 1 FROM download WHERE album = s.album AND stage <> 'closed')
         AND NOT EXISTS(SELECT 1 FROM music_song other JOIN download d ON d.song = other.id WHERE other.album = s.album AND d.stage <> 'closed')"
 }
-priv fn available(m: core.MusicId, now: u64) -> sql.Query {
+priv fn available(m: core.MusicId, now: u64, resume: bool = false) -> sql.Query {
     match m {
-        .Song { id } => sql"SELECT s.id ${songs_ready(now)} AND s.id = $id"
-        .Album { id } => sql"SELECT b.id ${albums_ready(now)} AND b.id = $id"
+        .Song { id } => sql"SELECT s.id ${songs_ready(now, resume)} AND s.id = $id"
+        .Album { id } => sql"SELECT b.id ${albums_ready(now, resume)} AND b.id = $id"
     }
 }
 priv fn album_columns() -> sql.Query {
@@ -68,8 +68,8 @@ pub fn still_seeking(b: MusicSearch, now: u64) -> bool needs { native.Db } fails
 }
 /// Recheck inside the ledger write. The owner may have changed the folder, switched to dry run,
 /// or decided to skip this album or song since the indexer search started.
-priv fn music_still_wanted(mut tx: native.Tx, m: core.MusicId, now: u64) -> bool needs { native.Db } fails { native.DbError } {
-    tx.value<bool>(sql"SELECT EXISTS(${available(m, now)})
+priv fn music_still_wanted(mut tx: native.Tx, m: core.MusicId, now: u64, resume: bool = false) -> bool needs { native.Db } fails { native.DbError } {
+    tx.value<bool>(sql"SELECT EXISTS(${available(m, now, resume)})
         AND EXISTS(SELECT 1 FROM music_settings WHERE mark <> '')
         AND NOT EXISTS(SELECT 1 FROM setting WHERE name = 'only look')
         AND EXISTS(SELECT 1 FROM setting WHERE name = 'setup' AND value = 'done')")?

@@ -110,7 +110,7 @@ priv fn take_download_up(id: core.DownloadId, downloader: core.ConnectionId, now
     native.write { mut tx =>
         let .Some(r) = tx.first<DownloadRow>(sql"SELECT ${download_columns()} FROM download o WHERE id = ${id.n} AND (o.title IS NULL OR EXISTS (SELECT 1 FROM title t WHERE t.id = o.title AND t.removed IS NULL))")? else { return false }
         let o = r.download()?
-        if o.music is .Some(m) && !music_still_wanted(mut tx, m, now)? { return false }
+        if o.music is .Some(m) && !music_still_wanted(mut tx, m, now, true)? { return false }
         if !core.may_go_on(running_in(mut tx, .None)?, o, downloader) || (o.music.is_none() && was_let_go(mut tx, o)?) { return false }
         let x = o.going_on(downloader, now)
         tx.run(sql"UPDATE download SET rev = rev + 1, downloader = ${downloader.n}, stage = 'held', how = '', ended = 0, rest = ${std.json.encode(download_doc(x))} WHERE id = ${id.n}")?
