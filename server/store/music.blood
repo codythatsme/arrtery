@@ -182,10 +182,18 @@ pub fn request_album(id: u64, wanted: bool) -> bool needs { native.Db } fails { 
 }
 /// Forgetting a collection never deletes audio. A later scan can still recognise its folders.
 pub fn forget_artist(id: u64) -> bool needs { native.Db } fails { native.DbError } {
-    native.run(sql"DELETE FROM music_artist WHERE id = $id AND EXISTS (SELECT 1 FROM music_settings WHERE enabled)
-        AND NOT EXISTS (SELECT 1 FROM download d JOIN music_album b ON b.id = d.album WHERE b.artist = $id AND d.stage <> 'closed')
-        AND NOT EXISTS (SELECT 1 FROM download d JOIN music_song s ON s.id = d.song LEFT JOIN music_album b ON b.id = s.album
-            WHERE (s.artist = $id OR b.artist = $id) AND d.stage <> 'closed')")?.changed > 0
+    native.write { mut tx =>
+        if !music_on(mut tx)? || !tx.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM music_artist WHERE id = $id)
+            AND NOT EXISTS (SELECT 1 FROM download d JOIN music_album b ON b.id = d.album WHERE b.artist = $id AND d.stage <> 'closed')
+            AND NOT EXISTS (SELECT 1 FROM download d JOIN music_song s ON s.id = d.song LEFT JOIN music_album b ON b.id = s.album
+                WHERE (s.artist = $id OR b.artist = $id) AND d.stage <> 'closed')")? { return false }
+        // Keep recordings credited to other artists available while the disk is rediscovered.
+        tx.run(sql"UPDATE music_file SET album = NULL, stamp = CASE WHEN song IS NULL THEN '' ELSE stamp END
+            WHERE recording <> '' AND album IN (SELECT id FROM music_album WHERE artist = $id)")?
+        tx.run(sql"DELETE FROM music_artist WHERE id = $id")?
+        tx.run(sql"UPDATE music_settings SET scanned = 0")?
+        true
+    }?
 }
 
 @derive(sql.Row, Eq, Show) pub struct DueArtist { pub id: u64, pub mbid: str, pub page: u64 }

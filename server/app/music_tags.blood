@@ -16,14 +16,17 @@ priv fn recording_in_download(from: arrtery.Place) -> str needs { Hands } fails 
     tagged_recording(origin.path(), false)?
 }
 
-priv fn read_music_tags(top: str, before: Vec<store.MusicFile>, entries: Vec<core.Entry>) -> Map<str,str> needs { native.Disk, TaskSignals } fails { arrtery.Problem } {
+priv fn read_music_tags(top: str, before: Vec<store.MusicFile>, entries: Vec<core.Entry>, mut blind: Vec<str>) -> Map<str,str> needs { native.Disk, TaskSignals } {
     let known: Map<str,(str,u64)> = Map.new()
     let tags: Map<str,str> = Map.new()
     for f in before { if f.stamp != "" { known.insert(f.path.clone(), (f.stamp.clone(), f.bytes)) } }
     for f in entries {
         if !TaskSignals.open() { break }
         if f.bytes == 0 || (f.stamp != "" && known.get_cloned(f.path) == .Some((f.stamp.clone(), f.bytes))) { continue }
-        let id = tagged_recording(joined(top, f.path), true)?
+        let id = tagged_recording(joined(top, f.path), true) ?? {
+            blind.push(f.path.clone())
+            continue
+        }
         if id != "" { tags.insert(f.path.clone(), id) }
     }
     tags

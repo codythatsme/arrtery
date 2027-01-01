@@ -64,12 +64,15 @@ priv fn scan_music(s: store.MusicSettings, now: u64) needs { native.Db, native.D
     }
     let w = walk_media(s.path, true) { _ => TaskSignals.open() }
     if w.stopped || store.music_settings()? != s { return }
-    let tags = read_music_tags(s.path, before, w.media) catch { t => return store.music_scan_problem(s.path, t.said)? }
+    if w.blind.contains("") { return store.music_scan_problem(s.path, "Couldn’t read ${s.path}. The last scan has been kept.")? }
+    let tags = read_music_tags(s.path, before, w.media, mut w.blind)
     if !TaskSignals.open() || store.music_settings()? != s { return }
-    if !w.blind.is_empty() || w.unnamed > 0 || read_mark(s.path) != mark || !look_at(s.path, "music").there {
+    if read_mark(s.path) != mark || !look_at(s.path, "music").there {
         return store.music_scan_problem(s.path, "Couldn’t read the whole music folder. The last scan has been kept.")?
     }
-    store.music_scanned(s.path, mark, before, w.media, now, tags)?
+    let notice = if w.blind.get_view(0) is .Some(p) { "Couldn’t read $p. Kept previous observations for unreadable paths." }
+        else if w.unnamed > 0 { "Skipped names that aren’t valid UTF-8 in ${s.path}." } else { "" }
+    store.music_scanned(s.path, mark, before, w.media, now, tags, w.blind, notice)?
     if !DryRun.only() && (mark == "" || !g.writable) { store.music_scan_problem(s.path, "Give arrtery write access to the music folder to download music.")? }
 }
 

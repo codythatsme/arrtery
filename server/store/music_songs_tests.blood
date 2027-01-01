@@ -26,7 +26,8 @@ test "a recording across albums is one request, independent of full albums and f
         assert music_due(now)? is .Some(q) && q.song && q.target() == .Song { id }
         let live = core.Entry { path: "Summer Parade/Other/01 - High Street (Live).flac", bytes: 100 }
         let cover = core.Entry { path: "Another Artist/Other/01 - High Street.flac", bytes: 101 }
-        music_scanned("/music", "disk", [], [live.clone(), cover.clone()], now)?
+        let concert = core.Entry { path: "Summer Parade/Live at the Pier (2024)/01 - High Street.flac", bytes: 102 }
+        music_scanned("/music", "disk", [], [live.clone(), cover.clone(), concert], now)?
         assert requested_songs(now)? == 1
         let hit = core.Entry { path: "Summer Parade/Another Album/CD 2/02 - High Street.flac", bytes: 102 }
         music_scanned("/music", "disk", music_files()?, [live, cover, hit], now)?
@@ -115,9 +116,10 @@ test "one song job holds the album and other songs until filing ends and stoppin
         assert music_due(now)?.is_none()
         let targets = songs_for_filing(id, job, now)?
         assert targets.len() == 2 && targets[0].mbid == HIGH.mbid
-        let extra = arrtery.Song { mbid: "e0907968-2e06-44d8-8c97-e7d7608ace0b", title: "High Street", detail: "Live" }
+        let extra = arrtery.Song { mbid: "e0907968-2e06-44d8-8c97-e7d7608ace0b", title: "High Street" }
         let _ = add_songs([arrtery.Recording { artist: BAND, song: extra.clone() }], now)?
         assert songs_for_filing(id, job, now)?.len() == 2
+        assert songs_for_filing(id, job, now)?[0].version == ""
         let identified = songs_for_filing(id, job, now, [extra.mbid.clone()])?
         assert identified.len() == 3 && identified[2].mbid == extra.mbid
         assert request_song(identified[2].id, false)?

@@ -409,14 +409,14 @@ priv fn gather(mut o: Download, told: str, now: u64) -> (u64, bool, bool) needs 
     let coming = false
     let busy = false
     let files = arrtery.Downloader.files(told)?
-    // Song selection inspects the entire job together once, including clients that list individual tracks.
-    let songs = o.song_id().is_some()
-    if songs && (!o.taken.is_empty() || !o.refused.is_empty()) { return (files.len(), false, false) }
+    // Check all destinations together, including clients that list individual tracks.
+    let music = o.music.is_some()
+    if music && (!o.taken.is_empty() || !o.refused.is_empty()) { return (files.len(), false, false) }
     let open = files.filter({ f => !o.taken.contains(f.name) && !o.refused.any({ r => r.name == f.name }) })
     if open.is_empty() { return (files.len(), false, false) }
     let useless = Filer.useless(o, open.map({ f => f.name.clone() }))?
     // A client can mark a torrent complete without fetching optional artwork.
-    if o.music.is_some() && open.any({ f => f.hold is .Coming && !useless.contains(f.name) }) { return (files.len(), true, false) }
+    if music && open.any({ f => f.hold is .Coming && !useless.contains(f.name) }) { return (files.len(), true, false) }
     for f in open {
         if useless.contains(f.name) {
             if o.music.is_none() && f.hold is .Coming && !o.skip.contains(f.name) {
@@ -430,7 +430,7 @@ priv fn gather(mut o: Download, told: str, now: u64) -> (u64, bool, bool) needs 
             .Lent { at } => if !take(mut o, f.name, files, at, false, now)? { busy = true }
             .Yours { at } => if !take(mut o, f.name, files, at, at.belongs(told) && !o.is_adopted(), now)? { busy = true }
         }
-        if songs { break }
+        if music { break }
     }
     (files.len(), coming, busy)
 }

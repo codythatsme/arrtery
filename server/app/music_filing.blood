@@ -5,7 +5,7 @@ namespace app
 priv layer MusicFiler: core.Filer needs { core.Filer, core.Disk, Hands } {
     fn take(download: core.Download, file: str, job: Vec<arrtery.File>, at: arrtery.Place, may_move: bool, now: u64) -> core.FilingResult fails { arrtery.Fault, arrtery.Problem } {
         if download.song_id() is .Some(id) { return take_songs(download, id, job, now)? }
-        if download.album_id() is .Some(id) { return take_music(download, id, file, job, at)? }
+        if download.album_id() is .Some(id) { return take_music(download, id, job)? }
         core.Filer.take(download, file, job, at, may_move, now)?
     }
     fn useless(download: core.Download, files: Vec<str>) -> Vec<str> fails { arrtery.Problem } {
@@ -21,30 +21,36 @@ priv layer MusicFiler: core.Filer needs { core.Filer, core.Disk, Hands } {
     fn carries(download: core.DownloadId) -> bool { core.Filer.carries(download) }
 }
 
-priv fn take_music(o: core.Download, id: u64, file: str, job: Vec<arrtery.File>, at: arrtery.Place) -> core.FilingResult needs { core.Disk, Hands } fails { arrtery.Problem, arrtery.Fault } {
+priv fn take_music(o: core.Download, id: u64, job: Vec<arrtery.File>) -> core.FilingResult needs { core.Disk, Hands } fails { arrtery.Problem, arrtery.Fault } {
     let .Some(b) = store.album_for_filing(id, o.id) catch { t => fail t.problem() } else {
         fail arrtery.Problem { cause: .Storage, said: "This album is no longer being filed." }
     }
     let folder = core.music_folder(b.artist, b.title, b.released)
-    let .Some(entries) = core.Disk.list(at)? else {
-        fail arrtery.Problem { cause: .Supply, said: "Waiting for the downloaded album to appear." }
+    let files = audio_files(job)?
+    if files.is_empty() { fail arrtery.Fault { fault_kind: .Unfit, said: "No audio tracks found." } }
+    let saved: Vec<store.MusicFile> = []
+    let copies: Vec<(arrtery.Place,arrtery.Place)> = []
+    let names: Map<str,bool> = Map.new()
+    let conflict = arrtery.Problem { cause: .Storage, said: "A different track already has that name in the music folder. Rename it to resume." }
+    // Check the entire album before publishing any track. A previously requested song may be a different encode.
+    for f in files {
+        let to = arrtery.Place { root: "music", path: "$folder/${core.track_name(f.name)}" }
+        if names.contains(to.path) { fail arrtery.Fault { fault_kind: .Unfit, said: "Two tracks have the same destination." } }
+        names.insert(to.path.clone(), true)
+        if core.Disk.stat(to)? is .Some(here) {
+            let existing = store.individual_track(id, to.path, f.recording, core.track_words(f.name, b.artist)) catch { t => fail t.problem() }
+            if existing is .Some(old) && old.still_there(here) {
+                saved.push(old.clone())
+                continue
+            }
+            if !core.Disk.same(f.from, to)? { fail conflict }
+        } else { copies.push((f.from.clone(), to.clone())) }
+        saved.push(store.MusicFile { path: to.path.clone(), album: .Some(id), song: .None, recording: f.recording.clone(), bytes: f.bytes, stamp: "" })
     }
-    if core.album_has_program(job, entries) { fail arrtery.Fault { fault_kind: .Unfit, said: "Album contains a program" } }
-    let filed = false
-    let single = if core.is_audio(file) { file.clone() } else { at.path.clone() }
-    for entry in entries {
-        let from = arrtery.Place { root: at.root.clone(), path: joined(at.path, entry.path) }
-        let track = if entry.path == "" { core.track_name(single) } else { core.track_name(entry.path) }
-        if entry.bytes == 0 || !core.is_audio(track) { continue }
-        let to = arrtery.Place { root: "music", path: "$folder/$track" }
-        if !core.Disk.duplicate(from, to, false)? && !core.Disk.same(from, to)? {
-            fail arrtery.Problem { cause: .Storage, said: "A different track already has that name in the music folder. Rename it to resume." }
-        }
-        let tag = recording_in_download(from)?
-        let stamp = filed_stamp(to)?
-        store.save_music_file(id, to.path, entry.bytes, tag, stamp) catch { t => fail t.problem() }
-        filed = true
+    for (from, to) in copies {
+        if !core.Disk.duplicate(from, to, false)? && !core.Disk.same(from, to)? { fail conflict }
     }
-    if !filed { fail arrtery.Fault { fault_kind: .Unfit, said: "No audio tracks found." } }
+    for f in mut saved { f.stamp = filed_stamp(arrtery.Place { root: "music", path: f.path.clone() })? }
+    store.save_music_files(id, saved) catch { t => fail t.problem() }
     core.FilingResult { units: [] }
 }

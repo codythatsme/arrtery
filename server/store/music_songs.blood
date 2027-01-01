@@ -19,12 +19,16 @@ namespace store
 
 /// A recording id wins anywhere in the library. For files with no id, require the credited artist,
 /// the full version name and an unambiguous recording. A count from Lidarr cannot identify a track.
+priv fn unambiguous_song() -> sql.Query {
+    sql"s.version <> '' AND NOT EXISTS(SELECT 1 FROM music_song other
+        WHERE other.artist = s.artist AND other.version = s.version AND other.id <> s.id)"
+}
 priv fn song_here() -> sql.Query {
     sql"(EXISTS(SELECT 1 FROM music_file f WHERE f.recording <> '' AND f.recording = s.mbid)
-        OR (s.version <> '' AND NOT EXISTS(SELECT 1 FROM music_song other
-                WHERE other.artist = s.artist AND other.version = s.version AND other.id <> s.id)
+        OR (${unambiguous_song()}
             AND EXISTS(SELECT 1 FROM music_album local JOIN music_file f ON f.album = local.id
-                WHERE local.artist = s.artist AND f.recording = '' AND f.words = s.version)))"
+                WHERE local.artist = s.artist AND f.recording = '' AND f.words = s.version
+                AND (local.kind NOT IN ('Live','Remix') OR instr(' ' || f.words || ' ', ' ' || lower(local.kind) || ' ') > 0))))"
 }
 priv fn missing_song(now: u64) -> sql.Query {
     sql"s.wanted AND s.released <= ${music_day(now)} AND NOT ${song_here()}"

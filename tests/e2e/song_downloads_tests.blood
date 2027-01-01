@@ -92,6 +92,9 @@ test "one album search uses the album artist and files only the selected songs u
     assert grabs() == 1
     assert on_disk(music_folder()) == ["Finch Avenue/In Transit (2021)/02 - Finch Avenue - Green Signal.flac", "Slow Circuits/In Transit (2021)/01 - Exit Ramp.flac"]
     assert collection().all("songs").len() == 2 && !collection().is("albums/0/wanted")
+    let _ = delete("/api/music/artists/${collection().text("artists/[name=Slow Circuits]/id")}")
+    let _ = expect_eventually("the guest recording after forgetting the album artist", 30) { => collection().num("scanned") > 0 }
+    assert collection().is("songs/[title=Green Signal]/here") && get("/api/music?show=wanted").num("total") == 0 && grabs() == 1
     assert_no_strangers()
 } }
 

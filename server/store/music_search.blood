@@ -28,7 +28,7 @@ pub fn requested_albums(now: u64) -> u64 needs { native.Db } fails { native.DbEr
 }
 
 priv fn ready_disk() -> sql.Query {
-    sql"EXISTS(SELECT 1 FROM music_settings WHERE enabled AND path <> '' AND scanned > 0 AND problem = '')"
+    sql"EXISTS(SELECT 1 FROM music_settings WHERE enabled AND path <> '' AND scanned > 0)"
 }
 
 priv fn albums_ready(now: u64) -> sql.Query {
@@ -105,7 +105,8 @@ pub fn album_for_filing(id: u64, job: core.DownloadId) -> Option<MusicSearch> ne
 pub fn songs_for_filing(id: u64, job: core.DownloadId, now: u64, tags: Vec<str> = []) -> Vec<SongToFile> needs { native.Db } fails { native.DbError } {
     // A tagged song on a compilation can already have been requested from a different record.
     let identified = if tags.is_empty() { sql"0" } else { sql"s.mbid IN ${sql.list(tags)}" }
-    native.rows<SongToFile>(sql"SELECT s.id, s.mbid, a.name AS artist, s.title, s.version, s.album,
+    native.rows<SongToFile>(sql"SELECT s.id, s.mbid, a.name AS artist, s.title,
+        CASE WHEN ${unambiguous_song()} THEN s.version ELSE '' END AS version, s.album,
         coalesce(b.title,'') AS album_title, coalesce(b.released,'') AS album_released, ${song_here()} AS here
         FROM download d JOIN music_song target ON target.id = d.song
         JOIN music_song s ON s.id = target.id OR s.album = target.album OR $identified

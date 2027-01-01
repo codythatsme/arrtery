@@ -1,4 +1,4 @@
-/// Only a complete scan of the configured disk can retire an observation. A scan that overlapped a
+/// Keep observations beneath any unreadable path on the configured disk. A scan that overlapped a
 /// download leaves the newly filed tracks in place.
 namespace store
 
@@ -7,33 +7,37 @@ namespace store
 pub fn music_files() -> Vec<MusicFile> needs { native.Db } fails { native.DbError } {
     native.rows<MusicFile>(sql"SELECT path, album, song, recording, stamp, bytes FROM music_file")?
 }
+/// Dropping a hard link changes ctime, the last part of the stamp, without changing the audio.
+pub fn MusicFile.still_there(old: MusicFile, f: core.Entry) -> bool {
+    old.bytes == f.bytes && old.stamp != "" && (old.stamp == f.stamp ||
+        (old.stamp.contains("/") && core.folder_of(old.stamp) == core.folder_of(f.stamp)))
+}
 
 pub fn music_scan_problem(path: str, said: str) needs { native.Db } fails { native.DbError } {
-    let _ = native.run(sql"UPDATE music_settings SET problem = $said WHERE path = $path AND enabled")?
+    let _ = native.run(sql"UPDATE music_settings SET problem = $said, scanned = 0 WHERE path = $path AND enabled")?
 }
 pub fn rescan_music() needs { native.Db } fails { native.DbError } {
     let _ = native.run(sql"UPDATE music_settings SET scanned = 0, problem = '' WHERE enabled")?
 }
-pub fn music_scanned(path: str, mark: str, before: Vec<MusicFile>, seen: Vec<core.Entry>, now: u64, tags: Map<str,str> = Map.new()) needs { native.Db } fails { native.DbError } {
+pub fn music_scanned(path: str, mark: str, before: Vec<MusicFile>, seen: Vec<core.Entry>, now: u64, tags: Map<str,str> = Map.new(), blind: Vec<str> = [], notice: str = "") needs { native.Db } fails { native.DbError } {
     let known: Map<str,MusicFile> = Map.new()
     for f in before { known.insert(f.path.clone(), f.clone()) }
     let fresh: Vec<(core.Entry,Option<MusicFile>)> = []
     for f in seen {
-        if f.bytes == 0 { continue }
+        if f.bytes == 0 || blind.contains(f.path) { continue }
         let was = known.remove(f.path)
         if was is .Some(old) && f.stamp != "" && old.bytes == f.bytes && old.stamp == f.stamp { continue }
         fresh.push((f.clone(), was))
     }
     native.write { mut tx =>
-        if tx.run(sql"UPDATE music_settings SET scanned = $now, mark = $mark, problem = '' WHERE enabled AND path = $path AND (mark = '' OR mark = $mark)")?.changed == 0 { return }
+        if tx.run(sql"UPDATE music_settings SET scanned = $now, mark = $mark, problem = $notice WHERE enabled AND path = $path AND (mark = '' OR mark = $mark)")?.changed == 0 { return }
         let artists: Map<str,u64> = Map.new()
         let albums: Map<str,u64> = Map.new()
         for (f, was) in fresh {
             let tag = tags.get_cloned(f.path) ?? ""
             if was is .Some(old) {
-                // The last hard link to the downloader's copy may have gone since filing.
-                if old.song.is_some() && old.bytes == f.bytes && (tag == "" || tag == old.recording) {
-                    tx.run(sql"UPDATE music_file SET stamp = ${f.stamp} WHERE path = ${f.path} AND stamp = ${old.stamp}")?
+                if old.song.is_some() && (if tag == "" { old.still_there(f) } else { tag == old.recording }) {
+                    tx.run(sql"UPDATE music_file SET stamp = ${f.stamp}, bytes = ${f.bytes} WHERE path = ${f.path} AND stamp = ${old.stamp}")?
                     continue
                 }
                 if tx.run(sql"DELETE FROM music_file WHERE path = ${f.path} AND stamp = ${old.stamp}")?.changed == 0 { continue }
@@ -54,6 +58,7 @@ pub fn music_scanned(path: str, mark: str, before: Vec<MusicFile>, seen: Vec<cor
             save_track(mut tx, .Some(album), .None, f.path, f.bytes, core.track_words(f.path, a.name), tag, f.stamp, true)?
         }
         for f in known.values() {
+            if core.is_below(f.path, blind) { continue }
             tx.run(sql"DELETE FROM music_file WHERE path = ${f.path} AND album IS ${f.album} AND song IS ${f.song} AND stamp = ${f.stamp} AND bytes = ${f.bytes}")?
         }
         tx.run(sql"DELETE FROM music_album WHERE mbid IS NULL AND wanted IS NULL AND NOT EXISTS(SELECT 1 FROM music_file WHERE album = music_album.id)")?
@@ -71,9 +76,19 @@ priv fn save_track(mut tx: native.Tx, album: Option<u64>, song: Option<u64>, pat
     }
 }
 
-pub fn save_music_file(album: u64, path: str, bytes: u64, recording: str = "", stamp: str = "") needs { native.Db } fails { native.DbError } {
-    let artist = path.split("/").get_cloned(0) ?? ""
-    native.write { mut tx => save_track(mut tx, .Some(album), .None, path, bytes, core.track_words(path, artist), recording, stamp)? }?
+pub fn individual_track(album: u64, path: str, recording: str, words: str) -> Option<MusicFile> needs { native.Db } fails { native.DbError } {
+    native.first<MusicFile>(sql"SELECT f.path, f.album, f.song, f.recording, f.stamp, f.bytes
+        FROM music_file f JOIN music_song s ON f.song = s.id
+        WHERE f.album = $album AND f.path = $path AND (s.mbid = $recording OR
+            ($recording = '' AND s.version = $words AND ${unambiguous_song()}))")?
+}
+pub fn save_music_files(album: u64, files: Vec<MusicFile>) needs { native.Db } fails { native.DbError } {
+    native.write { mut tx =>
+        for f in files {
+            let artist = f.path.split("/").get_cloned(0) ?? ""
+            save_track(mut tx, .Some(album), .None, f.path, f.bytes, core.track_words(f.path, artist), f.recording, f.stamp)?
+        }
+    }?
 }
 pub fn save_song_file(s: SongToFile, path: str, bytes: u64, stamp: str = "") needs { native.Db } fails { native.DbError } {
     native.write { mut tx => save_track(mut tx, s.album, .Some(s.id), path, bytes, s.version, s.mbid, stamp)? }?

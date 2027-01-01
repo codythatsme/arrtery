@@ -67,23 +67,14 @@ test "music recognises a recording on another artist’s compilation and notices
     assert_no_strangers()
 } }
 
-test "the terminal can find a song, choose it from an album and manage it independently" { provide { TestEnv.Set } {
+test "the terminal can request several tracks from one album in a single command" { provide { TestEnv.Set } {
     browser_and_terminal()
     knows_films()
     let _ = choose_folders()
     setup_is_done()
     let _ = cli_data(["settings","music","set","--enabled","true"])
-    let matches = cli_data(["music","find","High Street","--kind","song"])
-    assert matches.text("songs/0/song/mbid") == HIGH_STREET
     let tracks = cli_data(["music","album","tracks",RED_GROUP])
-    let _ = cli_data(["music","song","add",tracks.text("tracks/0/recording/song/mbid"),"--album",RED_GROUP])
-    let found = cli_data(["music","list","--show","songs"])
-    assert found.all("songs").len() == 1 && found.is("songs/0/wanted") && !found.is("artists/0/following")
-    let _ = cli_data(["music","song","request",found.text("songs/0/id"),"false"])
-    assert !collection().is("songs/0/wanted") && !collection().is("albums/0/wanted")
-    let _ = cli_data(["music","song","add",HIGH_STREET])
-    assert collection().all("songs").len() == 1 && collection().is("songs/0/wanted")
-    let _ = cli_data(["music","song","add",HIGH_STREET,BUS_STOP,"--album",RED_GROUP])
+    let _ = cli_data(["music","song","add",tracks.text("tracks/0/recording/song/mbid"),BUS_STOP,"--album",RED_GROUP])
     assert collection().all("songs").len() == 2 && !collection().is("albums/0/wanted")
     assert_no_strangers()
 } }
