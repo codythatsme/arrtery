@@ -111,24 +111,15 @@ priv fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { dig
 }
 @derive(std.Json) priv struct UseLink {
     priv index: u64, priv address: str, priv key: str, priv folder: str
-    priv search_mode: str = "", priv hourly_limit: Option<u64>, priv daily_limit: Option<u64>
+    priv search_mode: str = ""
 }
-priv fn import_traffic(link: UseLink, site: bool) -> Map<str, str> fails { ApiError } {
-    let settings: Map<str, str> = Map.new()
-    // A new site can see the entire imported backlog on its first tick.
-    if site && link.search_mode.is_empty() { settings.insert("search_mode", "requests") }
-    if !link.search_mode.is_empty() {
-        if !(link.search_mode is "all" | "requests" | "feed" | "paused") { fail bad("search_mode", "Choose a search mode.") }
-        settings.insert("search_mode", link.search_mode.clone())
+priv fn import_search_mode(link: UseLink, site: bool) -> str fails { ApiError } {
+    if !site && !link.search_mode.is_empty() { fail bad("links", "Only search sites can set a search mode.") }
+    match link.search_mode {
+        "" => if site { "requests" } else { "" }
+        "all" | "requests" | "feed" | "paused" => link.search_mode.clone()
+        _ => fail bad("search_mode", "Choose a search mode.")
     }
-    for (field, value) in [("hourly_limit", link.hourly_limit), ("daily_limit", link.daily_limit)] {
-        if value is .Some(n) {
-            if n == 0 || n > arrtery.MOST_SITE_REQUESTS { fail bad(field, "Enter a whole number from 1 to ${arrtery.MOST_SITE_REQUESTS}.") }
-            settings.insert(field.clone(), "$n")
-        }
-    }
-    if !site && !settings.is_empty() { fail bad("links", "Only search sites can set searches and request limits.") }
-    settings
 }
 priv fn preview_of(ticket: str, session: i64) -> ImportSlot needs { Imports, Now } fails { ApiError } {
     Imports.read(ticket, session, Now.running()) ?? { fail bad("ticket", "This preview expired. Connect the app again.") }
@@ -259,8 +250,8 @@ priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response 
         for selected in choice.links {
             let link = slot.data.links.get_cloned(selected.index) ?? { fail bad("links", "Choose a connection from this preview.") }
             let part = part_of(link.part) ?? { fail bad("links", "Unsupported connection.") }
-            let traffic = import_traffic(selected, part.role is .Source)?
-            for key in traffic.keys() { link.settings.insert(key.clone(), traffic.lookup(key) ?? "") }
+            let mode = import_search_mode(selected, part.role is .Source)?
+            if !mode.is_empty() { link.settings.insert("search_mode", mode) }
             if !selected.address.is_empty() {
                 if !(part.role is .Downloader) { fail bad("links", "Use the original address for a search site.") }
                 let address = source_address(selected.address) ?? { fail bad("address", "Check the downloader address and port.") }

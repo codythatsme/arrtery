@@ -29,6 +29,7 @@ pub fn Is.from_text(s: str) -> Option<Is> {
 
 /// Everything known around one title. What belongs to other units is passed over.
 pub struct TitleState {
+    pub search_mode: arrtery.SearchMode = .Requests
     pub requests: Vec<Request> = []
     pub files: Vec<File> = []
     pub downloads: Vec<Download> = []               // the open ones
@@ -105,6 +106,10 @@ pub fn status(t: Title, u: Unit, a: TitleState, now: u64) -> Status {
     if a.picked(u.id) is .Some(p) { return Status { is: .Wanted, said: p.in_words(), next_try: if p.next > now { .Some(p.next) } else { .None } } }
     if resting(t, u, a, now) is .Some(r) { return Status { is: .Wanted, said: r.said(), next_try: .Some(r.until) } }
     if h.turn { return Status { is: .Wanted, said: if h.said == "" { "Download queued" } else { h.said.clone() } } }
+    // Feed updates wake the seeker. A monitored gap has no timed search of its own.
+    if due != NEVER && !a.search_mode.allows_search(a.requests.any({ w => w.personal_for(t, u) })) {
+        return Status { is: .Wanted, said: "Watching for new releases" }
+    }
     if h.looked == 0 || h.looked < since || due <= now {
         if a.busy && urgency(t, u, a.requests, false, now) != .Now { return Status { is: .Wanted, said: "Queued" } }
         return Status { is: .Wanted, said: "Searching", next_try: .Some(now) }

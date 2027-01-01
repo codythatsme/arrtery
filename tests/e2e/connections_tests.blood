@@ -531,12 +531,12 @@ test "a connection that breaks and mends, and open pages hear of it" { provide {
 /// How often a page was told, in one breath, to look at the connections and at how they are.
 priv fn tells_of_health(page: Page) -> u64 needs { Effects } { page.heard("changed").filter({ e => e.all("what").contains(json("connections")) && e.all("what").contains(json("health")) }).len() }
 
-test "a site can be paused without a call and health reports its allowance across a restart" { provide { TestEnv.Set } {
+test "a site can be paused without a call and health reports its traffic across a restart" { provide { TestEnv.Set } {
     nothing_connected()
-    let id = connect("newznab", "{search_mode: paused, hourly_limit: 2, daily_limit: 4}")
+    let id = connect("newznab", "{search_mode: paused}")
     let path = "connections/[id=$id]/traffic"
     let address = quoted(address_of("newznab"))
-    let feed = json("{part: newznab, settings: {address: $address, search_mode: feed, hourly_limit: 2, daily_limit: 4}}")
+    let feed = json("{part: newznab, settings: {address: $address, search_mode: feed}}")
     let probe = try_out(feed.with("{id: $id}"))
     assert probe.is("ok") && probe.text("said").contains("locally")
     assert get("/api/health").at(path).show("search_mode | hourly_used | daily_used") == "paused | 0 | 0"
@@ -546,15 +546,14 @@ test "a site can be paused without a call and health reports its allowance acros
     assert edited.is("settings/key/set")
     let _ = expect_eventually("the capability check and new releases to count", 20) { => get("/api/health").num("$path/hourly_used") == 2 }
     let usage = get("/api/health").at(path)
-    assert usage.show("search_mode | hourly_limit | daily_used | daily_limit | provider_limited") == "feed | 2 | 2 | 4 | false"
-    assert !usage.is_null("retry_at")
+    assert usage.show("search_mode | hourly_used | daily_used") == "feed | 2 | 2"
+    assert usage.is_null("retry_at")
     assert plain_page().text().contains("<small>New releases only</small>")
     let _ = settles("all responses", 1) { => "${times_asked("newznab")}" }
     let n = times_asked("newznab")
     Server.restart_gently()
     assert get("/api/health").at(path) == usage
-    assert !try_out(feed.with("{id: $id}")).is("ok")
-    let pause = json("{part: newznab, settings: {address: $address, search_mode: paused, hourly_limit: 2, daily_limit: 4}}")
+    let pause = json("{part: newznab, settings: {address: $address, search_mode: paused}}")
     assert try_out(pause.with("{id: $id}")).is("ok")
     assert put("/api/connections/$id", pause.encode()).is("settings/key/set")
     assert get("/api/health").at(path).text("search_mode") == "paused"

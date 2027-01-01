@@ -86,7 +86,7 @@ priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -
             let site = part_of(part.part) is .Some(p) && p.role is .Source
             if site { has_sites = true }
             let choice = decode_form<UseLink>(console.put(link, "key", console.string("")))?
-            let traffic = import_traffic(choice, site)?
+            let mode = import_search_mode(choice, site)?
             if selected.contains(i) { fail bad("links","Choose each connection once.") }
             selected.push(i)
             let addr = console.text(link,"address")
@@ -101,10 +101,7 @@ priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -
                 ("folder",console.string(console.text(link,"folder"))), ("replace_credential",console.boolean(console.yes(link,"key")))
             ])
             if site {
-                let limits = arrtery.site_limits(traffic)
-                connection = console.put(connection, "search_mode", console.string(traffic.lookup("search_mode") ?? "all"))
-                connection = console.put(connection, "hourly_limit", console.number(limits.hourly))
-                connection = console.put(connection, "daily_limit", console.number(limits.daily))
+                connection = console.put(connection, "search_mode", console.string(mode))
             }
             connections.push(connection)
         }
@@ -121,7 +118,7 @@ priv fn inspect_import(input: std.json.Value, caller: Caller, mut out: Impact) -
         ]))
     }
     if has_sites {
-        explanation(mut out, "search_quota", "Arrtery contacts enabled search sites directly as soon as you apply. Feeds and searches use the same account quota as Prowlarr. Check the limits for each site before applying.")
+        explanation(mut out, "search_quota", "Arrtery contacts enabled search sites directly, even in dry run. Feeds and searches use the same account quota as Prowlarr. By default, imported gaps wait for new releases.")
     }
     out.deferred.push(if done { "Existing artists, downloaders and folders stay unchanged. Dry run stays on." } else { "Check credentials, folder conflicts and local edits when applying. Dry run stays on." })
     true

@@ -343,7 +343,7 @@ export function Setup({
       const missing = counts.reduce((sum, t) => sum + t.missing, 0)
       item.summary =
         (following ? 'Following ' + following.toLocaleString() : 'Upcoming off') +
-        (missing ? ' · ' + count(missing, 'gap') + ' requested' : ' · No older gaps')
+        (missing ? ' · ' + count(missing, 'gap') + ' selected' : ' · No older gaps')
     }
     const status = Object.values(forms[id] ?? {})
     if (status.includes('error') || (status.length && active !== id)) {

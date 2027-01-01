@@ -14,13 +14,13 @@ test "what is asked for tonight goes first, then who came first, and each is tak
     for _ in 0..4 { taken.push(asked_for(take_next(mut q, 1))) }
     assert taken == ["tonight", "old", "older", "nobody"] && asked_for(take_next(mut q, 2)) == "elsewhere"
 }
-test "whoever stands in a line that closes is told" {
+test "a change of site cancels queued requests without reporting a provider failure" {
     let q = QueryQueue {}
     let _ = open_line(mut q, 1, true)
     let _ = open_line(mut q, 2, true)
     let (a, b) = (stand(mut q, 1, find_it("a"), 0), stand(mut q, 2, find_it("b"), 0))
     assert open_line(mut q, 1, false) == [a] && collect(mut q, b) is .None
-    assert collect(mut q, a) is .Some(x) && x is .Problem { problem } && problem.cause == .Offline
+    assert collect(mut q, a) is .Some(x) && x is .Problem { problem } && problem.cause == .Paused
     // Whoever comes later stands there for whoever opens it again.
     let c = stand(mut q, 1, find_it("c"), 0)
     assert collect(mut q, c) is .None && open_line(mut q, 1, true).is_empty() && asked_for(take_next(mut q, 1)) == "c"

@@ -6,6 +6,7 @@ Before 1.0 a new middle number may change how something works, and says so here.
 
 ## Unreleased
 
+- New indexers watch for releases and search approved requests. Searching old gaps after an import is opt-in. Health shows recent requests and when a rate-limited site will be tried again.
 - Optional music tracking has its own sidebar entry. Follow artists, request albums, scan a music folder and use the indexers and downloaders you already have.
 - Request songs by title or pick several tracks from an album. arrtery checks for the same recording across albums and prefers singles. When it needs an album download, it files only the requested songs.
 - Preview and import a Lidarr library in setup or from Music tracking in Settings. Older gaps are opt-in.

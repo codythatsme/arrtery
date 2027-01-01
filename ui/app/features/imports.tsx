@@ -299,8 +299,10 @@ export function ImportSummary({ plan, edit }: { plan: ImportPlan; edit?: () => v
               c.tracking && [
                 'Older gaps',
                 missing
-                  ? count(missing, app === 'lidarr' ? 'album' : 'release') + ' requested'
-                  : 'None requested',
+                  ? app === 'lidarr'
+                    ? count(missing, 'album') + ' requested'
+                    : count(missing, 'release') + ' monitored'
+                  : 'None selected',
               ],
             !!c.root &&
               c.quality && [
@@ -443,8 +445,8 @@ function ImportPreviewCard({
           {p.links.length ? (
             <>
               <Notice>
-                Arrtery can contact these sites even in dry run. Set limits that leave room for Prowlarr and
-                other apps on the same account.
+                Arrtery contacts these sites directly, even in dry run. Requests count toward the same account
+                quota as Prowlarr.
               </Notice>
               <ImportLinks plan={plan} change={change} />
             </>
@@ -683,26 +685,6 @@ function ImportLinks({ plan, change }: PlanProps) {
                         }[link.search_mode ?? 'requests']
                       }
                     </Muted>
-                    <Row>
-                      <Field
-                        label="Requests per hour"
-                        type="number"
-                        min="1"
-                        max="10000"
-                        placeholder="60"
-                        value={link.hourly_limit ?? ''}
-                        onValue={(n) => edit({ hourly_limit: n ? Number(n) : undefined })}
-                      />
-                      <Field
-                        label="Requests per day"
-                        type="number"
-                        min="1"
-                        max="10000"
-                        placeholder="500"
-                        value={link.daily_limit ?? ''}
-                        onValue={(n) => edit({ daily_limit: n ? Number(n) : undefined })}
-                      />
-                    </Row>
                   </>
                 ) : (
                   <>
@@ -883,8 +865,8 @@ export function TrackingChoices({ plan, change }: PlanProps) {
       />
       {!music && gaps.total > 0 && (
         <Toggle
-          label={gaps.total === 1 ? 'Request 1 older gap' : 'Request all ' + count(gaps.total, 'older gap')}
-          hint="Only missing releases monitored in this folder. Adjust individual titles below."
+          label={gaps.total === 1 ? 'Monitor 1 older gap' : 'Monitor all ' + count(gaps.total, 'older gap')}
+          hint="Watch new releases for missing items monitored in this folder. Choose Feed and searches on an indexer to search its backlog too."
           checked={missing === gaps.total}
           onChange={(on) => change(revise(plan, { missing: on ? gaps.ids : [] }))}
         />
@@ -897,8 +879,10 @@ export function TrackingChoices({ plan, change }: PlanProps) {
       </Disclosure>
       {missing > 0 && (
         <Notice>
-          {count(missing, music ? 'missing album' : 'missing release')} requested. Existing files stay in
-          place.
+          {music
+            ? count(missing, 'missing album') + ' requested'
+            : count(missing, 'missing release') + ' monitored'}
+          . Existing files stay in place.
         </Notice>
       )}
     </Section>
@@ -998,7 +982,7 @@ function TitleChoices({ plan, change }: PlanProps) {
             <>
               {t.missing > 0 &&
                 !c.paused.includes(t.id) &&
-                option('missing', t.id, music ? 'Request missing albums' : 'Request missing releases')}
+                option('missing', t.id, music ? 'Request missing albums' : 'Monitor missing releases')}
               {option('paused', t.id, 'Pause monitoring')}
               {t.future &&
                 (!music || c.upcoming) &&

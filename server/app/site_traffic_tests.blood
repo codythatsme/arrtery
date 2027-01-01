@@ -8,85 +8,63 @@ test "site pacing separates hosts and cannot admit two callers to the same host"
     assert take_site(mut doors, a, 0) == 0
     assert take_site(mut doors, a, 6 * SITE_INTERVAL_NS) > 0
     assert take_site(mut doors, "two.example", 0) == 0
-    leave_site(mut doors, a, 6 * SITE_INTERVAL_NS)
+    leave_site(mut doors, a)
+    // A slow response has already used the entire two-second interval.
+    assert take_site(mut doors, a, 6 * SITE_INTERVAL_NS) == 0
+    leave_site(mut doors, a)
     assert take_site(mut doors, a, 7 * SITE_INTERVAL_NS - 1) == 1
     assert take_site(mut doors, a, 7 * SITE_INTERVAL_NS) == 0
-    assert doors.len() == 2
+    assert SITE_INTERVAL_NS == 2_000_000_000 && doors.len() == 2
 }
 
-test "site pacing hourly and daily windows slide and a short recovery cannot cancel a longer refusal" {
-    let limits = arrtery.SiteLimits { hourly: 2, daily: 3 }
-    let s = SiteUsage { calls: [10, 20] }
-    assert site_ready_at(s, limits) == 3_610
-    s.calls.push(3_611)
-    assert site_ready_at(s, limits) == 86_410
-    record_limit(mut s, 10_000, 4)
-    assert s.until == 11_800 && site_ready_at(s, limits) == 86_410
-    record_limit(mut s, 12_000, 60)
+test "site pacing follows the provider minimum and steps up after repeated refusals" {
+    let s = SiteUsage {}
+    record_limit(mut s, 10_000, 4, 0)
+    assert s.until == 10_060
+    record_limit(mut s, 10_060, 4, 60)
+    assert s.until == 10_120
+    record_limit(mut s, 11_000, 4, 1_000)
+    assert s.until == 11_300
+    record_limit(mut s, 12_000, 1_820, 2_000)
     assert s.until == 15_600
-    record_limit(mut s, 16_000, 180_000)
-    assert site_ready_at(s, limits) == 196_000
-    record_limit(mut s, 200_000, 1)
-    assert s.strikes == 1 && s.until == 201_800
+    record_limit(mut s, 16_000, 180_000, 6_000)
+    assert s.until == 196_000
 }
 
-priv fn site_ask(host: str, hourly: u64 = 2, daily: u64 = 3) -> arrtery.WebRequest {
-    arrtery.WebRequest { url: "https://$host/api", site: .Some(arrtery.SiteRequest { host: host.clone(), limits: arrtery.SiteLimits { hourly, daily } }), changes: false }
+priv fn site_ask(host: str) -> arrtery.WebRequest {
+    arrtery.WebRequest { url: "https://$host/api", site: .Some(arrtery.SiteRequest { host: host.clone() }), changes: false }
 }
 
-test "site pacing charges only indexer traffic and preserves the limit across restarts" {
-    let one = site_ask("one.example")
-    let two = site_ask("two.example")
-    let first = arrtery.Exchange { url: one.url.clone() }
-    let other = arrtery.Exchange { url: two.url.clone() }
-    provide { std.sys.Host, std.tasks.PoolTasks, native.C, arrtery.Web.Canned([first.clone(), first.clone(), other.clone(), other.clone(), first.clone(), first.clone()]) } {
-        provide { native.Db.Memory, TaskSignals.Kept } {
-            store.lay_out()?
-            for n in [100_000u64, 100_030] {
-                provide { Now.At(n), MeteredSites(SITE_INTERVAL_NS) } { assert arrtery.Web.send(one)?.status == 200 }
-            }
-            provide { Now.At(100_040), MeteredSites(SITE_INTERVAL_NS) } {
-                assert (try arrtery.Web.send(one)) is .Err(arrtery.Problem { until: 103_600, .. })
-                assert arrtery.Web.send(two)?.status == 200
-                assert arrtery.Web.send(arrtery.WebRequest { site: .None, ..two.clone() })?.status == 200
-                assert site_usage("two.example", Now.seconds())?.calls.len() == 1
-            }
-            provide { Now.At(103_601), MeteredSites(SITE_INTERVAL_NS) } {
-                assert (try arrtery.Web.send(one)) is .Err(arrtery.Problem { cause: .Turn, until: 186_400, .. })
-                assert arrtery.Web.send(arrtery.WebRequest { changes: true, ..one.clone() })?.status == 200
-            }
-            provide { Now.At(108_000), MeteredSites(SITE_INTERVAL_NS) } { assert (try arrtery.Web.send(one)) is .Err(arrtery.Problem { until: 186_400, .. }) }
-            provide { Now.At(186_401), MeteredSites(SITE_INTERVAL_NS) } {
-                assert (try arrtery.Web.send(one)) is .Err(arrtery.Problem { cause: .Turn, until: 186_430, .. })
-            }
-            provide { Now.At(186_430), MeteredSites(SITE_INTERVAL_NS) } { assert arrtery.Web.send(one)?.status == 200 }
-            assert arrtery.Canned.unmet().is_empty() && arrtery.Canned.asks().len() == 6
-        }
-    }
-}
-
-test "site pacing keeps the sixth call for fetching even when a feed or a second connection asks" {
-    let q = site_ask("one.example", 6, 96)
-    let get = arrtery.WebRequest { changes: true, ..q.clone() }
-    provide { std.sys.Host, std.tasks.PoolTasks, native.C, arrtery.Web.Canned([arrtery.Exchange { url: q.url.clone() }]) } {
+test "site pacing reports calls without ever using the counts to block a request" {
+    let q = site_ask("one.example")
+    let exchange = arrtery.Exchange { url: q.url.clone() }
+    provide { std.sys.Host, std.tasks.PoolTasks, native.C, arrtery.Web.Canned([exchange.clone(), exchange]) } {
         provide { native.Db.Memory, TaskSignals.Kept, Now.At(150_000), MeteredSites(SITE_INTERVAL_NS) } {
             store.lay_out()?
-            let before = SiteUsage { calls: [147_000, 148_000, 149_000, 149_100, 149_200] }
+            let settings = plain([("address", "https://one.example/api")])
+            let _ = store.connect("newznab", "Site", settings, 100)?
+            let before = SiteUsage {}
+            for i in 0..600 { before.calls.push(147_000 + i * 4) }
             save_usage("one.example", before)?
-            assert (try arrtery.Web.send(q)) is .Err(arrtery.Problem { cause: .Turn, until: 150_600, .. })
-            assert site_usage("one.example", Now.seconds())? == before
-            assert arrtery.Web.send(get)?.status == 200
-            assert (try arrtery.Web.send(get)) is .Err(arrtery.Problem { cause: .Offline, until: 150_600, .. })
-            assert arrtery.Canned.asks().len() == 1
+            let budgets = budgets_of(store.connections()?, Now.seconds())?
+            assert budgets.len() == 1 && budgets[0].requests_only && budgets[0].left(Now.seconds()) == std.u64.MAX
+            assert arrtery.Web.send(q)?.status == 200
+            assert arrtery.Web.send(arrtery.WebRequest { site: .None, ..q.clone() })?.status == 200
+            assert arrtery.Canned.unmet().is_empty()
+            let .Some(t) = connections_health()?[0].traffic else { return assert false }
+            assert t.hourly_used == 601 && t.daily_used == 601 && t.retry_at.is_none()
+            assert site_usage("one.example", 236_400)?.calls.is_empty()
         }
     }
 }
 
-test "site pacing shares a 429 across callers, honors longer delays and escalates a second rejection" {
-    let q = site_ask("one.example", 20, 100)
+test "site pacing shares a provider wait across callers and restarts and recovers on success" {
+    let q = site_ask("one.example")
     let busy = arrtery.Exchange { url: q.url.clone(), status: 429, headers: [arrtery.Pair { key: "retry-after", value: "1800" }] }
-    let later = arrtery.Exchange { headers: [arrtery.Pair { key: "Retry-After", value: "3" }], ..busy.clone() }
-    provide { std.sys.Host, std.tasks.PoolTasks, native.C, arrtery.Web.Canned([busy, later]) } {
+    let other = site_ask("two.example")
+    let next = arrtery.Exchange { url: other.url.clone() }
+    let ok = arrtery.Exchange { url: q.url.clone() }
+    provide { std.sys.Host, std.tasks.PoolTasks, native.C, arrtery.Web.Canned([busy, next, ok]) } {
         provide { native.Db.Memory, TaskSignals.Kept } {
             store.lay_out()?
             provide { Now.At(150_000), MeteredSites(SITE_INTERVAL_NS) } {
@@ -95,26 +73,28 @@ test "site pacing shares a 429 across callers, honors longer delays and escalate
             }
             provide { Now.At(151_799), MeteredSites(SITE_INTERVAL_NS) } {
                 assert (try arrtery.Web.send(site_ask("ONE.example:443"))) is .Err(arrtery.Problem { until: 151_800, .. })
+                assert arrtery.Web.send(other)?.status == 200
             }
-            provide { Now.At(151_800), MeteredSites(SITE_INTERVAL_NS) } { assert arrtery.Web.send(q)?.limited_until == 155_400 }
-            provide { Now.At(152_000), MeteredSites(SITE_INTERVAL_NS) } { assert (try arrtery.Web.send(q)) is .Err(arrtery.Problem { until: 155_400, .. }) }
-            assert arrtery.Canned.unmet().is_empty() && arrtery.Canned.asks().len() == 2
+            provide { Now.At(151_800), MeteredSites(SITE_INTERVAL_NS) } {
+                assert arrtery.Web.send(q)?.status == 200
+                let after = site_usage("one.example", 151_800)?
+                assert after.calls.len() == 2 && after.until == 0 && after.level == 3
+            }
+            assert arrtery.Canned.unmet().is_empty() && arrtery.Canned.asks().len() == 3
         }
     }
 }
 
-test "site pacing never tests a paused site, accepts a local limit change and rejects invalid limits" {
+test "site pacing uses the same default for direct and imported sites and keeps mode edits local" {
     let before = plain([("address", "https://index.example"), ("key", "sample")])
     for id in ["newznab", "torznab"] {
         let .Some(part) = part_of(id) else { return assert false }
-        let edit = checked(part, typed("{\"address\":\"https://index.example\",\"search_mode\":\"feed\",\"hourly_limit\":6,\"daily_limit\":96}"), .Some(before.clone()), [])?
-        let limits = arrtery.site_limits(edit)
-        assert limits.mode == .Feed && limits.hourly == 6 && limits.daily == 96
+        let direct = checked(part, typed("{\"address\":\"https://index.example\"}"), .Some(before.clone()), [])?
+        let imported = import_search_mode(UseLink { index: 0, address: "", key: "", folder: "" }, true)?
+        assert arrtery.search_mode(direct) == .Requests && imported == "requests"
+        let edit = checked(part, typed("{\"address\":\"https://index.example\",\"search_mode\":\"all\"}"), .Some(before.clone()), [])?
+        assert arrtery.search_mode(edit) == .All
         assert local_site_edit(edit, before) && !local_site_edit(before, before)
-        assert feed_interval(limits, 0, true) == 2_700
-        for bad in ["-1", "0", "1.4", "10001"] {
-            assert (try checked(part, typed("{\"address\":\"https://index.example\",\"hourly_limit\":$bad}"), .Some(before.clone()), [])) is .Err(_)
-        }
     }
     let paused = plain([("search_mode", "paused")])
     assert local_site_edit(paused, before)
@@ -122,22 +102,14 @@ test "site pacing never tests a paused site, accepts a local limit change and re
     assert !is_due(CrashRecord { id: 1 }, .Source, .Some(s), 40, 554)
 }
 
-test "site pacing shares the strictest limits and rejects a queued request after a pause" {
-    let q = site_ask("one.example", 60, 500)
-    let one = plain([("address", "https://API.ONE.example.:443/api"), ("hourly_limit", "3")])
-    let two = plain([("address", "api.one.example/path"), ("daily_limit", "40")])
-    let other = plain([("address", "https://two.example/api"), ("daily_limit", "5")])
+test "site pacing rejects a queued request after a pause" {
+    let q = site_ask("one.example")
+    let one = plain([("address", "https://ONE.example.:443/api")])
     provide { std.sys.Host, std.tasks.PoolTasks, native.C, arrtery.Web.Canned([]) } {
         provide { native.Db.Memory, TaskSignals.Kept, Now.At(150_000), MeteredSites(SITE_INTERVAL_NS) } {
             store.lay_out()?
             let id = store.connect("newznab", "one", one, 100)?
-            let _ = store.connect("torznab", "two", two, 100)?
-            let _ = store.connect("newznab", "three", other, 100)?
-            let all = store.connections()?
-            let host = saved_host(all[0])
-            let limits = shared_limits(host, arrtery.SiteLimits {}, all)
-            assert host == "api.one.example" && limits.hourly == 3 && limits.daily == 40
-            let queued = arrtery.SiteRequest { host, limits: arrtery.site_limits(one), connection: id }
+            let queued = arrtery.SiteRequest { host: "one.example", connection: id }
             one.insert("search_mode", "paused")
             store.reconnect(id, "one", one, 110)?
             assert (try arrtery.Web.send(arrtery.WebRequest { site: .Some(queued), ..q.clone() })) is .Err(arrtery.Problem { cause: .Paused, .. })
@@ -160,17 +132,15 @@ test "site pacing waits out a quick restart without reporting an outage or holdi
         store.lay_out()?
         let short = SiteUsage { calls: [149_999] }
         save_usage("one.example", short)?
-        assert site_ready_at(short, arrtery.SiteLimits {}) == 0
         assert first_turn("one.example", 10, 20)? == SITE_INTERVAL_NS + 10
         assert first_turn("two.example", 10, 20)? == 0
         assert first_turn("one.example", 10, SITE_INTERVAL_NS + 10)? == 0
-        assert site_ready_at(short, arrtery.SiteLimits { hourly: 1 }) == 153_599
     }
 }
 
 test "site pacing reports rolling local use and host cooldowns without sending a request" {
-    let one = plain([("address", "https://api.one.example/api"), ("hourly_limit", "2"), ("search_mode", "feed")])
-    let two = plain([("address", "https://API.ONE.EXAMPLE."), ("daily_limit", "4")])
+    let one = plain([("address", "https://api.one.example/api"), ("search_mode", "feed")])
+    let two = plain([("address", "https://API.ONE.EXAMPLE.")])
     provide { std.sys.Host, std.tasks.PoolTasks, native.C, native.Db.Memory, Now.At(150_000) } {
         store.lay_out()?
         let _ = store.connect("newznab", "primary", one, 100)?
@@ -181,24 +151,34 @@ test "site pacing reports rolling local use and host cooldowns without sending a
         save_usage(host, usage)?
         let h = connections_health()?
         let .Some(first) = h[0].traffic else { return assert false }
-        assert first.search_mode == "feed" && !first.provider_limited
+        assert first.search_mode == "feed" && first.retry_at.is_none()
         assert first.hourly_used == 2 && first.daily_used == 4
-        assert first.hourly_limit == 2 && first.daily_limit == 4 && first.retry_at == .Some(196_400)
-        assert h[1].traffic is .Some(second) && second.search_mode == "all" && second.hourly_used == 2 && second.daily_limit == 4
+        assert h[1].traffic is .Some(second) && second.search_mode == "requests" && second.hourly_used == 2 && second.daily_used == 4
         assert h[2].traffic.is_none() && !std.json.encode(h).contains(host)
-        record_limit(mut usage, 150_000, 60_000)
+        record_limit(mut usage, 150_000, 43_200, 0)
         save_usage(host, usage)?
-        assert connections_health()?[0].traffic is .Some(blocked) && blocked.provider_limited && blocked.retry_at == .Some(210_000)
+        assert connections_health()?[0].traffic is .Some(blocked) && blocked.retry_at == .Some(193_200)
         assert site_usage(host, 150_000)?.calls.len() == 4
     }
 }
 
-test "site pacing defers a multi-page feed before the last request is spent" {
-    let limits = arrtery.SiteLimits { mode: .Feed, hourly: 6, daily: 96 }
-    let used = SiteUsage { calls: [100, 110, 311, 315, 319] }
-    assert site_ready_at(used, limits) == 0
-    assert room_for_feed(used, limits) == 3_710
-    assert room_for_feed(SiteUsage {}, arrtery.SiteLimits { hourly: 1, daily: 1 }) == 0
-    assert room_for_feed(SiteUsage { calls: [42] }, arrtery.SiteLimits { hourly: 1, daily: 1 }) == 86_442
-    assert room_for_feed(SiteUsage { until: 99_000, ..used }, limits) == 99_000
+priv layer Sources.Busy: core.Sources {
+    fn find(source: core.ConnectionId, query: arrtery.Query, after: str) -> arrtery.Page fails { arrtery.Problem } {
+        if query.want is .Episode { fail arrtery.Problem { cause: .Offline, said: "Wait", until: 1_800 } }
+        arrtery.Page { offers: [] }
+    }
+    fn fetch(source: core.ConnectionId, key: str) -> arrtery.Payload fails { arrtery.Problem } {
+        fail arrtery.Problem { cause: .Offline, said: "Unexpected fetch" }
+    }
+}
+
+test "site pacing stops the manual release list after an episode search gets a provider wait" {
+    provide { std.sys.Host, std.tasks.PoolTasks, OfferCache.Kept, ChangeFeed.Silent, Now.At(1_000), Sources.Busy } {
+        let questions: Vec<arrtery.Query> = [
+            arrtery.Query { want: .Episode { season: 1, episode: 5 } }
+            arrtery.Query { want: .Season { season: 1 } }
+        ]
+        let problem = fill_from(core.ConnectionId { n: 1 }, 2, 3, questions)
+        assert problem is .Some(s) && s.until == 1_800
+    }
 }

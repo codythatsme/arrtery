@@ -73,7 +73,7 @@ test "a late dry run cannot overwrite a newer quality choice" {
         assert keep_dry_run(t, lower, core.Exclusions {}, [], [late])?
     } }
 }
-test "a dry run forgets only a disconnected or paused site's choices and refuses late answers" {
+test "a dry run keeps choices across search mode edits and forgets a changed, disconnected or paused site's choices and refuses late answers" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         let t = library()?
         let first = connect("newznab", "First", Map.new(), NOW)?
@@ -87,6 +87,15 @@ test "a dry run forgets only a disconnected or paused site's choices and refuses
         assert title_record(t)? is .Some(left) && left.changed > before.changed && left.around.search_records == [k.clone()]
         assert !keep_dry_run(t, choice, core.Exclusions {}, [], [h])?
         let settings = Map.new<str, str>()
+        for mode in ["all", "requests", "feed"] {
+            settings.insert("search_mode", mode.clone())
+            reconnect(other, "Other", settings, NOW + 10)?
+            assert title_record(t)? is .Some(active) && active.around.search_records == [k.clone()]
+        }
+        settings.insert("address", "https://another.example")
+        reconnect(other, "Other", settings, NOW + 20)?
+        assert title_record(t)? is .Some(changed) && changed.around.search_records.is_empty()
+        assert keep_dry_run(t, choice, core.Exclusions {}, [], [k.clone()])?
         settings.insert("search_mode", "paused")
         reconnect(other, "Other", settings, NOW + 30)?
         assert !keep_dry_run(t, choice, core.Exclusions {}, [], [k])?

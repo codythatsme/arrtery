@@ -242,7 +242,12 @@ async function review({ goto, shoot, page, button, base, context, see }, prefix)
   for (const route of screens) {
     await goto(route)
     if (route === 'health') {
-      await page.getByRole('link', { name: 'Example Index Connected', exact: true }).waitFor()
+      await page
+        .getByRole('link', {
+          name: 'Example Index Feed and requests Requests · 0 in the last hour · 0 in the last 24 hours',
+          exact: true,
+        })
+        .waitFor()
     }
     await shoot(prefix + '-' + (route.replaceAll('/', '-') || 'overview'))
   }
@@ -2060,13 +2065,12 @@ async function setup(p) {
   const searches = loc('combobox', 'Searches')
   assert.equal(await searches.inputValue(), 'requests')
   await see(/Imported gaps wait for new releases/)
-  await fill('Requests per hour', '6')
-  await fill('Requests per day', '96')
+  await searches.selectOption('all')
+  await see(/Also search the imported backlog/)
   await searches.selectOption('feed')
   await see(/Older requests may stay unfilled/)
   await searches.selectOption('requests')
-  assert.equal(await page.getByLabel('Requests per hour').inputValue(), '6')
-  assert.equal(await page.getByLabel('Requests per day').inputValue(), '96')
+  await see(/Imported gaps wait for new releases/)
   assert.ok(await loc('button', 'Keep selection').isDisabled())
   assert.equal(await page.getByLabel(/Original folder/).count(), 0)
   await button('Discard')
@@ -2079,7 +2083,7 @@ async function setup(p) {
   await expand(page, 'Review titles')
   await expand(page, /Harbour Lights/)
   await see('Tags will transfer with this title.')
-  const gaps = page.getByLabel('Request missing releases')
+  const gaps = page.getByLabel('Monitor missing releases')
   assert.ok(!(await gaps.isChecked()))
   await gaps.check()
   await expand(page, 'Notifications')
@@ -2174,9 +2178,9 @@ async function setup(p) {
   await see('Step 8 of 8')
   await expand(page, 'Review titles')
   await expand(page, /Harbour Lights/)
-  const individual = loc('checkbox', 'Request missing releases')
+  const individual = loc('checkbox', 'Monitor missing releases')
   assert.ok(await individual.isChecked())
-  const bulk = loc('switch', /^Request (all )?[\d,]+ older gap/)
+  const bulk = loc('switch', /^Monitor (all )?[\d,]+ older gap/)
   if (!(await bulk.isChecked())) await bulk.click()
   assert.ok(await bulk.isChecked())
   await bulk.click()

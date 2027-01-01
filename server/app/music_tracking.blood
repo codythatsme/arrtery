@@ -142,10 +142,10 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Vec<MusicWait>
         let query = p.query()
         let found: Vec<MusicOffer> = []
         for c in all {
-            // Another connection to this host may just have spent its last call.
-            let .Some(site) = budget_of(c, all, now)? else { continue }
+            // Another connection may just have been asked to wait by the same host.
+            let .Some(site) = budget_of(c, now)? else { continue }
             if previous is .Some(w) && w.grabs.find({ f => f.source == site.source && f.pass == pass }) is .Some(f) {
-                if site.left(.Soon, now) > 0 { found.push(f.clone()) }
+                if site.left(now) > 0 { found.push(f.clone()) }
                 else if site.well || (c.connection.problem is .Some(t) && t.until > 0) { next.grabs.push(f.clone()) }
                 continue
             }
@@ -155,15 +155,19 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Vec<MusicWait>
                 next.sites.len() - 1
             }
             if next.sites[at].pass != pass { continue }
-            let only_one = site.per_day == 1 || site.hour.limit == 1 || site.day.limit == 1
-            let left = site.left(if only_one { .Soon } else { .Whenever }, now)
+            let left = site.left(now)
             if left == 0 { blocked = true; continue }
             let after = next.sites[at].after.clone()
             for _ in 0..std.num.min(left, 2) {
                 if !TaskSignals.open() || DryRun.only() != only || !store.still_seeking(b, now)? { return false }
                 asked = true
                 let page = core.Sources.find(site.source, query, after) catch {
-                    arrtery.Problem { until, .. } => { if until > now { blocked = true }; break }
+                    arrtery.Problem { cause, until, .. } => {
+                        // Changing the site's mode can cancel a queued request before it reaches the provider.
+                        if cause == .Paused { return true }
+                        if until > now { blocked = true }
+                        break
+                    }
                 }
                 answered = true
                 for o in page.offers {
@@ -228,7 +232,8 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Vec<MusicWait>
                     }
                     continue
                 }
-                arrtery.Problem { until, .. } => {
+                arrtery.Problem { cause, until, .. } => {
+                    if cause == .Paused { return true }
                     if until > now { next.grabs.push(f.clone()) }
                     continue
                 }
@@ -262,8 +267,8 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Vec<MusicWait>
         for x in mut next.sites {
             if x.pass < passes.len() || x.again > now || next.grabs.any({ f => f.source == x.source }) { continue }
             let .Some(c) = all.find({ c => c.connection.id == x.source }) else { continue }
-            let .Some(site) = budget_of(c, all, now)? else { continue }
-            if site.left(.Soon, now) == 0 { continue }
+            let .Some(site) = budget_of(c, now)? else { continue }
+            if site.left(now) == 0 { continue }
             x.pass = 0
             next.due = now
         }

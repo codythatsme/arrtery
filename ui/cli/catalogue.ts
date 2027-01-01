@@ -302,7 +302,7 @@ command('setup import apply', 'POST setup/import', 'Apply reviewed imports while
   input: 'imports',
   example: '--input choices.json --preview',
   notes:
-    'Preview without credentials. For each non-null data.effects[].links[].secret_field, pass --secret-fd links.CHOICE.INDEX.key=N on confirmation. Both indices start at 0. On Prowlarr links, set search_mode to requests (default), feed, all or paused. Set hourly_limit and daily_limit to leave room for other apps. Inspect data.conflict_details after applying.',
+    'Preview without credentials. For each non-null data.effects[].links[].secret_field, pass --secret-fd links.CHOICE.INDEX.key=N on confirmation. Both indices start at 0. On Prowlarr links, set search_mode to requests (default), feed, all or paused. Inspect data.conflict_details after applying.',
   check: 'status',
   related: ['setup import draft', 'connections test', 'activity list', 'blocklist list', 'recognition show'],
 })
@@ -577,7 +577,7 @@ command('connections test', 'POST connections/try', 'Check a form before saving 
   related: ['connections fields', 'connections show', 'connections add', 'connections set'],
   example: '--id 3 category=evenings',
   notes:
-    'Use connections fields PART --json for live choices. Keep a stored secret by omitting it. For a shared indexer, check available quota first. Use search_mode=paused to stop requests, feed for new releases only, requests to also search approved requests and manual picks, or all to search imported gaps too. Set hourly_limit and daily_limit to leave room for other apps.',
+    'Use connections fields PART --json for live choices. Keep a stored secret by omitting it. New indexers default to search_mode=requests for new releases, approved requests and manual picks. Choose all to search imported gaps too, feed for new releases only or paused to stop all requests.',
 })
 command('connections add', 'POST connections', 'Save a tested new connection', {
   ...connect,
@@ -1091,7 +1091,7 @@ command('news', 'GET news', 'Read recent activity, newest first', {
 command('health', 'GET health', 'Inspect connection, storage and backup problems', {
   options: [control(flag('check', 'Exit 1 on any problem'))],
   notes:
-    'For each search site, traffic shows the mode, requests reserved by this server in the last hour and 24 hours, effective limits and any retry time. Other apps can use more of the account. Reading health never spends quota.',
+    'For each search site, traffic shows the mode, requests sent by this server in the last hour and 24 hours and any provider retry time. Other apps can use more of the account. Reading health never spends quota.',
   terms: 'search indexer quota rate limits traffic cooldown',
   related: ['connections list', 'connections test'],
 })

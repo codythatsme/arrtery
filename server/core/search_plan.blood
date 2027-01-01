@@ -81,31 +81,20 @@ priv fn jitter(key: u64, tries: u32, most: u64) -> u64 {
     (y ^ (y >> 29)) % most
 }
 
-/// A source can have an account quota and two rolling limits of our own.
-@derive(Copy, Eq, Show) pub struct SearchWindow { pub limit: u64 = 0, pub used: u64 = 0 }
-
-/// Keep a quarter of each allowance for releases and personal requests.
-pub fn SearchWindow.left(w: SearchWindow, u: arrtery.Urgency) -> u64 {
-    if w.limit == 0 { return std.u64.MAX }
-    let top = if u == .Whenever { std.num.min(w.limit, 1_000_000_000) * 3 / 4 } else { w.limit }
-    top.saturating_sub(w.used)
-}
-
-@derive(Eq, Show) pub struct SearchBudget {
+/// Only sites that report an account quota have a finite search budget.
+@derive(Copy, Eq, Show) pub struct SearchBudget {
     pub source: ConnectionId
     pub requests_only: bool = false
     pub per_day: u64 = 0                      // 0: the site has not said
     pub used: u64 = 0                         // since the day began
     pub renews: u64 = 0                       // when the next day begins
     pub well: bool = true                     // it can be asked at all
-    pub hour: SearchWindow = SearchWindow {}
-    pub day: SearchWindow = SearchWindow {}
-    pub opens: u64 = 0                        // when the next request drops out of a rolling window
 }
-pub fn SearchBudget.left(b: SearchBudget, u: arrtery.Urgency, now: u64) -> u64 {
+
+pub fn SearchBudget.left(b: SearchBudget, now: u64) -> u64 {
     if !b.well { return 0 }
-    let account = SearchWindow { limit: b.per_day, used: if b.renews <= now { 0 } else { b.used } }
-    std.num.min(account.left(u), std.num.min(b.hour.left(u), b.day.left(u)))
+    if b.per_day == 0 { return std.u64.MAX }
+    b.per_day.saturating_sub(if b.renews <= now { 0 } else { b.used })
 }
 
 /// One unit that is wanted and not on its way.
@@ -174,11 +163,9 @@ pub fn plan_seek(all: Vec<SearchTarget>, budgets: Vec<SearchBudget>, most: u64, 
         let sources: Vec<ConnectionId> = []
         for b in mut left {
             if !q.allows(b) { continue }
-            if b.left(q.urgency, now) < queries.len() { continue }
+            if b.left(now) < queries.len() { continue }
             sources.push(b.source)
             b.used = if b.renews <= now { queries.len() } else { std.u64.saturating_add(b.used, queries.len()) }
-            b.hour.used = b.hour.used.saturating_add(queries.len())
-            b.day.used = b.day.used.saturating_add(queries.len())
             if b.renews <= now { b.renews = now + DAY }
         }
         if sources.is_empty() {
@@ -186,7 +173,6 @@ pub fn plan_seek(all: Vec<SearchTarget>, budgets: Vec<SearchBudget>, most: u64, 
             for b in budgets {
                 if !b.well || !q.allows(b) { continue }
                 if b.renews > now { p.next = sooner(p.next, b.renews) }
-                if b.opens > now { p.next = sooner(p.next, b.opens) }
             }
             continue
         }
@@ -209,7 +195,9 @@ pub fn queries_for(t: Title, u: Unit, whole_season: bool) -> Vec<arrtery.Query> 
     for x in u.numbers { if x.by is .Other && (x.season, x.episode) != (n.season, n.episode) && !others.any({ o => o.season == x.season && o.episode == x.episode }) { others.push(x.clone()) } }
     if whole_season {
         let out: Vec<arrtery.Query> = [query_of(t, season, .Season { season: n.season })]
-        for x in others { if x.season != n.season { out.push(query_of(t, season, .Season { season: x.season })) } }
+        for x in others {
+            if !out.any({ q => q.want == .Season { season: x.season } }) { out.push(query_of(t, season, .Season { season: x.season })) }
+        }
         return out
     }
     // A show that counts by the year is posted by its days, and nobody would find episode 243 of 2026.
