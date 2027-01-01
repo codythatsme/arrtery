@@ -2,7 +2,12 @@ namespace core
 
 /// The disambiguation may be the only visible difference between two recordings.
 pub fn song_label(title: str, detail: str) -> str {
-    if detail == "" || plain_words(title).ends_with(" ${plain_words(detail)}") { title.clone() } else { "$title ($detail)" }
+    if detail == "" || marked_version(title, detail) { title.clone() } else { "$title ($detail)" }
+}
+priv fn marked_version(title: str, detail: str) -> bool {
+    let name = std.text.lower(title.trim())
+    let suffix = std.text.lower(detail)
+    name.ends_with("($suffix)") || name.ends_with("[$suffix]") || name.ends_with(" - $suffix")
 }
 
 /// Do not discard version information when comparing a name. Only the leading disc and track
@@ -29,7 +34,7 @@ pub fn track_words(file: str, artist: str) -> str {
     // A bonus disc can have its own version even on an otherwise ordinary album.
     for dir in folder_of(file).split("/") {
         let kind = music_kind(dir)
-        if kind != "Album" && plain_words(dir) != a && !" $words ".contains(" ${std.text.lower(kind)} ") { return "" }
+        if kind != "Album" && plain_words(dir) != a && !marked_version(without_ending(name_of(file)), kind) { return "" }
     }
     words
 }

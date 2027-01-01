@@ -25,19 +25,19 @@ priv fn unambiguous_song() -> sql.Query {
 }
 priv fn song_here(catalogue: bool = false) -> sql.Query {
     let credit = if catalogue { sql"s.credit" } else { sql"(SELECT words FROM music_artist WHERE id = s.artist)" }
+    let track = sql"SELECT 1 FROM music_file f JOIN music_album local ON f.album = local.id
+        WHERE f.recording = '' AND (local.kind NOT IN ('Live','Remix') OR lower(s.detail) = lower(local.kind))"
     sql"(EXISTS(SELECT 1 FROM music_file f WHERE f.recording <> '' AND f.recording = s.mbid)
-        OR (${unambiguous_song()}
-            AND EXISTS(SELECT 1 FROM music_album local JOIN music_file f ON f.album = local.id
-                WHERE f.recording = '' AND ((local.artist = s.artist AND f.words = s.version)
-                    OR (local.artist IS NOT s.artist AND f.words = $credit || ' ' || s.version))
-                AND (local.kind NOT IN ('Live','Remix') OR instr(' ' || f.words || ' ', ' ' || lower(local.kind) || ' ') > 0))))"
+        OR (${unambiguous_song()} AND (
+            EXISTS($track AND f.words = s.version AND local.artist = s.artist)
+            OR EXISTS($track AND f.words = $credit || ' ' || s.version AND local.artist IS NOT s.artist))))"
 }
 priv fn missing_song(now: u64) -> sql.Query {
     sql"s.wanted AND s.released <= ${music_day(now)} AND NOT ${song_here()}"
 }
 
 @derive(sql.Row, std.Json, Eq, Show) pub struct SongState { pub mbid: str, pub wanted: bool, pub here: bool }
-@derive(std.Json) priv struct SongMatch { priv mbid: str, priv artist: str, priv words: str, priv version: str }
+@derive(std.Json) priv struct SongMatch { priv mbid: str, priv artist: str, priv words: str, priv version: str, priv detail: str }
 
 /// A later selection may contain just one of two identically named performances.
 /// Cache only the conflicting catalogue IDs, without adding the other choices to the collection.
@@ -52,11 +52,12 @@ pub fn note_recordings(items: Vec<arrtery.Recording>) needs { native.Db } fails 
 priv fn music_choices(items: Vec<arrtery.Recording>) -> sql.Query {
     let names = items.map({ r => SongMatch {
         mbid: r.song.mbid.clone(), artist: r.artist.mbid.clone(), words: music_words(r.artist.name),
-        version: music_words(core.song_label(r.song.title, r.song.detail))
+        version: music_words(core.song_label(r.song.title, r.song.detail)), detail: r.song.detail.clone()
     } })
     sql"WITH choices AS (
         SELECT DISTINCT json_extract(value,'$$.mbid') AS mbid, json_extract(value,'$$.artist') AS performer,
-            json_extract(value,'$$.words') AS words, json_extract(value,'$$.version') AS version FROM json_each(${std.json.encode(names)})
+            json_extract(value,'$$.words') AS words, json_extract(value,'$$.version') AS version, json_extract(value,'$$.detail') AS detail
+            FROM json_each(${std.json.encode(names)})
     )"
 }
 
@@ -67,7 +68,7 @@ pub fn song_states(items: Vec<arrtery.Recording>) -> Vec<SongState> needs { nati
         SELECT c.mbid, c.words AS credit, coalesce(t.id,0) AS id, coalesce(t.wanted,0) AS wanted,
             coalesce(t.artist, (SELECT id FROM music_artist WHERE mbid = c.performer),
                 (SELECT min(id) FROM music_artist WHERE words = c.words HAVING count(*) = 1 AND max(mbid) IS NULL)) AS artist,
-            coalesce(t.version, c.version) AS version FROM choices c LEFT JOIN music_song t ON t.mbid = c.mbid
+            coalesce(t.version, c.version) AS version, coalesce(t.detail, c.detail) AS detail FROM choices c LEFT JOIN music_song t ON t.mbid = c.mbid
     ) SELECT s.mbid, s.wanted, ${song_here(true)} AS here FROM candidates s")?
 }
 

@@ -8,7 +8,9 @@ export function songName({ title, detail }: Recording['song']) {
   if (!detail) return title
   const suffix = detail.toLowerCase()
   const name = title.toLowerCase()
-  return name.endsWith('(' + suffix + ')') || name.endsWith(' ' + suffix)
+  return name.endsWith('(' + suffix + ')') ||
+    name.endsWith('[' + suffix + ']') ||
+    name.endsWith(' - ' + suffix)
     ? title
     : title + ' (' + detail + ')'
 }

@@ -1342,7 +1342,7 @@ CREATE INDEX music_song_album ON music_song(album);
 CREATE INDEX music_file_album ON music_file(album);
 CREATE INDEX music_file_song ON music_file(song);
 CREATE INDEX music_file_recording ON music_file(recording) WHERE recording <> '';
-CREATE INDEX music_file_words ON music_file(album, words) WHERE recording = '';
+CREATE INDEX music_file_words ON music_file(words, album) WHERE recording = '';
 CREATE INDEX music_rejection_album ON music_rejection(album) WHERE album IS NOT NULL;
 CREATE INDEX music_rejection_song ON music_rejection(song) WHERE song IS NOT NULL;
 CREATE INDEX download_album ON download(album) WHERE album IS NOT NULL;
