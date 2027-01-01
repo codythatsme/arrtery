@@ -40,18 +40,19 @@ priv fn read_quality(saved: Option<str>) -> core.Quality fails { native.DbError 
     core.Quality { shows: k.shows.read()?, films: k.films.read()? }
 }
 
-@derive(sql.Row) priv struct SearchChoice { priv kind: str, priv resolution: Option<str>, priv size: Option<str>, priv defaults: Option<str> }
-priv fn still_chosen(mut tx: native.Tx, id: core.TitleId, choice: core.Choice) -> bool needs { native.Db } fails { native.DbError } {
-    let .Some(t) = tx.first<SearchChoice>(sql"SELECT kind, resolution, size, (SELECT value FROM setting WHERE name = 'quality') AS defaults
-        FROM title WHERE id = ${id.n} AND removed IS NULL")? else { return false }
+@derive(sql.Row) priv struct SearchChoice { priv kind: str, priv resolution: Option<str>, priv size: Option<str>, priv defaults: Option<str>, priv exclusions: Option<str> }
+priv fn still_chosen(mut tx: native.Tx, id: core.TitleId, choice: core.Choice, exclude: core.Exclusions, allowed: Vec<str>) -> bool needs { native.Db } fails { native.DbError } {
+    let .Some(t) = tx.first<SearchChoice>(sql"SELECT kind, resolution, size, (SELECT value FROM setting WHERE name = 'quality') AS defaults,
+        (SELECT value FROM setting WHERE name = 'excluded formats') AS exclusions
+        FROM title WHERE id = ${id.n} AND removed IS NULL AND hold = '' AND allowed = ${std.text.join(allowed, ",")}")? else { return false }
+    let current = if t.exclusions is .Some(text) { doc_of<core.Exclusions>(text, "the setting excluded formats")? } else { core.Exclusions {} }
+    if current != exclude { return false }
     if t.resolution is .Some(resolution) && t.size is .Some(size) { return ChoiceText { resolution, size }.read()? == choice }
     read_quality(t.defaults)?.of(kind_of(t.kind), .None) == choice
 }
-@derive(Copy, std.Json, Eq, Show) pub struct Exclusions { pub full_disc: bool, pub remux: bool, pub three_d: bool }
-pub fn exclusions() -> Exclusions needs { native.Db } fails { native.DbError } {
-    kept<Exclusions>("excluded formats")? ?? Exclusions { full_disc: false, remux: false, three_d: false }
+pub fn exclusions() -> core.Exclusions needs { native.Db } fails { native.DbError } {
+    kept<core.Exclusions>("excluded formats")? ?? core.Exclusions {}
 }
-pub fn Exclusions.formats(e: Exclusions) -> core.Formats { core.Formats { full_disc: e.full_disc, remux: e.remux, three_d: e.three_d } }
 
 pub const SCORE_RULES: str = "Custom format rules"
 priv fn scores_only() -> sql.Query { sql"removed IS NULL AND hold = $SCORE_RULES AND resolution IS NOT NULL AND allowed <> ''" }
@@ -63,7 +64,7 @@ pub fn quality_holds() -> QualityHolds needs { native.Db } fails { native.DbErro
 }
 
 /// Save the filters and the owner's explicit decision together. Never lift a pause for another rule.
-pub fn set_quality(q: core.Quality, exclude: Option<Exclusions>, resume_scores: u64) -> bool needs { native.Db } fails { native.DbError } {
+pub fn set_quality(q: core.Quality, exclude: Option<core.Exclusions>, resume_scores: u64) -> bool needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         if resume_scores > 0 {
             if tx.value<u64>(sql"SELECT count(*) FROM title WHERE ${scores_only()}")? != resume_scores { return false }

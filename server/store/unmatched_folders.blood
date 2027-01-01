@@ -307,11 +307,11 @@ pub fn vanished(root: str) -> Vec<core.File> needs { native.Db } fails { native.
 
 // ---- videos nobody knows yet
 
-@derive(sql.Row) priv struct VideoRow { priv unmatched_folder: u64, priv root: str, priv path: str, priv bytes: u64, priv stamp: str }
+@derive(sql.Row) priv struct VideoRow { priv found: u64, priv unmatched_folder: u64, priv root: str, priv path: str, priv bytes: u64, priv stamp: str }
 @derive(sql.Row) priv struct SeenRow { priv path: str, priv bytes: u64 }
 @derive(sql.Row) pub struct StoredEntry { pub path: str, pub bytes: u64, pub stamp: str }
 pub fn StoredEntry.entry(e: StoredEntry) -> core.Entry { core.Entry { path: e.path.clone(), bytes: e.bytes, stamp: e.stamp.clone() } }
-@derive(sql.Row) priv struct GoneRow { priv path: str, priv unmatched_folder: u64, priv since: u64, priv looks: u32 }
+@derive(sql.Row) priv struct GoneRow { priv found: u64, priv path: str, priv unmatched_folder: u64, priv since: u64, priv looks: u32 }
 
 /// Puts videos that no file explains with the others of their folder. Those that are not there any more are laid aside
 /// with what is known of them, as with files: a disk that comes back is not asked about again. They are forgotten after
@@ -322,9 +322,9 @@ priv fn keep_fresh(mut tx: native.Tx, s: core.ScanInput, fresh: Vec<core.Entry>,
     for p in tx.column<str>(sql"SELECT path FROM ignored_video WHERE root = ${s.root}")? {
         if !still.contains(p) && !core.is_below(p, s.blind) { tx.run(sql"DELETE FROM ignored_video WHERE root = ${s.root} AND path = $p")? }
     }
-    for g in tx.rows<GoneRow>(sql"SELECT path, unmatched_folder, since, looks FROM unmatched_folder_gone WHERE root = ${s.root}")? {
+    for g in tx.rows<GoneRow>(sql"SELECT found, path, unmatched_folder, since, looks FROM unmatched_folder_gone WHERE root = ${s.root}")? {
         if still.get_cloned(g.path) is .Some(bytes) {
-            tx.run(sql"INSERT OR IGNORE INTO unmatched_folder_file(root, path, bytes, unmatched_folder) VALUES (${s.root}, ${g.path}, $bytes, ${g.unmatched_folder})")?
+            tx.run(sql"INSERT OR IGNORE INTO unmatched_folder_file(root, path, bytes, unmatched_folder, found) VALUES (${s.root}, ${g.path}, $bytes, ${g.unmatched_folder}, ${g.found})")?
             tx.run(sql"DELETE FROM unmatched_folder_gone WHERE root = ${s.root} AND path = ${g.path}")?
             // Its title was found out while it was away, and nobody has looked for its episodes.
             tx.run(sql"UPDATE unmatched_folder SET asked = NULL, next = 0 WHERE id = ${g.unmatched_folder} AND left IS NULL AND title IS NOT NULL")?
@@ -340,7 +340,7 @@ priv fn keep_fresh(mut tx: native.Tx, s: core.ScanInput, fresh: Vec<core.Entry>,
         let _ = known.insert(p.clone())
         if there.contains(p) || core.is_below(p, s.blind) { continue }
         let _ = lost.insert(p.clone())
-        tx.run(sql"INSERT OR REPLACE INTO unmatched_folder_gone(root, path, bytes, unmatched_folder, since, looks) SELECT root, path, bytes, unmatched_folder, ${s.at}, 1 FROM unmatched_folder_file WHERE root = ${s.root} AND path = $p")?
+        tx.run(sql"INSERT OR REPLACE INTO unmatched_folder_gone(root, path, bytes, unmatched_folder, since, looks, found) SELECT root, path, bytes, unmatched_folder, ${s.at}, 1, found FROM unmatched_folder_file WHERE root = ${s.root} AND path = $p")?
         tx.run(sql"DELETE FROM unmatched_folder_file WHERE root = ${s.root} AND path = $p")?
     }
     tx.run(sql"DELETE FROM unmatched_folder_gone WHERE root = ${s.root} AND looks >= $SURE_AFTER_LOOKS AND since <= ${s.at.saturating_sub(SURE_AFTER)} AND unmatched_folder IN (SELECT id FROM unmatched_folder WHERE left IS NULL AND told = '')")?
@@ -414,7 +414,7 @@ priv fn add_fresh(mut tx: native.Tx, root: str, video_groups: Vec<core.VideoGrou
             // More for a folder that was asked about may be what settles it. A folder that is left alone stays so.
             let id = tx.value<u64>(sql"INSERT INTO unmatched_folder(root, folder, name, found) VALUES ($root, ${b.folder}, ${b.name}, $at) ON CONFLICT(root, folder, name) DO UPDATE SET asked = NULL, next = 0 RETURNING id")?
             if b.folder != "" { tx.run(sql"UPDATE unmatched_folder SET left = $at WHERE id = $id AND left IS NULL AND EXISTS (SELECT 1 FROM unmatched_folder o WHERE o.root = $root AND o.folder = ${b.folder} AND o.name = '' AND o.left IS NOT NULL)")? }
-            tx.run(sql"INSERT INTO unmatched_folder_file(root, path, bytes, stamp, unmatched_folder) VALUES ($root, ${e.path}, ${e.bytes}, ${e.stamp}, $id)")?
+            tx.run(sql"INSERT INTO unmatched_folder_file(root, path, bytes, stamp, unmatched_folder, found) VALUES ($root, ${e.path}, ${e.bytes}, ${e.stamp}, $id, $at)")?
             count += 1
         }
     }
@@ -648,7 +648,7 @@ pub fn settle_unmatched_folder(id: u64, title: core.TitleId, placed: Vec<Placed>
 priv fn settle_in(mut tx: native.Tx, id: u64, title: core.TitleId, placed: Vec<Placed>, unsure: Vec<Unsure>, now: u64) needs { native.Db } fails { native.DbError } {
     let folders: Vec<str> = []
     let root = ""
-    for v in tx.rows<VideoRow>(sql"SELECT unmatched_folder, root, path, bytes, stamp FROM unmatched_folder_file WHERE unmatched_folder = $id")? {
+    for v in tx.rows<VideoRow>(sql"SELECT found, unmatched_folder, root, path, bytes, stamp FROM unmatched_folder_file WHERE unmatched_folder = $id")? {
         let at = placed.find_index({ p => p.path == v.path }) ?? continue
         root = v.root.clone()
         place_video(mut tx, title, v, placed[at].units, now)?
@@ -672,7 +672,7 @@ priv fn unsure_said(all: Vec<Unsure>) -> str {
 
 /// An unmatched folder becomes a file. It has been here since somebody first saw it, however long it took to find out what it is.
 priv fn place_video(mut tx: native.Tx, title: core.TitleId, v: VideoRow, units: Vec<core.UnitId>, now: u64) needs { native.Db } fails { native.DbError } {
-    let since = tx.value<u64>(sql"SELECT coalesce((SELECT n.found FROM unmatched_folder n JOIN unmatched_folder_file f ON f.unmatched_folder = n.id WHERE f.root = ${v.root} AND f.path = ${v.path}), $now)")?
+    let since = v.found
     forget_video(mut tx, v.root, v.path)?
     // Whatever others take it for, it is known now, unless it is only likely.
     tx.run(sql"DELETE FROM server_item WHERE root = ${v.root} AND path = ${core.nfc(v.path)} AND NOT EXISTS (SELECT 1 FROM title t WHERE t.id = ${title.n} AND ${is_likeliest()})")?

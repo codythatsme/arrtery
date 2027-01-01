@@ -1,9 +1,14 @@
 /// A one-time selection. The regular catalogue reader supplies local unit ids, sometimes after setup has finished.
 namespace store
 
+@derive(Copy, std.Json, Eq, Show) pub struct SceneNumber { pub season: u32, pub episode: u32 }
+@derive(std.Json, Eq, Show) pub struct ImportedVideo { pub id: u64, pub path: str, pub bytes: u64 }
 @derive(std.Json, Eq, Show) pub struct ImportedEpisode {
     pub season: u32
     pub episode: u32
+    pub name: str = ""
+    pub scene: Option<SceneNumber> = .None
+    pub file_id: u64 = 0
     pub day: str
     pub monitored: bool
     pub present: bool
@@ -16,6 +21,17 @@ namespace store
     pub seasons: Vec<u32>
     pub known: Vec<u32>
     pub episodes: Vec<ImportedEpisode>
+    pub videos: Vec<ImportedVideo> = []
+    pub film_day: str = ""
+    pub after_cinema: bool = false
+}
+
+/// Radarr's Released setting uses the cinema date plus 90 days while no home release is known.
+pub fn after_cinema(day: str) -> str {
+    let .Day { day: n } = core.Out.from_text(day) else { return "" }
+    if n > std.time.CIVIL_MAX_DAY - 90 { return "" }
+    let date = std.time.civil_from_days(n + 90)
+    if date.year > 9999 { "" } else { std.time.format_date(date) }
 }
 
 pub struct ImportTitle {
@@ -26,6 +42,7 @@ pub struct ImportTitle {
     pub selection: Option<Selection>
     pub choice: Option<core.Choice>
     pub allowed: Vec<str>
+    pub profile: core.ReleaseProfile = core.ReleaseProfile {}
     pub hold: str
 }
 pub struct ImportRetention { pub root: str, pub days: u64 }
@@ -47,37 +64,151 @@ pub struct ImportConnection {
     pub fields: Vec<str> = []
 }
 
-/// Only an actual release date can make an imported request. Estimates, unknown dates and renumbered episodes wait.
 priv fn episode_key(season: u32, episode: u32) -> u64 { season.to_u64() * 4_294_967_296 + episode.to_u64() }
-pub fn Selection.includes(s: Selection, t: core.Title, u: core.Unit, index: Map<u64, u64>) -> bool {
-    if u.unlisted || u.out == .Unknown { return false }
-    let at = core.out_at(t, u) ?? { return false }
-    if t.name.kind == .Film { return if at > s.since { s.follow } else { s.missing } }
-    let n = u.number(.Aired) ?? { return false }
-    if index.get_cloned(episode_key(n.season, n.episode)) is .Some(i) {
-        let .Some(e) = s.episodes.get_view(i) else { return false }
-        if !e.monitored || e.present || e.day.is_empty() || e.day != u.day { return false }
-        return if at > s.since { s.follow } else { s.missing }
+/// A date can move. A meaningful episode name provides a second way to verify the number.
+priv fn ImportedEpisode.same_name(e: ImportedEpisode, u: core.Unit) -> bool {
+    let name = core.plain_words(e.name)
+    !name.is_empty() && !core.is_counted_only(name) && name == core.plain_words(u.name)
+}
+priv fn ImportedEpisode.matches(e: ImportedEpisode, u: core.Unit, confirmed: bool) -> bool {
+    if e.day != "" && e.day == u.day { return true }
+    if e.same_name(u) { return true }
+    let name = core.plain_words(e.name)
+    let local = core.plain_words(u.name)
+    if name == "" || local == "" || core.is_counted_only(name) || core.is_counted_only(local) {
+        return (e.day == "" && u.day != "") || (confirmed && name == local)
     }
+    false
+}
+
+/// A different episode number needs two independent facts. Placeholder names
+/// never distinguish one episode from another, even on a single air date.
+priv fn dated_name(day: str, name: str) -> Option<str> {
+    if day.is_empty() { return .None }
+    let label = core.plain_words(name)
+    if label.is_empty() || core.is_counted_only(label) { return .None }
+    .Some("$day $label")
+}
+
+/// One-to-one links from local units to the imported episodes. An index past the end
+/// records a conflict, so an ambiguous number cannot come back as a brand new episode.
+priv struct EpisodeLinks {
+    priv units: Map<u64, u64> = Map.new()
+    priv scene: Map<u64, u64> = Map.new()
+    priv confirmed: Set<u64> = Set.new()
+}
+priv fn Selection.links(s: Selection, f: TitleRecord) -> EpisodeLinks {
+    let links = EpisodeLinks {}
+    let aired: Map<u64, u64> = Map.new()
+    let named: std.BTreeMap<str, u64> = std.BTreeMap.new()
+    let conflict = s.episodes.len()
+    for w in f.around.requests {
+        if w.of is .One { unit } && w.key == "import/${f.title.id.n}/${unit.n}" { let _ = links.confirmed.insert(unit.n) }
+    }
+    for i in 0..s.episodes.len() {
+        let e = s.episodes.get_view(i) ?? continue
+        let k = episode_key(e.season, e.episode)
+        let pos = if aired.contains(k) { conflict } else { i }
+        aired.insert(k, pos)
+        if dated_name(e.day, e.name) is .Some(label) {
+            let at = if named.contains(label) { conflict } else { i }
+            named.insert(label.clone(), at)
+        }
+        if e.scene is .Some(n) {
+            let key = episode_key(n.season, n.episode)
+            let scene = if links.scene.contains(key) { conflict } else { i }
+            links.scene.insert(key, scene)
+        }
+    }
+    let claimed: Map<u64, u64> = Map.new()
+    for u in f.units {
+        if u.unlisted { continue }
+        let n = u.number(.Aired) ?? continue
+        let key = episode_key(n.season, n.episode)
+        let direct = aired.get_cloned(key)
+        let alternate = links.scene.get_cloned(key)
+        let by_name: Option<u64> = if dated_name(u.day, u.name) is .Some(label) { named.get_cloned(label) } else { .None }
+        if direct.is_none() && alternate.is_none() && by_name.is_none() { continue }
+        let match_at = conflict
+        if direct is .Some(i) && s.episodes.get_view(i) is .Some(e) && e.matches(u, links.confirmed.contains(u.id.n)) {
+            match_at = i
+        }
+        // Don't infer a third numbering where Sonarr supplied a verified release
+        // number. The local files can already agree on another order.
+        if by_name is .Some(i) && s.episodes.get_view(i) is .Some(e) && e.scene.is_none() &&
+            aired.get_cloned(episode_key(e.season, e.episode)) == .Some(i) {
+            if match_at != conflict && match_at != i {
+                links.units.insert(u.id.n, conflict)
+                continue
+            }
+            match_at = i
+        }
+        // A catalogue can use the release numbering itself. Require the name as well
+        // before crossing seasons, and never override a conflicting verified match.
+        if alternate is .Some(i) && s.episodes.get_view(i) is .Some(e) && e.same_name(u) &&
+            aired.get_cloned(episode_key(e.season, e.episode)) == .Some(i) {
+            match_at = if match_at == conflict || match_at == i { i } else { conflict }
+        }
+        if match_at != conflict {
+            if claimed.get_cloned(match_at) is .Some(other) {
+                links.units.insert(other, conflict)
+                match_at = conflict
+            } else { claimed.insert(match_at, u.id.n) }
+        }
+        links.units.insert(u.id.n, match_at)
+    }
+    links
+}
+
+/// Tracking survives an unknown date. Only a dated unit can start a new download request.
+pub fn Selection.includes(s: Selection, t: core.Title, u: core.Unit, index: Map<u64, u64>, confirmed: bool = false) -> bool {
+    if u.unlisted { return false }
+    // The year of a film and the end of a series are not release dates.
+    let at: Option<u64> = if u.out == .Unknown { .None } else { core.out_at(t, u) }
+    if t.name.kind == .Film {
+        if confirmed { return s.follow || s.missing }
+        // Setup already classified a dated film. A changed date only moves the search.
+        if !s.film_day.is_empty() { return at.is_some() && (s.follow || s.missing) }
+        if at is .Some(day) { return if day > s.since { s.follow } else { s.missing } }
+        return false
+    }
+    let n = u.number(.Aired) ?? { return false }
+    if index.get_cloned(u.id.n) is .Some(i) {
+        let .Some(e) = s.episodes.get_view(i) else { return false }
+        if !e.monitored || e.present { return false }
+        if confirmed { return s.follow || s.missing }
+        let scheduled = at ?? { return false }
+        // The setup choice was made against the source's schedule. A correction
+        // across that date must neither drop an opted-in episode nor add a gap.
+        if core.Out.from_text(e.day) is .Day { day } {
+            return if day < (s.since / 86_400).to_i64() { s.missing } else { s.follow }
+        }
+        return if scheduled > s.since { s.follow } else { s.missing }
+    }
+    // A projected number from the other catalogue isn't a new monitored
+    // episode until the list that this library follows confirms it.
+    if !t.goes_by.is_empty() && u.listed.is_none() { return false }
     // A historical correction is never a new episode. A skipped season stays skipped when the list grows.
-    s.follow && at > s.since && n.season != 0 && (s.seasons.contains(n.season) || (s.future && !s.known.is_empty() && s.known.all({ k => k < n.season })))
+    s.follow && at is .Some(day) && day > s.since && n.season != 0 && (s.seasons.contains(n.season) || (s.future && !s.known.is_empty() && s.known.all({ k => k < n.season })))
 }
 
 priv fn refresh_selection(mut tx: native.Tx, f: TitleRecord) needs { native.Db } fails { native.DbError } {
     let id = f.title.id.n
     let s = doc_of<Selection>(tx.value<str>(sql"SELECT selection FROM title WHERE id = $id")?, "imported tracking")?
     let owner = tx.value<u64>(sql"SELECT id FROM requester WHERE owner = 1")?
-    let index: Map<u64, u64> = Map.new()
-    for i in 0..s.episodes.len() {
-        let e = s.episodes.get_view(i) ?? continue
-        let key = episode_key(e.season, e.episode)
-        // A duplicate number is ambiguous. Point beyond the list so it can never match.
-        let pos = if index.contains(key) { s.episodes.len() } else { i }
-        index.insert(key, pos)
-    }
+    let links = s.links(f)
+    if f.title.name.kind == .Show { tx.run(sql"DELETE FROM number WHERE title = $id AND catalogue = 'sonarr'")? }
     for u in f.units {
+        if links.units.get_cloned(u.id.n) is .Some(i) && s.episodes.get_view(i) is .Some(e) {
+            if e.scene is .Some(n) && links.scene.get_cloned(episode_key(n.season, n.episode)) == .Some(i) {
+                tx.run(sql"INSERT INTO number(title, catalogue, by, season, episode, unit) VALUES ($id, 'sonarr', 'scene', ${n.season}, ${n.episode}, ${u.id.n})")?
+            }
+            if u.number(.Aired) is .Some(n) && (e.season, e.episode) != (n.season, n.episode) {
+                tx.run(sql"INSERT INTO number(title, catalogue, by, season, episode, unit) VALUES ($id, 'sonarr', 'aired', ${e.season}, ${e.episode}, ${u.id.n})")?
+            }
+        }
         let key = "import/$id/${u.id.n}"
-        if !s.includes(f.title, u, index) {
+        if !s.includes(f.title, u, links.units, links.confirmed.contains(u.id.n)) {
             if f.around.requests.any({ w => w.key == key }) { tx.run(sql"DELETE FROM request WHERE key = $key")? }
             continue
         }
@@ -87,9 +218,82 @@ priv fn refresh_selection(mut tx: native.Tx, f: TitleRecord) needs { native.Db }
     }
 }
 
-pub fn follows_import(t: core.TitleId) -> bool needs { native.Db } fails { native.DbError } {
+priv fn selection_of(t: core.TitleId) -> Option<Selection> needs { native.Db } fails { native.DbError } {
     let rows = native.column<str>(sql"SELECT selection FROM title WHERE id = ${t.n} AND selection IS NOT NULL")?
-    if rows.get_view(0) is .Some(row) { doc_of<Selection>(row, "imported tracking")?.follow } else { false }
+    if rows.get_view(0) is .Some(row) { .Some(doc_of<Selection>(row, "imported tracking")?) } else { .None }
+}
+
+@derive(std.Json, Eq, Show) pub struct PendingImport { pub label: str, pub day: str, pub reason: str }
+pub struct ImportTracking { pub following: bool = false, pub pending: Vec<PendingImport> = [] }
+
+/// A source can know about a season or release date before the catalogue does.
+/// Only include choices that the owner selected. A refresh resolves these automatically.
+pub fn import_tracking(f: TitleRecord) -> ImportTracking needs { native.Db } fails { native.DbError } {
+    if !f.title.selected { return ImportTracking {} }
+    let .Some(s) = selection_of(f.title.id)? else { return ImportTracking {} }
+    let out = ImportTracking { following: s.follow }
+    if !s.follow && !s.missing { return out }
+    if f.title.name.kind == .Film {
+        if f.around.files.is_empty() && !f.units.any({ u => u.out != .Unknown }) {
+            out.pending.push(PendingImport { label: "Film", day: "", reason: "Waiting for a release date" })
+        }
+        return out
+    }
+    let links = s.links(f)
+    let matched: Set<u64> = Set.new()
+    let undated: Set<u64> = Set.new()
+    let taken: Set<u64> = Set.new()
+    for u in f.units {
+        if u.unlisted { continue }
+        if u.number(.Aired) is .Some(n) { let _ = taken.insert(episode_key(n.season, n.episode)) }
+        let i = links.units.get_cloned(u.id.n) ?? continue
+        let _ = matched.insert(i)
+        if u.out == .Unknown && !f.around.files.any({ file => file.units.contains(u.id) }) {
+            let _ = undated.insert(i)
+        }
+    }
+    for i in 0..s.episodes.len() {
+        let e = s.episodes[i]
+        if !e.monitored || e.present || (matched.contains(i) && !undated.contains(i)) { continue }
+        let past = core.Out.from_text(e.day) is .Day { day } && day < (s.since / 86_400).to_i64()
+        if (past && !s.missing) || (!past && !s.follow) { continue }
+        let reason = if undated.contains(i) { "Waiting for an air date" }
+            else if taken.contains(episode_key(e.season, e.episode)) { "Episode details disagree" }
+            else { "No matching catalogue episode" }
+        let n = core.Number { by: .Aired, season: e.season, episode: e.episode }
+        out.pending.push(PendingImport { label: core.called_part(n, ""), day: e.day.clone(), reason })
+    }
+    out
+}
+
+/// A single video can be several episodes. Use the source's assignment only when
+/// every episode matches, the relative path is unique and the byte count agrees.
+pub fn imported_videos(f: TitleRecord) -> Map<(str, u64), Vec<core.UnitId>> needs { native.Db } fails { native.DbError } {
+    let out: Map<(str, u64), Vec<core.UnitId>> = Map.new()
+    if !f.title.selected { return out }
+    let .Some(s) = selection_of(f.title.id)? else { return out }
+    if s.videos.is_empty() { return out }
+    let links = s.links(f)
+    let expected: Map<u64, u64> = Map.new()
+    for e in s.episodes {
+        if e.file_id > 0 { expected.insert(e.file_id, (expected.get_cloned(e.file_id) ?? 0) + 1) }
+    }
+    let found: Map<u64, Vec<core.UnitId>> = Map.new()
+    for u in f.units {
+        let i = links.units.get_cloned(u.id.n) ?? continue
+        let e = s.episodes.get_view(i) ?? continue
+        if e.file_id == 0 { continue }
+        let units = found.get_cloned(e.file_id) ?? []
+        units.push(u.id)
+        found.insert(e.file_id, units)
+    }
+    for v in s.videos {
+        let key = (v.path.clone(), v.bytes)
+        let units = found.get_cloned(v.id) ?? []
+        if out.contains(key) || expected.get_cloned(v.id) != .Some(units.len()) { out.insert(key, []) }
+        else { out.insert(key, units) }
+    }
+    out
 }
 
 /// Recheck local edits while holding the writer. A later import never replaces a local request or custom choice.
@@ -145,7 +349,8 @@ pub fn import_setup(titles: Vec<ImportTitle>, links: Vec<ImportConnection>, root
             let selection: Option<str> = if row.selection is .Some(s) { .Some(std.json.encode(s)) } else { .None }
             let resolution: Option<str> = if row.choice is .Some(c) { .Some(c.resolution.text()) } else { .None }
             let size: Option<str> = if row.choice is .Some(c) { .Some(c.size.text()) } else { .None }
-            tx.run(sql"UPDATE title SET selection = $selection, resolution = $resolution, size = $size, allowed = ${std.text.join(row.allowed, ",")}, hold = ${row.hold}, changed = changed + 1 WHERE id = ${t.n}")?
+            let profile: Option<str> = if row.profile.groups.is_empty() && row.profile.exclude.is_none() { .None } else { .Some(std.json.encode(row.profile)) }
+            tx.run(sql"UPDATE title SET selection = $selection, profile_rules = $profile, resolution = $resolution, size = $size, allowed = ${std.text.join(row.allowed, ",")}, hold = ${row.hold}, changed = changed + 1 WHERE id = ${t.n}")?
             if selection.is_some() { ids.push(t.n) }
         }
         if !ids.is_empty() {

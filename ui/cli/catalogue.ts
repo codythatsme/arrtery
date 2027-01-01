@@ -302,7 +302,7 @@ command('setup import apply', 'POST setup/import', 'Apply reviewed imports while
   input: 'imports',
   example: '--input choices.json --preview',
   notes:
-    'Preview without credentials. For each non-null data.effects[].links[].secret_field, pass --secret-fd links.CHOICE.INDEX.key=N on confirmation. Both indices start at 0. Selected search sites can immediately use shared quota. Leave them out to set smaller limits in connections test first. Inspect data.conflict_details after applying.',
+    'Preview without credentials. For each non-null data.effects[].links[].secret_field, pass --secret-fd links.CHOICE.INDEX.key=N on confirmation. Both indices start at 0. On Prowlarr links, set search_mode to requests (default), feed, all or paused. Set hourly_limit and daily_limit to leave room for other apps. Inspect data.conflict_details after applying.',
   check: 'status',
   related: ['setup import draft', 'connections test', 'activity list', 'blocklist list', 'recognition show'],
 })
@@ -399,7 +399,12 @@ command('settings quality set', 'PUT quality', 'Change only the quality fields y
       { ...size, name: r + '-size', key: r + '.size' },
     ]),
     bool('exclude-full-disc', 'Exclude full disc releases', 'exclude.full_disc'),
-    bool('exclude-remux', 'Exclude remuxes', 'exclude.remux'),
+    bool('exclude-remux', 'Exclude all remuxes', 'exclude.remux'),
+    bool(
+      'exclude-tv-1080p-remux',
+      'Exclude 1080p TV remuxes without an imported profile',
+      'exclude.tv_1080p_remux',
+    ),
     bool('exclude-3d', 'Exclude 3D releases', 'exclude.three_d'),
     field('resume-scores', 'integer', 'Resume exactly N titles on score holds', { min: 1 }),
   ],
@@ -572,7 +577,7 @@ command('connections test', 'POST connections/try', 'Check a form before saving 
   related: ['connections fields', 'connections show', 'connections add', 'connections set'],
   example: '--id 3 category=evenings',
   notes:
-    'Use connections fields PART --json for live choices. Keep a stored secret by omitting it. For a shared indexer, check available quota first. Use search_mode=paused to stop requests, feed for new releases only or all for title searches too. Set hourly_limit and daily_limit to leave room for other apps.',
+    'Use connections fields PART --json for live choices. Keep a stored secret by omitting it. For a shared indexer, check available quota first. Use search_mode=paused to stop requests, feed for new releases only, requests to also search approved requests and manual picks, or all to search imported gaps too. Set hourly_limit and daily_limit to leave room for other apps.',
 })
 command('connections add', 'POST connections', 'Save a tested new connection', {
   ...connect,

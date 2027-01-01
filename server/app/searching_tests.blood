@@ -46,12 +46,13 @@ test "a title is left alone until something about it is due" {
 test "what is known already is used before anybody is asked again" {
     let u = core.UnitId { n: 1 }
     let f = a_title_record(60)
-    assert !known_good(f, u, TODAY)
-    assert !known_good(hunted(f, 1, core.SearchRecord { unit: u, looked: TODAY, tries: 1 }), u, TODAY)
-    for h in [core.SearchRecord { unit: u }, core.SearchRecord { unit: u, looked: TODAY, turn: true }] { assert known_good(hunted(f, 1, h), u, TODAY) }
+    assert reconsider_offers(f, u)
+    assert reconsider_offers(hunted(f, 1, core.SearchRecord { unit: u, looked: TODAY - 100, tries: 1 }), u)
+    assert !reconsider_offers(hunted(f, 1, core.SearchRecord { unit: u, looked: TODAY, tries: 1 }), u)
+    for h in [core.SearchRecord { unit: u }, core.SearchRecord { unit: u, looked: TODAY, turn: true }] { assert reconsider_offers(hunted(f, 1, h), u) }
     let failed = hunted(f, 1, core.SearchRecord { unit: u, looked: TODAY - 60, tries: 1 })
     failed.around.tried = [core.Tried { title: f.title.id, units: [u], prints: ["p"], end: .Bad { fault_kind: .Missing }, at: TODAY - 30 }]
-    assert known_good(failed, u, TODAY)
+    assert reconsider_offers(failed, u)
 }
 test "whose turn is still to come is remembered, and what is not good any more is looked for anew" {
     let f = hunted(hunted(a_title_record(60), 1, core.SearchRecord { unit: core.UnitId { n: 1 }, looked: 5, tries: 2, turn: true }), 2, core.SearchRecord { unit: core.UnitId { n: 2 }, looked: 5, tries: 2, asks: 1 })

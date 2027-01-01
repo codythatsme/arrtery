@@ -2,7 +2,15 @@
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { z } from 'zod'
 import { commands, common, type Entry, type Field } from './catalogue.ts'
-import { pairing, reads, writes, importChoice, type Read, type Write } from '../app/api/contract.ts'
+import {
+  pairing,
+  reads,
+  writes,
+  importChoice,
+  importSite,
+  type Read,
+  type Write,
+} from '../app/api/contract.ts'
 import * as s from '../app/api/schema.ts'
 import assert from 'node:assert/strict'
 
@@ -236,7 +244,7 @@ const choices = z.object({
       importChoice.omit({ ticket: true }).extend({
         ref: plain,
         links: z.array(
-          z.object({
+          importSite.extend({
             index: z.number().int().nonnegative(),
             address: z.string().optional(),
             folder: z.string().optional(),
@@ -554,7 +562,7 @@ const guides: Record<string, string[]> = {
     'Direct imports support Sonarr, Radarr, Prowlarr and Lidarr. For Lidarr, run settings music set --enabled true first. Only music libraries can be imported after setup. For other apps, try arrtery help --search APP to find the corresponding settings.',
     'Use read APP --address URL --secret-fd key=0 with the app’s API key on stdin. For Sonarr or Radarr, include --history and --blocklist on that read if needed.',
     'Use show REF --section summary --wait to check counts and block_notice. Use list --verify to find ready read references, then draft them together.',
-    'Arrtery contacts selected search sites directly and shares account quota with Prowlarr. Leave sites out if you need to set lower limits before enabling them.',
+    'Imported sites default to feeds and approved requests. Set search_mode, hourly_limit and daily_limit on each site link before applying. Arrtery shares account quota with Prowlarr even in dry run.',
     'Edit the choices file, run apply --input FILE --preview, then supply the listed --secret-fd bindings with --confirm. Applying consumes all pending previews.',
   ],
 }

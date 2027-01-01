@@ -109,9 +109,20 @@ async function visit(name, run, { fresh = false, viewport = desktop, colorScheme
         (all) =>
           Promise.all(
             [...document.images]
-              .filter((i) => i.getClientRects().length && (all || i.getBoundingClientRect().y < innerHeight))
+              .filter((i) => {
+                const r = i.getBoundingClientRect()
+                return (
+                  (all && i.getClientRects().length) ||
+                  (r.width > 0 &&
+                    r.height > 0 &&
+                    r.bottom > 0 &&
+                    r.y < innerHeight &&
+                    r.right > 0 &&
+                    r.x < innerWidth)
+                )
+              })
               .map((i) => {
-                if (all) i.loading = 'eager'
+                i.loading = 'eager'
                 return i.decode().catch(() => {})
               }),
           ),
@@ -1579,6 +1590,12 @@ async function reviewBlockImport(p, prefix) {
   await button('Edit selection')
   await expand(page, /Blocked releases.*0 of 2 selected/)
   const release = page.getByLabel(/Harbour.Lights.S04E03/)
+  const all = page.getByLabel('Select all 2 blocked releases')
+  assert.equal(await all.isChecked(), false)
+  await all.check()
+  assert.ok(await release.isChecked())
+  await all.uncheck()
+  assert.equal(await release.isChecked(), false)
   await release.check()
   await page.getByLabel('Filter blocked releases').evaluate((e) => e.scrollIntoView({ block: 'center' }))
   await shoot(prefix + '-import-blocks')
@@ -2040,6 +2057,16 @@ async function setup(p) {
   await previewImport(p, 'Prowlarr')
   await page.getByLabel(/Example Index/).check()
   await see('Site API key')
+  const searches = loc('combobox', 'Searches')
+  assert.equal(await searches.inputValue(), 'requests')
+  await see(/Imported gaps wait for new releases/)
+  await fill('Requests per hour', '6')
+  await fill('Requests per day', '96')
+  await searches.selectOption('feed')
+  await see(/Older requests may stay unfilled/)
+  await searches.selectOption('requests')
+  assert.equal(await page.getByLabel('Requests per hour').inputValue(), '6')
+  assert.equal(await page.getByLabel('Requests per day').inputValue(), '96')
   assert.ok(await loc('button', 'Keep selection').isDisabled())
   assert.equal(await page.getByLabel(/Original folder/).count(), 0)
   await button('Discard')
@@ -2128,6 +2155,8 @@ async function setup(p) {
   await paused.check()
   assert.ok(await proceed.isEnabled())
   await expand(page, 'Web HD')
+  await see('Allowed releases')
+  await see(/Remuxes must be listed here to qualify/)
   await see('Rules that won’t transfer')
   await allow.check()
   await allow.uncheck()
@@ -2137,7 +2166,7 @@ async function setup(p) {
   const quality = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith('/api/quality'))
   await button('Continue')
   const body = (await quality).postDataJSON()
-  assert.deepEqual(body.exclude, { full_disc: false, remux: false, three_d: false })
+  assert.deepEqual(body.exclude, { full_disc: false, remux: false, tv_1080p_remux: true, three_d: false })
   assert.equal(body.resume_scores, 0)
   await see('Step 7 of 8')
   await button('Set up OpenSubtitles')
@@ -2145,7 +2174,14 @@ async function setup(p) {
   await see('Step 8 of 8')
   await expand(page, 'Review titles')
   await expand(page, /Harbour Lights/)
-  assert.ok(await loc('checkbox', 'Request missing releases').isChecked())
+  const individual = loc('checkbox', 'Request missing releases')
+  assert.ok(await individual.isChecked())
+  const bulk = loc('switch', /^Request (all )?[\d,]+ older gap/)
+  if (!(await bulk.isChecked())) await bulk.click()
+  assert.ok(await bulk.isChecked())
+  await bulk.click()
+  assert.equal(await individual.isChecked(), false)
+  await individual.check()
   await button('Continue')
   await see('Review setup')
   await button('Edit Quality')

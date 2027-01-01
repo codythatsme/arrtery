@@ -192,7 +192,11 @@ priv fn import_body(c: Call, client: Client) -> std.json.Value needs { digest.C,
             let supplied = names.contains(name)
             if needs_key && !supplied && !c.on("preview") { missing.push(name.clone()) }
             names.retain({ k => k != name })
-            links.push(object([("index",number(i)),("address",string(text(link,"address"))),("folder",string(text(link,"folder"))),("key",boolean(needs_key || supplied))]))
+            let item = object([("index",number(i)),("address",string(text(link,"address"))),("folder",string(text(link,"folder"))),("key",boolean(needs_key || supplied))])
+            for field in ["search_mode", "hourly_limit", "daily_limit"] {
+                if link.get_view(field).is_some() { item = put(item, field, at(link,field)) }
+            }
+            links.push(item)
         }
         let source = put(omit(choice,["ref"]),"ticket",at(preview,"ticket"))
         choices.push(put(source,"links",array(links)))

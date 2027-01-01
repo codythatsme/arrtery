@@ -48,7 +48,7 @@ priv const WHOLE: u64 = 1_048_576
 
 priv fn look_mp4(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread } {
     let v = Video { wrap: .Mp4 }
-    let (facts, pieces) = (false, false)
+    let (facts, pieces, checked_end) = (false, false, false)
     let clocks: Vec<(u64, u64)> = []      // each track's number, and its ticks in a second
     let at: u64 = 0
     while at < w.size {
@@ -65,12 +65,14 @@ priv fn look_mp4(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread
                 clocks = read_moov(mut w, mut v, p)?
             }
             // One in pieces has a small list before each of them, and there can be thousands.
-            "moof" => {
-                pieces = true
-                if v.length_ms > 0 { break }
-            }
+            "moof" => pieces = true
             "sidx" => if v.length_ms == 0 { v.length_ms = length_in_index(p.bytes(mut w)?) }
             _ => {}
+        }
+        // Look at the end before stepping through thousands of fragments consumes the read budget.
+        if facts && pieces && v.length_ms == 0 && !checked_end {
+            checked_end = true
+            v.length_ms = last_piece(mut w, clocks)?
         }
         // What follows a film that began with its facts is only the film.
         if facts && (p.kind == "mdat" || pieces) && v.length_ms > 0 { break }
@@ -79,7 +81,6 @@ priv fn look_mp4(mut w: Window) -> Video needs { Bytes } fails { NoVideo, Unread
     if !facts {
         fail NoVideo { said: if v.missing > 0 { "Incomplete, ends too early" } else { "Incomplete, no index" } }
     }
-    if v.length_ms == 0 && pieces { v.length_ms = last_piece(mut w, clocks)? }
     v
 }
 
@@ -383,19 +384,22 @@ priv fn last_piece(mut w: Window, clocks: Vec<(u64, u64)>) -> u64 needs { Bytes 
     if w.size < 16 { return 0 }
     let b = w.take(w.size - 16, 16)?
     let long = be(b, 12, 4)
-    if four(b, 4) != "mfro" || long > w.size || long < 24 { return 0 }
+    if be(b, 0, 4) != 16 || four(b, 4) != "mfro" || long > w.size || long < 24 { return 0 }
     let most: u64 = 0
     let from = w.size - long
-    each_part<Unread>(mut w, from + 8, w.size) { mut w, p =>
-        if p.kind == "tfra" {
+    let .Some(index) = part_at(mut w, from, w.size)? else { return 0 }
+    if index.kind != "mfra" || index.end != w.size { return 0 }
+    each_part<Unread>(mut w, index.body, w.size - 16) { mut w, p =>
+        if p.kind == "tfra" && p.end.saturating_sub(p.body) >= 16 {
             let head = w.take(p.body, 16)?
             let wide: u64 = if byte_at(head, 0) == 1 { 8 } else { 4 }
             let sizes = be(head, 8, 4)
             let each = wide * 2 + (sizes >> 4 & 3) + (sizes >> 2 & 3) + (sizes & 3) + 3
             let n = be(head, 12, 4)
+            if n == 0 || n > (p.end - p.body - 16) / each { return true }
             let mine = be(head, 4, 4)
             for c in clocks {
-                if n == 0 || c.0 != mine { continue }
+                if c.0 != mine { continue }
                 let last = w.take(plus(p.body, 16 + times(n - 1, each)), wide)?
                 most = std.num.max(most, share(be(last, 0, wide), 1_000, c.1))
             }

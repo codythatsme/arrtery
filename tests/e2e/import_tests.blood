@@ -44,14 +44,25 @@ test "import previews are private, dry run is required and individual quality su
     let _ = put("/api/dry-run", "{only: true}")
     let _ = expect_refusal(400, "POST", IMPORT_PATH, body)
     let _ = choose_folders()
+    let _ = expect_refusal(400, "POST", IMPORT_PATH, body.replace("index: 0,", "index: 0, hourly_limit: 0,"))
+    let _ = expect_refusal(400, "POST", IMPORT_PATH, body.replace("index: 0,", "index: 0, search_mode: typo,"))
     if post(IMPORT_PATH, body).text("state") != "applied" { wrong("Cannot save a reviewed import") }
     let _ = expect_refusal(400, "POST", IMPORT_PATH, body)
     Server.restart()
     if !get("/api/dry-run").is("only") || connected().len() != 2 || titles("").len() != 5 { wrong("Import did not survive restart") }
+    for id in ids_connected() {
+        assert get("/api/health").text("connections/[id=$id]/traffic/search_mode") == "requests"
+    }
     if get("/api/naming") != example("naming.json", []) { wrong("Import changed file names without consent") }
+    assert !movies.encode().contains("BD3D|ISO")
+    assert movies.text("titles/[profile_id=3]/excluded_format") == "Disc image"
     for item in movies.all("titles") {
         let movie = title(item.text("name"))
-        if movie.text("quality/allowed/0") != item.text("resolution") || movie.text("monitor") != "none" { wrong("Changed resolution or requested an old film") }
+        if item.num("profile_id") == 3 {
+            assert movie.text("quality/excluded_format") == "Disc image" && movie.text("quality/hold").is_empty()
+            assert !movie.encode().contains("BD3D|ISO")
+        }
+        if movie.text("quality/allowed/0") != "${item.text("resolution")} WEB-DL" || movie.text("quality/allowed/1") != "${item.text("resolution")} Blu-ray" || movie.text("monitor") != "none" { wrong("Changed resolution or requested an old film") }
     }
     let _ = expect_eventually("the imported show's seasons", 30) { => title("The Moth Department").is("seasons") }
     let show = title("The Moth Department")

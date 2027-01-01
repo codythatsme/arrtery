@@ -9,8 +9,52 @@ namespace core
 @derive(Copy, Eq, Show) pub struct Choice { pub resolution: Resolution, pub size: Size }
 @derive(Copy, Eq, Show) pub struct Quality { pub shows: Choice, pub films: Choice }
 
-/// Release types identified in a name, or the ones the owner excludes.
+/// The source lists qualities from least to most preferred. Members of a group are equal.
+/// The cutoff is the first group that needs no upgrade, counting from one. Zero turns upgrades off.
+@derive(std.Json, Eq, Show) pub struct ReleaseProfile {
+    pub groups: Vec<Vec<str>> = []
+    pub cutoff: u64 = 0
+    pub exclude: Option<ReleaseRule> = .None
+}
+pub fn ReleaseProfile.target(p: ReleaseProfile) -> str {
+    if p.cutoff == 0 || p.cutoff > p.groups.len() { return "" }
+    std.text.join(p.groups[p.cutoff - 1], " or ")
+}
+pub fn ReleaseProfile.rank(p: ReleaseProfile, quality: str) -> Option<u64> {
+    .Some(p.groups.find_index({ group => group.contains(quality) })? + 1)
+}
+
+/// A single title match that disqualifies a release on its own.
+@derive(std.Json, Eq, Show) pub struct ReleaseRule { pub name: str, pub pattern: str }
+
+pub fn ReleaseRule.compile(r: ReleaseRule) -> Option<regex.PcreMatcher> {
+    if r.pattern.is_empty() { return .None }
+    let matcher = regex.compile_pcre_with(r.pattern, regex.PcreOptions { case_insensitive: true, need_captures: false }) catch { regex.Refused { .. } => return .None }
+    .Some(move matcher)
+}
+
+/// Release types identified in a name.
 @derive(Copy, Eq, Show) pub struct Formats { pub full_disc: bool = false, pub remux: bool = false, pub three_d: bool = false }
+
+@derive(Copy, std.Json, Eq, Show) pub struct Exclusions {
+    pub full_disc: bool = false
+    pub remux: bool = false
+    pub tv_1080p_remux: bool = true
+    pub three_d: bool = false
+}
+
+/// A profile can allow a 1080p web download while excluding Blu-ray and remux releases.
+pub fn Resolution.profile_quality(r: Resolution, origin: Option<parse.Origin>, remux: bool) -> str {
+    if remux { return "${r.text()} Remux" }
+    match origin {
+        .Some(.Web) => "${r.text()} WEB-DL"
+        .Some(.WebRip) => "${r.text()} WEBRip"
+        .Some(.Disc) => "${r.text()} Blu-ray"
+        .Some(.Tv) => "${r.text()} TV"
+        .Some(.Dvd) => "${r.text()} DVD"
+        _ => r.text()
+    }
+}
 
 /// Off to one side for people who want it.
 @derive(Eq, Show) pub struct Advanced {

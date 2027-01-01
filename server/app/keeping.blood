@@ -169,7 +169,10 @@ priv fn serve_once(c: store.SavedConnection, hidden: Vec<str>) -> Option<u64> ne
             TaskSignals.wake(SEEK_NOW)
             if first || problem.is_some() { TaskSignals.wake(SEEK_LATER) }
         }
-        .Err(x) => hear(c, .Some(hushed(x, hidden)), [])?
+        .Err(x) => {
+            if x.cause == .Turn && x.until > now { return .Some(std.num.min(x.until - now, 60)) }
+            hear(c, .Some(hushed(x, hidden)), [])?
+        }
     }
     .Some(0)
 }
@@ -203,6 +206,8 @@ priv fn put_to(c: store.SavedConnection, hidden: Vec<str>, q: ToSource) -> FromS
         .Fault { fault } => op.fault(fault.fault_kind)
         _ => op
     })
+    // A lookup deferred to preserve a fetch slot spent nothing and the site is still available.
+    if a is .Problem { problem } && problem.cause == .Turn && problem.until > 0 { return a }
     if q is .Find { store.spent(id, 1, spent, Now.seconds())? }
     hear(c, if a is .Problem { problem } { .Some(problem.clone()) } else { .None }, c.connection.hints)?
     a

@@ -257,6 +257,23 @@ test "what is here already needs no yes, and a show that goes on gets no new epi
         assert said()?.len() == 2 && said()?[1].ends_with("already in library")
     } }
 }
+test "a new watchlist addition without IDs is eligible immediately ahead of an initial backlog" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let list = linked("plex.watchlist")?
+        let noor = somebody("n", "Noor")
+        let all = [a_film_watchlist_item("1", noor, "Moth Season", "")].to_vec()
+        let _ = heed(list, "plex.watchlist", all, TV, NOW)?
+        assert unresolved_items(list, NOW, 1)?.is_empty()
+        all.push(a_film_watchlist_item("2", noor, "Salt Water", ""))
+        let _ = heed(list, "plex.watchlist", all, TV, NOW + 1)?
+        assert watchlist_pending()?.next_lookup_at == .Some(NOW + 1)
+        for at in [NOW + 1, NOW + 700] {
+            let first = unresolved_items(list, at, 1)?
+            assert first.len() == 1 && first[0].name.title == "Salt Water"
+        }
+    } }
+}
 test "a number that comes later, a number nobody has, and a list that was connected anew" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
@@ -268,6 +285,10 @@ test "a number that comes later, a number nobody has, and a list that was connec
         assert watchlist_pending()? == WatchlistPending { waiting: 2, unclear: 0, absent: 0, next_lookup_at: .Some(NOW + 600) }
         let _ = heed(list, "plex.watchlist", [a_film_watchlist_item("1", noor, "Moth Season", "31"), early[1].clone()], TV, NOW + 300)?
         assert answers()? == ["Moth Season asked"]
+        let prior = prior_watchlist(list, "plex.watchlist")?
+        assert prior.get_cloned("n 1") == .Some(a_film_watchlist_item("1", noor, "Moth Season", "31").name)
+        assert prior.get_cloned("n 2") == .Some(early[1].name.clone())
+        assert prior_watchlist(list + 1, "plex.watchlist")?.is_empty()
         // The other one is looked up by its name after a while.
         let left = unresolved_items(list, NOW + 700, 9)?
         assert left.len() == 1 && left[0].name.title == "Salt Water"

@@ -285,7 +285,8 @@ priv const SCHEMA: str = "
         -- The list of episodes that its videos go by, when that is not the one in charge: core.go_by_second. '': it is.
         goes_by TEXT NOT NULL DEFAULT '',
         -- So many of its videos say by their numbers which of the ways it is counted in is meant here.
-        telling INTEGER NOT NULL DEFAULT 0
+        telling INTEGER NOT NULL DEFAULT 0,
+        profile_rules TEXT                     -- imported quality groups, upgrade cutoff and release exclusion
     ) STRICT;
 
     CREATE TABLE tag(
@@ -678,7 +679,8 @@ priv const SCHEMA: str = "
         until INTEGER NOT NULL DEFAULT 0,       -- when it will, if nothing better comes
         turn INTEGER NOT NULL DEFAULT 0,        -- something good was found, and waits for room
         -- While arrtery only looks: how large the copy is that it would have ordered, of which `said` speaks. 0: none.
-        would INTEGER NOT NULL DEFAULT 0
+        would INTEGER NOT NULL DEFAULT 0,
+        would_source INTEGER REFERENCES connection(id) ON DELETE CASCADE
     ) STRICT;
 
     -- Here, and the owner wants another copy. The row goes when one has come.
@@ -862,6 +864,7 @@ priv const SCHEMA: str = "
         bytes INTEGER NOT NULL,
         stamp TEXT NOT NULL DEFAULT '',
         unmatched_folder INTEGER NOT NULL REFERENCES unmatched_folder(id) ON DELETE CASCADE,
+        found INTEGER NOT NULL DEFAULT 0,       -- first seen on this path, independently of its siblings
         PRIMARY KEY (root, path)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX unmatched_folder_file_unmatched_folder ON unmatched_folder_file(unmatched_folder);
@@ -873,6 +876,7 @@ priv const SCHEMA: str = "
         unmatched_folder INTEGER NOT NULL REFERENCES unmatched_folder(id) ON DELETE CASCADE,
         since INTEGER NOT NULL,
         looks INTEGER NOT NULL,
+        found INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (root, path)
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX unmatched_folder_gone_unmatched_folder ON unmatched_folder_gone(unmatched_folder);
@@ -1082,6 +1086,7 @@ priv const SCHEMA: str = "
     CREATE TRIGGER filing_out AFTER DELETE ON filing BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM download WHERE id = OLD.download); END;
     CREATE TRIGGER search_record_in AFTER INSERT ON search_record BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
     CREATE TRIGGER search_record_new AFTER UPDATE ON search_record BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
+    CREATE TRIGGER search_record_out AFTER DELETE ON search_record BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = OLD.unit); END;
     CREATE TRIGGER again_in AFTER INSERT ON replace_request BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = NEW.unit); END;
     CREATE TRIGGER again_out AFTER DELETE ON replace_request BEGIN UPDATE title SET changed = changed + 1 WHERE id = (SELECT title FROM unit WHERE id = OLD.unit); END;
     CREATE TRIGGER pick_in AFTER INSERT ON pick BEGIN UPDATE title SET changed = changed + 1 WHERE id = NEW.title; END;

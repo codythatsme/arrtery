@@ -13,6 +13,7 @@ pub struct FolderVideo {
     pub path: str
     pub alone: bool = false                   // there is no other video in its folder
     pub known: Vec<UnitId> = []               // what it is, by the owner's word, or because it was fetched as that
+    pub imported: Option<Vec<UnitId>> = .None // same source path and size. Empty when the episodes couldn't all be matched.
     pub heard: str = ""                       // what a media server calls the episode it takes this for. "": none says
     pub apart: bool = false                   // the owner has said of its season alone that it is this show, so it has a number of its own there
 }
@@ -87,6 +88,7 @@ pub fn NameMatcher.lay_out(l: NameMatcher, all: Vec<FolderVideo>, listed: bool, 
         out[x] = .Ask { said: r.why(clues, s, []), likely: [], could_be: out[x].units() }
     }
     if one is .None { for i in 0..all.len() { if all[i].apart && !mine[i].is_empty() && mine[i].all({ s => clues[s].how == .Open || clues[s].name.is_none() }) { out[i] = r.match_first_season(mine[i], clues) } } }
+    apply_imported_episodes(all, listed, mut out)
     // Two that would be the same one: at most one of them is, and whoever says yes to both is wrong for certain.
     let guessed: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for x in out { if x is .Ask { likely, .. } && !likely.is_empty() {
@@ -97,6 +99,59 @@ pub fn NameMatcher.lay_out(l: NameMatcher, all: Vec<FolderVideo>, listed: bool, 
     for i in 0..all.len() { if out[i] is .Unlisted && is_elsewhere(all[i].path, l.volume.title) { out[i] = .Ask { said: "Named after another title", likely: [], could_be: [] } } }
     for i in 0..all.len() { if all[i].heard != "" && !(out[i] is .Is) && r.heard_of(all[i], out) is .Some(u) { out[i] = .Is { units: [u], by_name: true } } }
     out
+}
+/// A source can count one double-length video as a single episode. Keep the local
+/// split if it covers the assignment and no other imported file owns the extra part.
+priv fn apply_imported_episodes(all: Vec<FolderVideo>, listed: bool, mut out: Vec<EpisodeMatch>) {
+    if !all.any({ v => v.imported is .Some(ids) && !ids.is_empty() }) { return }
+    let assigned: Set<u64> = Set.new()
+    let placed: Set<u64> = Set.new()
+    let repeated: Set<u64> = Set.new()
+    let named: Map<u64, u64> = Map.new()
+    for i in 0..all.len() {
+        let file = all.get_view(i) ?? continue
+        for u in out[i].units() { if !placed.insert(u.n) { let _ = repeated.insert(u.n) } }
+        if !file.known.is_empty() { continue }
+        let .Some(source) = file.imported else { continue }
+        for u in source { if !assigned.insert(u.n) { let _ = repeated.insert(u.n) } }
+        if source.len() == 1 && out[i] is .Is { units, by_name: true } && units.len() == 1 && units != source {
+            named.insert(source[0].n, units[0].n)
+        }
+    }
+    let reordered = named_permutations(named, repeated)
+    for i in 0..all.len() {
+        if !all[i].known.is_empty() { continue }
+        let .Some(source) = all[i].imported else { continue }
+        if source.len() == 1 && reordered.contains(source[0].n) { continue }
+        let local = out[i].units()
+        let overlap = local.any({ u => !source.contains(u) && assigned.contains(u.n) })
+        if !overlap && source.all({ u => local.contains(u) }) { continue }
+        if !source.is_empty() { out[i] = .Is { units: source.clone(), by_name: false } }
+        // A separately imported extra (e.g. a recap) can't take a regular episode
+        // already accounted for by another file just because its number fits.
+        else if listed { out[i] = .Unlisted }
+        else { out[i] = .Ask { said: "Another imported file covers this episode", likely: [], could_be: local } }
+    }
+}
+/// Some files are numbered in a different order. Trust their names only where
+/// they account for exactly the same episodes once each, in a closed cycle.
+priv fn named_permutations(named: Map<u64, u64>, repeated: Set<u64>) -> Set<u64> {
+    let seen: Set<u64> = Set.new()
+    let keep: Set<u64> = Set.new()
+    for first in named.keys_view() {
+        let at = first
+        let path: Vec<u64> = []
+        while !repeated.contains(at) && seen.insert(at) {
+            let next = named.get_cloned(at) ?? break
+            path.push(at)
+            if next == first {
+                for id in path { let _ = keep.insert(id) }
+                break
+            }
+            at = next
+        }
+    }
+    keep
 }
 priv fn EpisodeMatch.units(x: EpisodeMatch) -> Vec<UnitId> { if x is .Is { units, .. } { units.clone() } else { [] } }
 /// Whether its name says a title, and not this one: something of another show has got into the folder.
@@ -115,6 +170,9 @@ priv fn Listing.heard_of(r: Listing, x: FolderVideo, out: Vec<EpisodeMatch>) -> 
     if own.any({ o => !o.is_none() && !o.is_like(c) && !r.called(o).is_empty() }) { return .None }
     let at = r.spots[there[0]]
     if out.any({ o => o is .Is { units, .. } && units.contains(at.unit) }) { return .None }
+    // The media server may have read the very same stale title from the filename.
+    if at.season != 0 && parse.read(name_of(x.path)).says is .Episodes { season, episodes } &&
+        season != 0 && season != at.season && episodes.any({ e => r.numbers.contains("${season}x$e") }) { return .None }
     let telling = c.without(["the"]).text().len() >= TELLING && r.is_like_no_other(there[0])
     if telling || season_of_video(x.path) == .Some(at.season) { .Some(at.unit) } else { .None }
 }
@@ -419,6 +477,21 @@ priv fn Listing.agree_by_number(r: Listing, mut clues: Vec<EpisodeHint>) -> () {
     for i in near {
         clues[i].at = clues[i].numbered.clone()
         clues[i].how = .Agrees
+    }
+    // A stale title between two independently confirmed neighbours cannot claim their
+    // season's other copy of that name, or move the file into a different season.
+    for i in 0..clues.len() {
+        let s = clues[i]
+        if s.how != .Open || s.numbered.len() != 1 || s.from != s.to || s.from < 2 ||
+            (s.season ?? 0) == 0 || s.name.is_none() || s.name.part != 0 { continue }
+        let names = r.called(s.name)
+        if names.is_empty() || names.any({ p => s.season == .Some(r.spots[p].season) && !is_taken(clues, i, [p]) }) { continue }
+        if is_taken(clues, i, s.numbered) { continue }
+        let p = s.numbered[0]
+        if p == 0 || !clues.any({ x => x.how == .Agrees && x.season == s.season && x.to == s.from - 1 && x.at == [p - 1] }) ||
+            !clues.any({ x => x.how == .Agrees && x.season == s.season && x.from == s.to + 1 && x.at == [p + 1] }) { continue }
+        clues[i].at = [p]
+        clues[i].how = .Between
     }
 }
 /// By how much a name is nearer to that of one episode than to any other of its season. `.None`: it is not near, or not the nearest.

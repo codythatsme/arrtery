@@ -46,7 +46,7 @@ export function SetupQuality({
       title="Video quality"
       description={
         preferences.length
-          ? 'Choose defaults for new downloads. Imported titles keep their assigned resolutions.'
+          ? 'Choose defaults for new downloads. Imported profiles keep their allowed qualities.'
           : 'Choose the resolution and file size you prefer for new downloads.'
       }
       next={() => save.mutate({ tv, films, exclude, resume_scores: resume ? held : 0 })}

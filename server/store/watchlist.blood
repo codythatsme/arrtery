@@ -25,6 +25,16 @@ priv fn WatchlistRow.label(r: WatchlistRow) -> arrtery.Name fails { native.DbErr
 @derive(Eq, Show) pub struct FactSources { pub films: str, pub shows: str }
 pub fn FactSources.of(l: FactSources, kind: arrtery.Kind) -> str { if kind == .Film { l.films.clone() } else { l.shows.clone() } }
 
+/// Seed a restarted connection with its own active entries. An empty ID list is unfinished work.
+pub fn prior_watchlist(connection: u64, part: str) -> std.BTreeMap<str, arrtery.Name> needs { native.Db } fails { native.DbError } {
+    let prior: std.BTreeMap<str, arrtery.Name> = std.BTreeMap.new()
+    let prefix = "$part "
+    for row in native.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection AND fleeting = 0 AND standing <> 'gone'")? {
+        if row.key.starts_with(prefix) { prior.insert(row.key[prefix.len()..].clone(), row.label()?) }
+    }
+    prior
+}
+
 /// Everything that is on the list behind a connection now. `part` is what kind of list that is: the same watchlist item through
 /// another connection of the kind is the same watchlist item.
 pub fn heed(connection: u64, part: str, all: Vec<arrtery.WatchlistItem>, leads: FactSources, now: u64) -> WatchlistReport needs { native.Db } fails { native.DbError } {
@@ -133,7 +143,10 @@ priv fn add_new(mut tx: native.Tx, connection: u64, items: Vec<arrtery.Watchlist
             stranger: unknown_items.contains(w.who.id), theirs: theirs.get_cloned(w.who.id) ?? 0
         })
         let standing = if passed { "at_hand" } else { "nameless" }
-        tx.run(sql"INSERT INTO watchlist_item(key, connection, who, kind, name, year, ids, fleeting, standing, heard, passed) VALUES (${w.key}, $connection, $who, ${kind_word(w.name.kind)}, ${w.name.title}, ${w.name.year}, ${std.json.encode(pair_docs(w.name.ids))}, ${w.fleeting}, $standing, $now, $passed)")?
+        // Give a large initial list time to supply IDs. A later addition can be
+        // short-lived, so look up its name on the same pass if it has no ID.
+        let next = if first { now + 600 } else { now }
+        tx.run(sql"INSERT INTO watchlist_item(key, connection, who, kind, name, year, ids, fleeting, standing, heard, passed, next) VALUES (${w.key}, $connection, $who, ${kind_word(w.name.kind)}, ${w.name.title}, ${w.name.year}, ${std.json.encode(pair_docs(w.name.ids))}, ${w.fleeting}, $standing, $now, $passed, $next)")?
         if passed { out.passed += 1 } else if !w.name.ids.is_empty() { settle_watchlist_item(mut tx, w.key, w.name, leads, first && state.how == .All, now, mut out, mut lines)? }
     }
 }
@@ -318,17 +331,14 @@ priv fn was_taken_out(mut tx: native.Tx, name: arrtery.Name) -> bool needs { nat
 
 /// A watchlist item whose title nobody has put a number to.
 pub struct UnresolvedItem { pub key: str, pub name: arrtery.Name, pub tries: u64, pub heard: u64 }
-/// Those of a connection that are due to be looked up by name. Whoever has the list may still find the number, so the
-/// first minutes are theirs.
+/// A new request takes priority over initial imports and retries.
 pub fn unresolved_items(connection: u64, now: u64, most: u64) -> Vec<UnresolvedItem> needs { native.Db } fails { native.DbError } {
     let out: Vec<UnresolvedItem> = []
-    for r in native.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection AND standing = 'nameless' AND missed = 0 AND next <= $now AND heard + $THEIRS <= $now ORDER BY next, key LIMIT $most")? { out.push(UnresolvedItem { key: r.key.clone(), name: r.label()?, tries: r.tries, heard: r.heard }) }
+    for r in native.rows<WatchlistRow>(sql"SELECT ${watchlist_item_columns()} FROM watchlist_item WHERE connection = $connection AND standing = 'nameless' AND passed = 0 AND missed = 0 AND next <= $now ORDER BY tries = 0 DESC, heard DESC, next, key LIMIT $most")? { out.push(UnresolvedItem { key: r.key.clone(), name: r.label()?, tries: r.tries, heard: r.heard }) }
     out
 }
-priv const THEIRS: u64 = 600
 
-/// Items still upstream of any request or approval. The earliest time a
-/// lookup is eligible uses the same two deadlines as unresolved_items.
+/// Items still upstream of any request or approval.
 @derive(Copy, std.Json, Eq, Show, sql.Row) pub struct WatchlistPending {
     pub waiting: u64
     pub unclear: u64
@@ -340,7 +350,7 @@ pub fn watchlist_pending() -> WatchlistPending needs { native.Db } fails { nativ
         count(CASE WHEN missed = 0 AND tries = 0 THEN 1 END) AS waiting,
         count(CASE WHEN missed = 0 AND tries > 0 THEN 1 END) AS unclear,
         count(CASE WHEN missed > 0 THEN 1 END) AS absent,
-        min(CASE WHEN missed = 0 THEN max(next, heard + $THEIRS) END) AS next_lookup_at
+        min(CASE WHEN missed = 0 THEN max(next, heard) END) AS next_lookup_at
         FROM watchlist_item WHERE standing = 'nameless' AND passed = 0 AND connection IN (SELECT id FROM connection)")?
 }
 

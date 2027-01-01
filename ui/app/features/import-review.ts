@@ -97,6 +97,23 @@ export function selectedTitles({ preview, choice }: ImportPlan) {
   return choice.root ? preview.titles.filter((t) => t.root === choice.root) : []
 }
 
+export function olderGaps(plan: ImportPlan) {
+  const paused = new Set(plan.choice.paused)
+  const eligible = plan.choice.tracking
+    ? selectedTitles(plan).filter((t) => t.monitored && t.missing > 0 && !paused.has(t.id))
+    : []
+  return { ids: eligible.map((t) => t.id), total: eligible.reduce((sum, t) => sum + t.missing, 0) }
+}
+
+export function selectBlocks(ids: number[], rows: { index: number }[], on: boolean) {
+  const selected = new Set(ids)
+  for (const { index } of rows) {
+    if (on) selected.add(index)
+    else selected.delete(index)
+  }
+  return [...selected]
+}
+
 export function needsQualityReview({ preview, choice, reviewed }: ImportPlan) {
   return !reviewed && heldCount(preview.titles, choice) > 0
 }
@@ -142,6 +159,10 @@ export function importProblem({ choice, preview, app }: ImportPlan) {
   for (const link of choice.links) {
     const item = preview.links[link.index]
     if (!item) return 'Read this preview again.'
+    for (const cap of [link.hourly_limit, link.daily_limit]) {
+      if (cap !== undefined && (!Number.isInteger(cap) || cap < 1 || cap > 10000))
+        return 'Enter a whole number from 1 to 10,000 for each limit on ' + item.name + '.'
+    }
     if ((item.needs_key || link.address) && !link.key.trim())
       return 'Enter the credential for ' + item.name + ' or leave it out.'
   }

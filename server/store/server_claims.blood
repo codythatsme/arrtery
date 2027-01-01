@@ -7,7 +7,7 @@ namespace store
 @derive(sql.Row) priv struct OpenRow { priv unmatched_folder: u64, priv root: str, priv path: str, priv found: u64 }
 /// UnmatchedFolder 0: it is known, as far as anybody can say who has not seen it.
 priv fn open_videos_in(mut tx: native.Tx) -> Vec<OpenRow> needs { native.Db } fails { native.DbError } {
-    tx.rows<OpenRow>(sql"SELECT f.unmatched_folder, f.root, f.path, n.found FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE n.left IS NULL UNION ALL SELECT 0, f.root, f.path, f.added FROM file f JOIN title t ON t.id = f.title WHERE ${is_likeliest()} ORDER BY 1")?
+    tx.rows<OpenRow>(sql"SELECT f.unmatched_folder, f.root, f.path, f.found FROM unmatched_folder_file f JOIN unmatched_folder n ON n.id = f.unmatched_folder WHERE n.left IS NULL UNION ALL SELECT 0, f.root, f.path, f.added FROM file f JOIN title t ON t.id = f.title WHERE ${is_likeliest()} ORDER BY 1")?
 }
 /// Titles of which some videos are only likely to be, and about which the owner has said nothing.
 priv fn is_likeliest() -> sql.Query { sql"t.by_odds = 1 AND t.removed IS NULL AND NOT EXISTS (SELECT 1 FROM folder_answer o WHERE o.title = t.id) AND NOT EXISTS (SELECT 1 FROM name_answer s WHERE s.title = t.id)" }
@@ -27,7 +27,7 @@ priv fn wants_held_in(mut tx: native.Tx, server: u64, now: u64) -> bool needs { 
     // None of its files was one of ours the last time.
     if last is .None && is_left_in_peace(mut tx, server, now)? { return false }
     let since = last ?? 0
-    let recent = tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM unmatched_folder n JOIN unmatched_folder_file f ON f.unmatched_folder = n.id WHERE n.left IS NULL AND n.found + $HEARD_FOR > $since) OR EXISTS (SELECT 1 FROM file f JOIN title t ON t.id = f.title WHERE ${is_likeliest()} AND f.added + $HEARD_FOR > $since)")?
+    let recent = tx.value<bool>(sql"SELECT EXISTS (SELECT 1 FROM unmatched_folder n JOIN unmatched_folder_file f ON f.unmatched_folder = n.id WHERE n.left IS NULL AND f.found + $HEARD_FOR > $since) OR EXISTS (SELECT 1 FROM file f JOIN title t ON t.id = f.title WHERE ${is_likeliest()} AND f.added + $HEARD_FOR > $since)")?
     if !recent || last is .None { return recent }
     let said = held_paths(mut tx, server)?
     let newest: u64 = 0
@@ -199,13 +199,13 @@ priv fn put_back_in(mut tx: native.Tx, title: core.TitleId, root: str, videos: V
         let shared = b.name == "" && b.folder != "" && is_shared_in(mut tx, root, b.folder, title.n)?
         for e in all {
             if !mine.contains(e.path) { continue }
-            let since = tx.value<Option<u64>>(sql"SELECT coalesce((SELECT added FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path} AND brought_by IS NULL), (SELECT n.found FROM unmatched_folder n JOIN unmatched_folder_file f ON f.unmatched_folder = n.id WHERE n.title = ${title.n} AND n.left IS NULL AND (n.told = '' OR $own) AND f.root = $root AND f.path = ${e.path}))")? ?? continue
+            let since = tx.value<Option<u64>>(sql"SELECT coalesce((SELECT added FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path} AND brought_by IS NULL), (SELECT f.found FROM unmatched_folder n JOIN unmatched_folder_file f ON f.unmatched_folder = n.id WHERE n.title = ${title.n} AND n.left IS NULL AND (n.told = '' OR $own) AND f.root = $root AND f.path = ${e.path}))")? ?? continue
             // Subtitles that arrtery put beside it were for what it was taken for. They go: see `follow_video`.
             tx.run(sql"UPDATE placed_subtitle SET video_bytes = 0, video_ms = 0 WHERE done = 1 AND file IN (SELECT id FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path})")?
             tx.run(sql"DELETE FROM file WHERE title = ${title.n} AND root = $root AND path = ${e.path}")?
             let apart = if shared { name_apart(mut tx, root, b.folder, title.n, e.path)? } else { "" }
             let id = tx.value<u64>(sql"INSERT INTO unmatched_folder(root, folder, name, found) VALUES ($root, ${b.folder}, ${if shared { apart } else { b.name }}, $since) ON CONFLICT(root, folder, name) DO UPDATE SET title = NULL, asked = NULL, next = 0, tries = 0 RETURNING id")?
-            tx.run(sql"INSERT OR REPLACE INTO unmatched_folder_file(root, path, bytes, stamp, unmatched_folder) VALUES ($root, ${e.path}, ${e.bytes}, ${e.stamp}, $id)")?
+            tx.run(sql"INSERT OR REPLACE INTO unmatched_folder_file(root, path, bytes, stamp, unmatched_folder, found) VALUES ($root, ${e.path}, ${e.bytes}, ${e.stamp}, $id, $since)")?
             tx.run(sql"DELETE FROM unclear_name WHERE title = ${title.n} AND name = ${e.path}")?
             if own { tx.run(sql"DELETE FROM name_answer WHERE title = ${title.n} AND name = ${e.path}")? }
             if !made.contains(id) { made.push(id) }

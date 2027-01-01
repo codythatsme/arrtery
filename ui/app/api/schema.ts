@@ -354,7 +354,12 @@ export type Choice = z.infer<typeof Choice>
 export const Weighed = z.object({ resolution: Resolution, size: Size, gb_per_hour: z.number() })
 export type Weighed = z.infer<typeof Weighed>
 
-export const Exclusions = z.object({ full_disc: z.boolean(), remux: z.boolean(), three_d: z.boolean() })
+export const Exclusions = z.object({
+  full_disc: z.boolean(),
+  remux: z.boolean(),
+  tv_1080p_remux: z.boolean(),
+  three_d: z.boolean(),
+})
 export type Exclusions = z.infer<typeof Exclusions>
 
 export const QualityHolds = z.object({ shows: z.number(), films: z.number(), other: z.number() })
@@ -438,7 +443,7 @@ export const Address = z.object({
 export type Address = z.infer<typeof Address>
 
 export const SiteTraffic = z.object({
-  search_mode: z.enum(['all', 'feed', 'paused']),
+  search_mode: z.enum(['all', 'requests', 'feed', 'paused']),
   hourly_used: z.number(),
   hourly_limit: z.number(),
   daily_used: z.number(),
@@ -553,6 +558,8 @@ export const OwnQuality = z.object({
   size: Size,
   own: z.boolean(),
   allowed: z.array(z.string()),
+  excluded_format: z.string(),
+  upgrade_until: z.string(),
   hold: z.string(),
 })
 export type OwnQuality = z.infer<typeof OwnQuality>
@@ -655,6 +662,7 @@ export const TitleDetail = z.object({
   of: z.number(),
   bytes: z.number(),
   monitor: z.string(),
+  pending_imports: z.array(z.object({ label: z.string(), day: z.string(), reason: z.string() })),
   asked_by: z.array(z.string()),
   quality: OwnQuality,
   languages: OwnLanguages,
@@ -1136,6 +1144,8 @@ export const ImportSummary = z.object({
   profile: z.string(),
   resolution: z.string(),
   allowed: z.array(z.string()),
+  excluded_format: z.string(),
+  upgrade_until: z.string(),
   warnings: z.array(z.string()),
   tagged: z.boolean(),
   skipped_tags: z.boolean(),

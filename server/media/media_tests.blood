@@ -54,6 +54,26 @@ priv fn long_film() -> Vec<u8> {
     out
 }
 
+test "a full and forced subtitle pair can have their Matroska flags swapped" {
+    let tracks = el(TRACKS, cat([
+        film_track(1920, 1080, [])
+        word_track("S_TEXT/UTF8", [word(0x22B59C, "eng"), word(0x536E, "English full"), un(0x55AA, 1)])
+        word_track("S_TEXT/UTF8", [word(0x22B59C, "eng"), word(0x536E, "English forced"), un(0x55AA, 0)])
+        word_track("S_TEXT/UTF8", [word(0x22B59C, "deu"), word(0x536E, "German full"), un(0x55AA, 1)])
+    ]))
+    let v = read(segment(cat([info(1400000.0), tracks, cluster(0)])))?
+    assert v.captions.len() == 3 && !v.captions[0].forced && v.captions[1].forced && v.captions[2].forced
+}
+test "signs and songs can be distinguished from a dialogue track that also contains signs" {
+    for label in ["Signs/Songs", "English Signs [Official]", "Signs/Karaoke", "English signs"] {
+        let tracks = el(TRACKS, cat([film_track(1920, 1080, []), word_track("S_TEXT/ASS", [word(0x22B59C, "eng"), word(0x536E, label)])]))
+        let v = read(segment(cat([info(1400000.0), tracks, cluster(0)])))?
+        assert v.captions.len() == 1 && v.captions[0].signs && !v.captions[0].forced
+    }
+    let both: Vec<Captions> = [Captions { name: "English Full with Signs" }, Captions { name: "English Dialogue & Songs" }, Captions { name: "Signs and dialogue" }, Captions { name: "English SDH" }]
+    classify_captions(mut both)
+    assert !both.any({ c => c.signs || c.forced })
+}
 test "a Matroska file whose parts stand elsewhere is asked for them where it says they are" {
     let (front, film, tracks) = (info(60_000.0), long_film(), el(TRACKS, film_track(1_280, 720, [])))
     let at = seek_to(TRACKS, 0).len() + front.len() + film.len()
@@ -139,8 +159,15 @@ test "an MP4 in pieces says how long it is in one of three places" {
     assert read(cat([front.clone(), part("moov", facts.clone()), index, piece.clone(), piece.clone()]))?.length_ms == 30_000
     let places = part("tfra", cat([nothing(4), big(1, 4), nothing(4), big(2, 4), big(0, 4), big(100, 4), [1, 1, 1], big(960_000, 4), big(9_000, 4), [1, 1, 1]]))
     let end = part("mfra", cat([places, part("mfro", cat([nothing(4), big(places.len() + 24, 4)]))]))
-    assert read(cat([front.clone(), part("moov", facts.clone()), piece.clone(), piece.clone(), end]))?.length_ms == 40_000
+    assert read(cat([front.clone(), part("moov", facts.clone()), piece.clone(), piece.clone(), end.clone()]))?.length_ms == 40_000
     assert read(cat([front.clone(), part("moov", facts.clone()), piece.clone(), piece.clone()]))?.length_ms == 0
+    // Each fragment is larger than a disk read. There are more fragments than the read budget.
+    let large = cat([part("moof", nothing(200)), part("mdat", nothing(150_000))])
+    let long = cat([front.clone(), part("moov", facts.clone())])
+    for _ in 0..70 { long.append_cloned(large) }
+    long.append_cloned(end)
+    let video = read(long)?
+    assert video.length_ms == 40_000 && video.asked < 8
 }
 
 priv fn an_avi(grand: u64) -> Vec<u8> {

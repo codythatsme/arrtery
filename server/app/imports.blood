@@ -109,12 +109,32 @@ priv fn import_worker(queue: std.sync.Channel<ImportJob>, mock: str) needs { dig
     priv links: Vec<UseLink>
     priv notifications: Vec<u64> = []
 }
-@derive(std.Json) priv struct UseLink { priv index: u64, priv address: str, priv key: str, priv folder: str }
+@derive(std.Json) priv struct UseLink {
+    priv index: u64, priv address: str, priv key: str, priv folder: str
+    priv search_mode: str = "", priv hourly_limit: Option<u64>, priv daily_limit: Option<u64>
+}
+priv fn import_traffic(link: UseLink, site: bool) -> Map<str, str> fails { ApiError } {
+    let settings: Map<str, str> = Map.new()
+    // A new site can see the entire imported backlog on its first tick.
+    if site && link.search_mode.is_empty() { settings.insert("search_mode", "requests") }
+    if !link.search_mode.is_empty() {
+        if !(link.search_mode is "all" | "requests" | "feed" | "paused") { fail bad("search_mode", "Choose a search mode.") }
+        settings.insert("search_mode", link.search_mode.clone())
+    }
+    for (field, value) in [("hourly_limit", link.hourly_limit), ("daily_limit", link.daily_limit)] {
+        if value is .Some(n) {
+            if n == 0 || n > arrtery.MOST_SITE_REQUESTS { fail bad(field, "Enter a whole number from 1 to ${arrtery.MOST_SITE_REQUESTS}.") }
+            settings.insert(field.clone(), "$n")
+        }
+    }
+    if !site && !settings.is_empty() { fail bad("links", "Only search sites can set searches and request limits.") }
+    settings
+}
 priv fn preview_of(ticket: str, session: i64) -> ImportSlot needs { Imports, Now } fails { ApiError } {
     Imports.read(ticket, session, Now.running()) ?? { fail bad("ticket", "This preview expired. Connect the app again.") }
 }
 
-priv fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Channel<ImportJob>) -> http.Response needs { core.ReleaseMarks, digest.C, Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed, TaskSignals, std.sys.Random } fails { ApiError, native.DbError } {
+priv fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync.Channel<ImportJob>) -> http.Response needs { digest.C, Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed, TaskSignals, std.sys.Random } fails { ApiError, native.DbError } {
     let .Some(c) = caller else { fail bad("", "Sign in to set up arrtery.") }
     let session = c.session ?? { fail ApiError { status: 403, code: "owner", said: "Sign in to import." } }
     let done = store.setup()? == "done"
@@ -162,7 +182,7 @@ priv fn import_answer(req: http.Request, caller: Option<Caller>, queue: std.sync
     answer(ImportPreview { state: "reading", ticket: next })
 }
 
-priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs { core.ReleaseMarks, digest.C, Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed } fails { ApiError, native.DbError } {
+priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response needs { digest.C, Imports, Now, native.Db, DryRun, LibrarySignals, Roots, std.sys.Fs, ChangeFeed } fails { ApiError, native.DbError } {
     if !DryRun.only() { fail bad("dry_run", "Turn on Dry run before importing.") }
     if choices.is_empty() || choices.len() > 4 { fail bad("choices", "Choose what to import.") }
     let titles: Vec<store.ImportTitle> = []
@@ -225,6 +245,7 @@ priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response 
                 } else {
                     t.choice = .None
                     t.allowed = []
+                    t.profile = core.ReleaseProfile {}
                     t.hold = ""
                 }
                 titles.push(t)
@@ -238,6 +259,8 @@ priv fn apply_import(choices: Vec<ImportChoice>, session: i64) -> http.Response 
         for selected in choice.links {
             let link = slot.data.links.get_cloned(selected.index) ?? { fail bad("links", "Choose a connection from this preview.") }
             let part = part_of(link.part) ?? { fail bad("links", "Unsupported connection.") }
+            let traffic = import_traffic(selected, part.role is .Source)?
+            for key in traffic.keys() { link.settings.insert(key.clone(), traffic.lookup(key) ?? "") }
             if !selected.address.is_empty() {
                 if !(part.role is .Downloader) { fail bad("links", "Use the original address for a search site.") }
                 let address = source_address(selected.address) ?? { fail bad("address", "Check the downloader address and port.") }

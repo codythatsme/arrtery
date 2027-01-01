@@ -59,17 +59,17 @@ pub fn Film.facts(f: Film) -> arrtery.Facts {
         if t.is_empty() || std.text.eq_fold(t, f.title) || aliases.any({ a => std.text.eq_fold(a.title, t) }) { continue }
         aliases.push(arrtery.Alias { title: t, country: there.clone() })
     }
+    let (home, cinema) = f.release_days()
     arrtery.Facts {
         name: f.name(), about: some(f.overview), poster: f.picture("w500"), country, aliases,
         language: match some(f.language) { "cn" => "zh", "xx" => "", l => l.clone() },     // Cantonese has a code of its own there, and "xx" is nobody's
-        minutes: f.runtime ?? 0, out: f.at_home(),
+        minutes: f.runtime ?? 0, out: home, cinema,
     }
 }
 
-/// The first day on which it could be watched at home, anywhere: posts do not wait for a country. Empty when nobody
-/// says, and then the year has to do.
-pub fn Film.at_home(f: Film) -> str {
-    let (home, shown) = ("", "")
+/// First home and theatrical releases anywhere. A festival premiere alone cannot date a cinema run.
+priv fn Film.release_days(f: Film) -> (str, str) {
+    let (home, cinema, shown) = ("", "", "")
     if f.released is .Some(r) && r.results is .Some(all) {
         for country in all { if country.dates is .Some(dates) { for d in dates {
             let day = arrtery.day_of(some(d.at))
@@ -77,13 +77,18 @@ pub fn Film.at_home(f: Film) -> str {
             // 1 premiere, 2 and 3 cinemas, 4 digital, 5 disc, 6 television
             match d.kind ?? 0 {
                 4 | 5 | 6 => home = sooner(home, day)
-                1 | 2 | 3 => shown = sooner(shown, day)
+                1 => shown = sooner(shown, day)
+                2 | 3 => {
+                    cinema = sooner(cinema, day)
+                    shown = sooner(shown, day)
+                }
                 _ => {}
             }
         } } }
     }
     // Years after the cinema it is a new edition of something people have had for long.
-    if !home.is_empty() && !shown.is_empty() && year_in(home) > year_in(shown) + 1 { "" } else { home }
+    if !home.is_empty() && !shown.is_empty() && year_in(home) > year_in(shown) + 1 { home = "" }
+    (home, cinema)
 }
 priv fn sooner(a: str, b: str) -> str { if a.is_empty() || std.text.cmp(b, a) == .Less { b.clone() } else { a.clone() } }
 priv fn year_in(day: str) -> u64 { std.num.parse_u64(arrtery.cut(day, 0, 4)) ?? 0 }

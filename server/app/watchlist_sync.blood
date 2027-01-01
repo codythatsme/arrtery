@@ -59,15 +59,24 @@ priv fn pass_on(h: store.WatchlistReport) needs { LibrarySignals, ChangeFeed } {
 /// Watchlist items that say no more than a name: whoever knows what exists may know which one it is.
 priv fn name_some(v: ConnectionConfig) needs { Catalogues, LibrarySignals, ChangeFeed, Now, native.Db } fails { native.DbError } {
     let now = Now.seconds()
+    let unavailable: Vec<arrtery.Kind> = []
     for w in store.unresolved_items(v.id, now, NAMED_AT_ONCE)? {
         let kind = w.name.kind
+        if unavailable.contains(kind) { continue }
         let found = match (try Catalogues.search(kind, words_for(kind, w.name.title, w.name.year))) {
             .Ok(f) => f.filter({ x => x.name.kind == kind })
-            // Nobody to ask just now. That is not the item's fault.
-            .Err(_) => return
+            .Err(s) => {
+                if s.cause == .Stopping { return }
+                if s.cause != .Unclear { unavailable.push(kind) }
+                continue
+            }
         }
-        let name: Option<arrtery.Name> = match core.pick(kind, core.Guess { title: w.name.title.clone(), year: w.name.year }, found.map({ f => core.TitleCandidate { name: f.name.clone(), country: f.country.clone(), votes: f.votes } })) {
-            .Sure { at } => .Some(found[at].name.clone())
+        // The watchlist may still supply an ID. Don't turn a popularity guess
+        // or a near miss on the year into an automatic request in the meantime.
+        let guess = core.Guess { title: w.name.title.clone(), year: w.name.year }
+        let choices = found.map({ f => core.TitleCandidate { name: f.name.clone(), country: f.country.clone(), votes: f.votes } })
+        let name: Option<arrtery.Name> = match core.pick(kind, guess, choices) {
+            .Sure { at } => if core.is_by_odds(kind, guess, choices, at) { .None } else { .Some(found[at].name.clone()) }
             .Ask => .None
         }
         // It may only not be on the list yet: once a day is enough, and later once a week.

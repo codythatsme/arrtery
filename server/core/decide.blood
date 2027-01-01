@@ -8,6 +8,7 @@ namespace core
 @derive(Eq, Show) pub struct Match {
     pub sure: Sure
     pub formats: Formats = Formats {}
+    pub origin: Option<parse.Origin> = .None
     pub pack: bool = false
     pub units: Vec<UnitId> = []               // every unit it holds, wanted or not
     pub resolution: Option<Resolution> = .None            // `.None`: the name does not say
@@ -51,7 +52,7 @@ pub struct SearchContext {
     pub have: Vec<File> = []                  // its files
     pub choice: Choice
     pub advanced: Advanced = Advanced {}
-    pub exclude: Formats = Formats {}
+    pub exclude: Exclusions = Exclusions {}
     pub tried: Vec<Tried> = []
     pub blocks: Blocklist = Blocklist {}
     pub downloader_statuses: Vec<DownloaderStatus>
@@ -132,7 +133,8 @@ priv const FRESH: u64 = 15 * MINUTE
 pub fn decide(b: SearchContext, candidates: Vec<Candidate>) -> Vec<Verdict> needs { ReleaseMarks } {
     let all: Vec<Verdict> = []
     let paces = b.paces()
-    for i in 0..candidates.len() { all.push(b.judge(i, candidates[i], paces)) }
+    let rule = b.release_filter()
+    for i in 0..candidates.len() { all.push(b.judge_with(i, candidates[i], paces, rule)) }
     all.sort_by({ (a: Verdict, b: Verdict) -> Ordering => compare(a, b) })
     all
 }
@@ -301,6 +303,14 @@ pub fn SearchContext.instead_of_picked(b: SearchContext, units: Vec<UnitId>, res
 }
 
 pub fn SearchContext.judge(b: SearchContext, at: u64, c: Candidate, paces: Vec<Pace>) -> Verdict needs { ReleaseMarks } {
+    b.judge_with(at, c, paces, b.release_filter())
+}
+
+priv fn SearchContext.release_filter(b: SearchContext) -> Option<regex.PcreMatcher> {
+    if b.title.profile.exclude is .Some(rule) { rule.compile() } else { .None }
+}
+
+priv fn SearchContext.judge_with(b: SearchContext, at: u64, c: Candidate, paces: Vec<Pace>, filter: Option<regex.PcreMatcher>) -> Verdict needs { ReleaseMarks } {
     let v = Verdict { at, units: [] }
     let r = c.read
     if b.blocks.matching(c.source, c.offer) is .Some(block) {
@@ -320,9 +330,6 @@ pub fn SearchContext.judge(b: SearchContext, at: u64, c: Candidate, paces: Vec<P
     if b.title.selected && (r.pack || r.units.len() != 1 || r.units.any({ id => !b.units.any({ u => u.id == id && !u.excluded }) })) {
         v.no.push(.Other { said: "Outside the imported selection" })
     }
-    if !b.title.allowed.is_empty() && !(r.resolution is .Some(l) && b.title.allowed.contains(l.text())) {
-        v.no.push(.Other { said: "Outside the allowed resolutions" })
-    }
     let held = b.really_in(c)
     if held.is_empty() {
         v.no.push(if r.units.is_empty() { .Other { said: "Episodes unknown" } } else { .TooEarly })
@@ -333,14 +340,22 @@ pub fn SearchContext.judge(b: SearchContext, at: u64, c: Candidate, paces: Vec<P
     b.weigh_units(c, held, resolution, mut v)
     let off = b.weigh_size(c, held, paces, mut v)
     b.weigh_words(c, mut v)
+    if b.title.profile.exclude is .Some(rule) {
+        // An invalid expression or an exhausted matching budget must never silently allow a download.
+        let hit: Option<bool> = if filter is .Some(m) { (try m.try_is_match(std.bytes.of_str(c.offer.title))).ok() } else { .None }
+        if hit == .Some(true) { v.no.push(.Other { said: "Excluded by ${rule.name}" }) }
+        if hit.is_none() { v.no.push(.Other { said: "Could not check ${rule.name}" }) }
+    }
     b.weigh_memory(c, mut v)
     let odds = b.odds(c, mut v)
     if r.repack > 0 { v.why.push(.Repaired) }
     if r.bare { v.why.push(.OnlyNumber) }
     let resort = if worth(v.units.len(), v.of) == .LastResort { 1 } else { 0 }
     let liked = v.why.count({ w => w is .Preferred })
+    let profile = b.title.profile
+    let preference = profile.groups.len().saturating_sub(r.profile_rank(profile) ?? 0)
     v.rank = [
-        resolution, if r.bare { 1 } else { 0 }, resort,
+        preference, resolution, if r.bare { 1 } else { 0 }, resort,
         // What is only near the size that was asked for comes after all that has it, and before anything less sharp.
         if v.is_off() { 1 } else { 0 }, odds,
         b.turn_of(c.offer.kind),
@@ -412,7 +427,7 @@ priv fn SearchContext.weigh_resolution(b: SearchContext, c: Candidate, held: Vec
     }
     let far = distance(want, has)
     if has is .Some(l) && step_of(l) > step_of(want) {
-        if (l == .P1080 && want == .P720) || b.title.allowed.contains(l.text()) { v.why.push(.StandIn { resolution: has }) } else { v.no.push(.WrongResolution { resolution: l }) }
+        if (l == .P1080 && want == .P720) || c.read.in_profile(b.title.allowed) { v.why.push(.StandIn { resolution: has }) } else { v.no.push(.WrongResolution { resolution: l }) }
         return far
     }
     let out = b.came_out(held)
@@ -462,8 +477,8 @@ priv fn SearchContext.is_softer(b: SearchContext, c: Candidate, id: UnitId) -> O
     let than = f.resolution?
     if step_of(c.read.resolution ?? .Sd) < step_of(than) { .Some(than) } else { .None }
 }
-/// Only a sharper copy, up to what was chosen, or a repair of the very one we have is worth replacing a file for. What is
-/// sharper than was chosen stays: whoever wants smaller files has to say so of each.
+/// A profile may prefer a disc at the same resolution. The quality already on disk must be known
+/// and below the cutoff. Without a profile only a sharper copy or a repair is an improvement.
 priv fn SearchContext.improves(b: SearchContext, c: Candidate, id: UnitId, resolution: u64) -> bool {
     if !b.advanced.replace_by_itself || b.rests.contains(id) || b.is_our_copy(c, id) { return false }
     let mine = b.have.filter({ f => f.units.contains(id) })
@@ -471,8 +486,36 @@ priv fn SearchContext.improves(b: SearchContext, c: Candidate, id: UnitId, resol
     if mine.any({ f => f.suspect() || f.resolution is .None }) { return false }
     let .Some(f) = b.copy_of(id) else { return false }
     let (new, old) = (step_of(c.read.resolution ?? { return false }), step_of(f.resolution ?? .Sd))
-    if new == old { return c.read.repack > f.repack && f.group != "" && f.group == c.read.group }
-    new > old && resolution < distance(b.choice.resolution, f.resolution)
+    let repair = new == old && c.read.repack > f.repack && f.group != "" && f.group == c.read.group
+    let profile = b.title.profile
+    if !profile.groups.is_empty() {
+        if new < old || (profile.cutoff == 0 && !repair) { return false }
+        let next = c.read.profile_rank(profile) ?? { return false }
+        return mine.all({ existing => profile.improves_file(existing, c.read, next) })
+    }
+    repair || (new > old && resolution < distance(b.choice.resolution, f.resolution))
+}
+
+priv fn Match.profile_rank(r: Match, profile: ReleaseProfile) -> Option<u64> {
+    if profile.groups.is_empty() { return .None }
+    let resolution = r.resolution?
+    profile.rank(resolution.profile_quality(.Some(r.origin ?? parse.Origin.Tv), r.formats.remux))
+}
+
+priv fn ReleaseProfile.improves_file(p: ReleaseProfile, f: File, offered: Match, next: u64) -> bool {
+    let current = f.resolution ?? { return false }
+    let proposed = offered.resolution ?? { return false }
+    if proposed < current { return false }
+    // A smaller file is below every quality in a profile that only accepts this higher resolution.
+    if proposed > current && p.cutoff > 0 && p.groups.all({ g => g.all({ q => q.starts_with("${proposed.text()} ") }) }) { return true }
+    let r = parse.read(if f.post.is_empty() { name_of(f.place.path) } else { f.post.clone() })
+    if r.whole_disc || (!r.remux && r.origin.is_none()) || (r.resolution.is_some() && resolution_said(r) != f.resolution) { return false }
+    let quality = current.profile_quality(r.origin, r.remux)
+    let previous = p.rank(quality) ?? { return false }
+    if next == previous {
+        return offered.repack > f.repack && f.group != "" && f.group == offered.group && proposed.profile_quality(offered.origin, offered.formats.remux) == quality
+    }
+    previous < p.cutoff && next > previous
 }
 
 priv fn SearchContext.weigh_size(b: SearchContext, c: Candidate, held: Vec<UnitId>, paces: Vec<Pace>, mut v: Verdict) -> u64 {
@@ -505,16 +548,29 @@ priv fn SearchContext.weigh_near(b: SearchContext, how: Why, held: Vec<UnitId>, 
     if until > b.now && !v.no.any({ n => n is .Waiting }) { v.no.push(.Waiting { with: how.clone(), until }) }
     v.why.push(how.clone())
 }
-/// Whether it would take the place of a less sharp file without anybody having asked for another copy. Then it has to be the
-/// size that was asked for, going by the list and whatever it is made with, so that nothing is traded on a guess.
+/// Upgrades must be the size that was asked for, including a better source at the same resolution.
 priv fn SearchContext.is_trade(b: SearchContext, c: Candidate, v: Verdict) -> bool {
-    v.replaces && v.units.any({ u => !b.again.contains(u) && b.copy_of(u) is .Some(f) && step_of(f.resolution ?? .Sd) < step_of(c.read.resolution ?? .Sd) })
+    v.replaces && v.units.any({ u => !b.again.contains(u) && b.copy_of(u) is .Some(f) && (!b.title.profile.groups.is_empty() || step_of(f.resolution ?? .Sd) < step_of(c.read.resolution ?? .Sd)) })
+}
+
+priv fn Match.in_profile(r: Match, allowed: Vec<str>) -> bool {
+    let .Some(resolution) = r.resolution else { return false }
+    if r.formats.full_disc { return false }
+    if !r.formats.remux && allowed.contains(resolution.text()) { return true }
+    // Sonarr and Radarr classify a known resolution with no source as SDTV or HDTV.
+    let origin = r.origin ?? parse.Origin.Tv
+    allowed.contains(resolution.profile_quality(.Some(origin), r.formats.remux))
 }
 
 priv fn SearchContext.weigh_words(b: SearchContext, c: Candidate, mut v: Verdict) -> () {
     if c.read.rough { v.no.push(.Rough) }
     if b.exclude.full_disc && c.read.formats.full_disc { v.no.push(.Excluded { format: "Full disc" }) }
-    if b.exclude.remux && c.read.formats.remux { v.no.push(.Excluded { format: "Remux" }) }
+    let profile = !b.title.allowed.is_empty()
+    let outside = profile && !c.read.in_profile(b.title.allowed)
+    if c.read.formats.remux {
+        let tv_default = !profile && b.exclude.tv_1080p_remux && b.title.name.kind == .Show && c.read.resolution == .Some(.P1080)
+        if b.exclude.remux || tv_default || outside { v.no.push(.Excluded { format: "Remux" }) }
+    } else if outside { v.no.push(.Other { said: "Outside the imported quality profile" }) }
     if b.exclude.three_d && c.read.formats.three_d { v.no.push(.Excluded { format: "3D" }) }
     for w in b.advanced.avoid {
         if has_word(c.offer.title, w) { v.no.push(.Avoided { word: w.clone() }) }

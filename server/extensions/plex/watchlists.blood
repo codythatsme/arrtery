@@ -1,7 +1,7 @@
 /// What people put on a watchlist in Plex. See package.blood for which of these addresses Plex stands behind.
 namespace plex
 
-pub layer Watchlists(config: arrtery.PartConfig): arrtery.Watchlist needs { arrtery.Web } {
+pub layer Watchlists(config: arrtery.PartConfig, prior: std.BTreeMap<str, arrtery.Name>): arrtery.Watchlist needs { arrtery.Web } {
     let book: std.sync.Mutex<std.BTreeMap<str, Known>> = open_book()
     defer close_book(move book)
     let round: std.sync.Mutex<Round> = first_round()
@@ -25,30 +25,68 @@ pub layer Watchlists(config: arrtery.PartConfig): arrtery.Watchlist needs { arrt
             for i in r.turn() { r.lists[i] = FriendsList { items: list_of(config, r.lists[i].who)?, looked: r.looks, who: r.lists[i].who.clone() } }
             for l in r.lists { for i in l.items { all.push(Entry { who: l.who.clone(), item: i.clone() }) } }
         }
-        // Only what was answered whole is remembered.
-        round.with { mut kept => kept = r.clone() }
-        // A list says no more than a title. Everybody else's names for it are asked for once, one by one, and kept for as
-        // long as this layer lives. A long list the first time, or trouble on the way, is no reason to keep people
-        // waiting for all of it: the rest is asked for next time.
-        let out: Vec<arrtery.WatchlistItem> = []
-        let left = A_TIME
-        for e in all {
-            let k = book.with { mut b => b.get_cloned(e.item.key) }
-            if k is .None && left > 0 {
-                left -= 1
-                match (try details(config, e.item.key)) {
-                    .Ok(found) => {
-                        book.with { mut b => {
-                            if b.len() > 20_000 { b.clear() }
-                            if !found.ids.is_empty() { if b.len() >= 5_000 { b.clear() }
-                b.insert(e.item.key.clone(), found.clone()) }
-                        } }
-                        k = .Some(found)
-                    }
-                    .Err(_) => { left = 0 }
+        // Ask once per title. New additions go ahead of the unfinished work from the last pass.
+        let current: Set<str> = Set.new()
+        let pending: Set<str> = Set.new()
+        for key in r.waiting { let _ = pending.insert(key.clone()) }
+        let fresh_ids = all.any({ e => !e.item.ids.is_empty() && !pending.contains(e.item.key) &&
+            !book.with({ mut b => b.contains(e.item.key) }) && (r.resumed || !prior.contains("${e.who.id} ${e.item.key}")) })
+        // Prefer IDs supplied in this response. Resume a previous lookup only for the same
+        // person, Plex key and title. Never make a new arrival wait for a cold cache to fill.
+        book.with { mut b => {
+            for e in all {
+                let item = e.item
+                if !item.ids.is_empty() {
+                    b.insert(item.key.clone(), Known { ids: item.ids.clone(), year: item.year })
+                } else if !r.resumed && !b.contains(item.key) {
+                    let saved = prior.get_cloned("${e.who.id} ${item.key}") ?? continue
+                    if saved.kind != item.kind || item.title != saved.title ||
+                        (item.year.is_some() && saved.year.is_some() && saved.year != item.year) { continue }
+                    if !saved.ids.is_empty() {
+                        b.insert(item.key.clone(), Known { ids: saved.ids.clone(), year: saved.year })
+                    } else if pending.insert(item.key.clone()) { r.waiting.push(item.key.clone()) }
                 }
             }
-            let known = k ?? Known {}
+        } }
+        r.resumed = true
+        let queue: Vec<str> = []
+        for e in all {
+            if current.insert(e.item.key.clone()) && !pending.contains(e.item.key) && !book.with({ mut b => b.contains(e.item.key) }) {
+                queue.push(e.item.key.clone())
+            }
+        }
+        book.with { mut b => {
+            for key in b.keys_cloned() { if !current.contains(key) { let _ = b.remove(key) } }
+        } }
+        // Nothing reaches approval until this pass returns. On a pass with new
+        // arrivals, return their results before retrying any old lookups.
+        let limit = if fresh_ids || !queue.is_empty() { std.num.min(queue.len(), A_TIME) } else { A_TIME }
+        for key in r.waiting {
+            if current.contains(key) && !book.with({ mut b => b.get_view(key) is .Some(k) && !k.ids.is_empty() }) { queue.push(key.clone()) }
+        }
+        let again: Vec<str> = []
+        let asked: u64 = 0
+        for key in queue {
+            if asked == limit { break }
+            asked += 1
+            match (try details(config, key)) {
+                .Ok(found) => {
+                    if found.ids.is_empty() { again.push(key.clone()) }
+                    book.with { mut b => b.insert(key.clone(), found.clone()) }
+                }
+                .Err(problem) => {
+                    again.push(key.clone())
+                    // Back off on a service failure, but let other titles go first next time.
+                    if problem.cause is .Login | .Offline | .Stopping { break }
+                }
+            }
+        }
+        r.waiting = queue.slice(asked, queue.len())
+        r.waiting.append_move(move again)
+        round.with { mut kept => kept = r.clone() }
+        let out: Vec<arrtery.WatchlistItem> = []
+        for e in all {
+            let known = book.with({ mut b => b.get_cloned(e.item.key) }) ?? Known {}
             out.push(arrtery.WatchlistItem {
                 key: "${e.who.id} ${e.item.key}", who: e.who.clone()
                 name: arrtery.Name { kind: e.item.kind, title: e.item.title.clone(), year: if e.item.year is .None { known.year } else { e.item.year }, ids: known.ids.clone() }
@@ -61,7 +99,14 @@ pub layer Watchlists(config: arrtery.PartConfig): arrtery.Watchlist needs { arrt
 
 /// What is remembered between two looks. These addresses are nobody's promise, so they are asked for no more than it takes:
 /// whose account it is and who the friends are once in a day of looks, and the lists of friends in turn.
-pub struct Round { pub looks: u64 = 0, pub me: Option<arrtery.Person> = .None, pub friends: Option<Vec<arrtery.Person>> = .None, pub lists: Vec<FriendsList> = [] }
+pub struct Round {
+    pub looks: u64 = 0
+    pub me: Option<arrtery.Person> = .None
+    pub friends: Option<Vec<arrtery.Person>> = .None
+    pub lists: Vec<FriendsList> = []
+    pub waiting: Vec<str> = []
+    pub resumed: bool = false
+}
 pub struct FriendsList { pub who: arrtery.Person, pub items: Vec<Item> = [], pub looked: u64 = 0 }
 /// So many looks are about a day, and after so many each friend's list has been looked at again.
 priv const A_DAY_OF_LOOKS: u64 = 288
@@ -88,7 +133,7 @@ priv const A_TIME: u64 = 60
 
 priv fn is_on(switch: str) -> bool { switch is "true" | "1" | "on" | "yes" }
 
-pub struct Item { pub key: str, pub kind: arrtery.Kind, pub title: str, pub year: Option<u32> = .None }
+pub struct Item { pub key: str, pub kind: arrtery.Kind, pub title: str, pub year: Option<u32> = .None, pub ids: Vec<arrtery.Pair> = [] }
 priv struct Entry { priv who: arrtery.Person, priv item: Item }
 
 priv const DISCOVER: str = "https://discover.provider.plex.tv"
@@ -128,7 +173,7 @@ priv fn own_list(config: arrtery.PartConfig) -> Vec<Item> needs { arrtery.Web } 
             got += 1
             let kind = arrtery.text(m, "type")
             let key = arrtery.text(m, "ratingKey")
-            if kind is "movie" | "show" && is_word(key) { out.push(Item { key, kind: if kind == "movie" { .Film } else { .Show }, title: arrtery.text(m, "title"), year: year(m) }) }
+            if kind is "movie" | "show" && is_word(key) { out.push(Item { key, kind: if kind == "movie" { .Film } else { .Show }, title: arrtery.text(m, "title"), year: year(m), ids: ids(m) }) }
         } })
         start += got
         let total = arrtery.number(c, "totalSize")

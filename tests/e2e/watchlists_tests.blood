@@ -22,7 +22,7 @@ test "friends are asked about and the owner is not" { provide { TestEnv.Set } {
     // Yes, but in another look than usual.
     let _ = post("/api/requests/${film.num("id")}", "{do: approve, resolution: 4k}")
     let t = one(film.num("title/id"))
-    assert t.at("quality").whole() == json("{resolution: 4k, size: standard, own: true, allowed: [], hold: ''}").whole()
+    assert t.at("quality").whole() == json("{resolution: 4k, size: standard, own: true, allowed: [], excluded_format: '', upgrade_until: '', hold: ''}").whole()
     assert t.show("monitor | status") == "all | wanted"
     assert same(get("/api/requesters").rows("requesters", "name"), ["imke.osei", "teodorv"])
     assert requester("teodorv").with("{id: 0}").whole() == json("{id: 0, name: teodorv, through: Plex watchlists, approve: ask, asked: 1}").whole()
@@ -175,6 +175,16 @@ test "what the owner took out stays out" { provide { TestEnv.Set } {
     lists_looked_at()
     add_to_watchlist("rowan", "marrow-and-tin")
     let _ = expect_eventually("it to be asked for again", 20) { => title("Marrow & Tin") }
+} }
+
+test "a later watchlist addition without IDs can reach approval on its first look" { provide { TestEnv.Set } {
+    watchlist_household()
+    let _ = lists()
+    lists_looked_at()
+    let _ = mock_set("watchlist", "{who: imke, title: grandmother-moon, nameless: true}")
+    let _ = waiting(["imke.osei: Grandmother Versus the Moon"])
+    assert get("/api/requests").is_null("watchlist/next_lookup_at")
+    assert title("Grandmother Versus the Moon") is .Null
 } }
 
 test "numbers that come later and numbers that never come" { provide { TestEnv.Set } {

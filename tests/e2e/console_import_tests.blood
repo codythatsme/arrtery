@@ -116,9 +116,10 @@ test "terminal imports bind credentials to source indices and read them only aft
     let empty = result_of(["setup","import","apply","--input","-","--preview"],read_text(file),2)
     assert empty.text("error/details/app") == "prowlarr" && empty.num("error/details/choice") == 0
     assert empty.text("error/field") == "choices" && empty.text("error/said").contains("prowlarr") && empty.text("error/said").contains("choices[0]")
-    let doc = read_text(file).replace("\"links\":[]","\"links\":[{\"index\":1}]")
+    let doc = read_text(file).replace("\"links\":[]","\"links\":[{\"index\":1,\"search_mode\":\"paused\",\"hourly_limit\":6,\"daily_limit\":96}]")
     let preview = result_of(["setup","import","apply","--input","-","--preview"],doc,0).at("data")
     assert preview.is("effects/0/links/0/replace_credential")
+    assert preview.at("effects/0/links/0").show("search_mode | hourly_limit | daily_limit") == "paused | 6 | 96"
     assert preview.text("effects/0/links/0/secret_field") == "links.0.1.key"
     assert preview.text("effects/[kind=search_quota]/said").contains("same account quota as Prowlarr")
     assert asked("newznab2","").is_empty()
@@ -131,5 +132,8 @@ test "terminal imports bind credentials to source indices and read them only aft
     let input = key_of("newznab2").text("key")
     let result = result_of(["setup","import","apply","--input",choice,"--secret-fd","links.0.1.key=0","--confirm",approve],input,0)
     assert result.text("data/state") == "applied" && connected().len() == 1
+    let id = connected()[0].num("id")
+    assert get("/api/health").at("connections/[id=$id]/traffic").show("search_mode | hourly_limit | daily_limit") == "paused | 6 | 96"
+    assert asked("newznab2","").is_empty()
     assert_no_strangers()
 } }

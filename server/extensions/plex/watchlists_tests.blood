@@ -26,7 +26,7 @@ test "what somebody and their friends would like, with the names others know it 
         arrtery.Exchange { url: "$DISCOVER/library/metadata/cc3", status: 404 }
         // Five minutes later. Whose account it is and who the friends are is known, and one of the two has a turn.
         own(ONE), posted(watchlist_query("u-imke", .None), "{\"data\": {\"user\": {\"watchlist\": {\"nodes\": [], \"pageInfo\": {\"hasNextPage\": false, \"endCursor\": null}}}}}")
-    ]), Watchlists(set()) } {
+    ]), Watchlists(set(), std.BTreeMap.new()) } {
         let moons = arrtery.Name { kind: .Film, title: "Two Moons", year: .Some(2022), ids: [pair("tmdb", "9000008")] }
         assert arrtery.Watchlist.items()? == [
             arrtery.WatchlistItem { key: "u-robin aa1", who: robin.clone(), name: moons.clone() }
@@ -40,7 +40,7 @@ test "what somebody and their friends would like, with the names others know it 
 }
 
 priv fn trouble(k: arrtery.PartConfig, all: Vec<arrtery.Exchange>) -> arrtery.Problem {
-    provide { arrtery.Web.Canned(all), Watchlists(k) } {
+    provide { arrtery.Web.Canned(all), Watchlists(k, std.BTreeMap.new()) } {
         match (try arrtery.Watchlist.items()) { .Ok(w) => problem(.Unclear, "${w.len()} items"), .Err(s) => s.clone() }
     }
 }
@@ -70,15 +70,93 @@ test "trouble while looking up what others call a title does not hide the watchl
     provide { arrtery.Web.Canned([
         asked("https://plex.tv/api/v2/user", ME), own(two), arrtery.Exchange { url: "$DISCOVER/library/metadata/aa1", status: 429 }
         own(two), whole("aa1", "\"Guid\": [{\"id\": \"tmdb://1\"}]"), whole("bb2", "\"Guid\": [{\"id\": \"tmdb://2\"}]")
-    ]), Watchlists(k) } {
+    ]), Watchlists(k, std.BTreeMap.new()) } {
         assert [w.name.ids.len() for w in arrtery.Watchlist.items()?] == [0, 0]
         assert [w.name.ids.len() for w in arrtery.Watchlist.items()?] == [1, 1]
         assert arrtery.Canned.unmet() == []
     }
 }
+test "a failed detail moves behind the other watchlist items and a new addition goes first" {
+    let two = own(r#""totalSize":2,"Metadata":[{"ratingKey":"m1","type":"movie","title":"Earlier"},{"ratingKey":"m2","type":"movie","title":"Later"}]"#)
+    let three = own(r#""totalSize":3,"Metadata":[{"ratingKey":"m1","type":"movie","title":"Earlier"},{"ratingKey":"m2","type":"movie","title":"Later"},{"ratingKey":"m3","type":"movie","title":"New Arrival"}]"#)
+    let missing = arrtery.Exchange { status: 503, ..whole("m1", "") }
+    let k = config([("token", "t0ken"), ("alone", "true")])
+    provide { arrtery.Web.Canned([
+        asked("https://plex.tv/api/v2/user", ME), two, missing.clone(), three.clone(),
+        whole("m3", r#""Guid":[{"id":"tmdb://3"}]"#), three, whole("m2", r#""Guid":[{"id":"tmdb://2"}]"#), missing
+    ]), Watchlists(k, std.BTreeMap.new()) } {
+        assert [w.name.ids.len() for w in arrtery.Watchlist.items()?] == [0, 0]
+        let again = arrtery.Watchlist.items()?
+        assert again.map({ w => w.name.ids.len() }) == [0, 0, 1]
+        assert again[2].name.ids == [pair("tmdb", "3")]
+        assert arrtery.Canned.asks().len() == 5
+        assert arrtery.Canned.asks()[4].url == "$DISCOVER/library/metadata/m3"
+        assert [w.name.ids.len() for w in arrtery.Watchlist.items()?] == [0, 1, 1]
+        assert arrtery.Canned.unmet().is_empty()
+    }
+}
+test "a restarted watchlist uses current and remembered IDs and resolves a new addition before unfinished work" {
+    let before: std.BTreeMap<str, arrtery.Name> = std.BTreeMap.new()
+    before.insert("u-robin m1", arrtery.Name { kind: .Film, title: "Earlier", ids: [] })
+    before.insert("u-robin m2", arrtery.Name { kind: .Film, title: "Known", ids: [pair("tmdb", "2")] })
+    before.insert("u-robin m3", arrtery.Name { kind: .Film, title: "Changed", ids: [pair("tmdb", "99")] })
+    before.insert("u-robin m4", arrtery.Name { kind: .Film, title: "Old Title", ids: [pair("tmdb", "98")] })
+    let all = own(r#""totalSize":4,"Metadata":[
+        {"ratingKey":"m1","type":"movie","title":"Earlier"},
+        {"ratingKey":"m2","type":"movie","title":"Known"},
+        {"ratingKey":"m3","type":"movie","title":"Changed","Guid":[{"id":"tmdb://3"}]},
+        {"ratingKey":"m4","type":"movie","title":"New Arrival"}]"#)
+    let k = config([("token", "t0ken"), ("alone", "true")])
+    provide { arrtery.Web.Canned([
+        asked("https://plex.tv/api/v2/user", ME), all.clone(),
+        whole("m4", r#""Guid":[{"id":"tmdb://4"}]"#), all, whole("m1", r#""Guid":[{"id":"tmdb://1"}]"#)
+    ]), Watchlists(k, before) } {
+        let items = arrtery.Watchlist.items()?
+        assert items.len() == 4
+        assert items[0].name.ids.is_empty()
+        for i in 1..4 { assert items[i].name.ids == [pair("tmdb", "${i + 1}")] }
+        assert arrtery.Canned.asks().len() == 3
+        assert arrtery.Canned.asks()[2].url == "$DISCOVER/library/metadata/m4"
+        assert arrtery.Watchlist.items()?[0].name.ids == [pair("tmdb", "1")]
+        assert arrtery.Canned.unmet().is_empty()
+    }
+}
+test "a new Plex ID reaches approval before a failed background lookup is retried" {
+    let old = own(r#""totalSize":1,"Metadata":[{"ratingKey":"m1","type":"movie","title":"Earlier"}]"#)
+    let both = own(r#""totalSize":2,"Metadata":[{"ratingKey":"m1","type":"movie","title":"Earlier"},{"ratingKey":"m2","type":"movie","title":"Arrival","Guid":[{"id":"tmdb://2"}]}]"#)
+    let down = arrtery.Exchange { status: 503, ..whole("m1", "") }
+    let k = config([("token", "t0ken"), ("alone", "true")])
+    provide { arrtery.Web.Canned([
+        asked("https://plex.tv/api/v2/user", ME), old, down.clone(), both.clone(), both, down
+    ]), Watchlists(k, std.BTreeMap.new()) } {
+        assert arrtery.Watchlist.items()?[0].name.ids.is_empty()
+        assert arrtery.Watchlist.items()?[1].name.ids == [pair("tmdb", "2")]
+        assert arrtery.Canned.asks().len() == 4
+        assert arrtery.Watchlist.items()?[1].name.ids == [pair("tmdb", "2")]
+        assert arrtery.Canned.unmet().is_empty() && arrtery.Canned.asks().len() == 6
+    }
+}
+test "watchlist detail limits count unique titles and rotate past titles with no IDs" {
+    let keys: Vec<str> = []
+    for i in 1..=61 { keys.push("{\"ratingKey\":\"m$i\",\"type\":\"movie\",\"title\":\"Light $i\"}") }
+    keys.push(keys[0].clone())
+    let all = own("\"totalSize\":62,\"Metadata\":[${std.text.join(keys, ",")}]")
+    let calls: Vec<arrtery.Exchange> = [asked("https://plex.tv/api/v2/user", ME), all.clone()]
+    for i in 1..=60 { calls.push(whole("m$i", "")) }
+    calls.push(all)
+    calls.push(whole("m61", r#""Guid":[{"id":"tmdb://61"}]"#))
+    for i in 1..=59 { calls.push(whole("m$i", "")) }
+    let k = config([("token", "t0ken"), ("alone", "true")])
+    provide { arrtery.Web.Canned(calls), Watchlists(k, std.BTreeMap.new()) } {
+        assert arrtery.Watchlist.items()?.len() == 62
+        let again = arrtery.Watchlist.items()?
+        assert again[60].name.ids == [pair("tmdb", "61")]
+        assert arrtery.Canned.unmet().is_empty()
+    }
+}
 test "somebody can keep to their own list" {
     let k = config([("token", "t0ken"), ("alone", "true"), ("feed", "https://rss.plex.tv/f-1")])
-    provide { arrtery.Web.Canned([asked("https://plex.tv/api/v2/user", ME), own(ONE), whole("aa1", "\"Guid\": []")]), Watchlists(k) } {
+    provide { arrtery.Web.Canned([asked("https://plex.tv/api/v2/user", ME), own(ONE), whole("aa1", "\"Guid\": []")]), Watchlists(k, std.BTreeMap.new()) } {
         assert arrtery.Watchlist.items()?.len() == 1
         assert arrtery.Canned.unmet() == []
     }
@@ -89,7 +167,7 @@ test "the official feed says what friends would like, but not who, and is never 
     provide { arrtery.Web.Canned([
         asked("https://plex.tv/api/v2/user", ME), own("\"totalSize\": 0")
         arrtery.Exchange { url: "https://rss.plex.tv/f-1?format=json", answer: json(items) }
-    ]), Watchlists(k) } {
+    ]), Watchlists(k, std.BTreeMap.new()) } {
         let friend = arrtery.Person { id: "feed", name: "A friend" }
         assert arrtery.Watchlist.items()? == [
             arrtery.WatchlistItem { key: "feed https://watch.plex.tv/movie/harbour-nine", who: friend.clone(), fleeting: true, name: arrtery.Name { kind: .Film, title: "Harbour Nine", year: .Some(2025), ids: [pair("imdb", "tt99000010")] } }
