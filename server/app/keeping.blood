@@ -450,7 +450,7 @@ priv fn tend_once(c: store.SavedConnection, me: str, mut w: PollMemory) -> Optio
     let settled = store.untracked_downloads_settled(id)?
     let mine = core.DownloadStore.running(.Some(c.connection.id))?
     if r.met && !settled.is_empty() { store.tidy_untracked_downloads(id, r.seen)? }
-    w.t = PolledDownloader { id, met: was.met || r.met, looked: true, problem: r.problem.clone(), untracked_downloads: if r.met { r.untracked_downloads.filter({ j => j.state is .Done && !settled.contains(j.id) }) } else { was.untracked_downloads.clone() } }
+    w.t = PolledDownloader { id, met: was.met || r.met, looked: true, problem: r.problem.clone(), puts: if r.met { r.puts.clone() } else { was.puts.clone() }, untracked_downloads: if r.met { r.untracked_downloads.filter({ j => j.state is .Done && !settled.contains(j.id) }) } else { was.untracked_downloads.clone() } }
     DownloaderStates.put(w.t)
 
     let news = w.note(mine)
@@ -475,10 +475,10 @@ priv fn tend_once(c: store.SavedConnection, me: str, mut w: PollMemory) -> Optio
 /// of it would have to be done something with.
 priv fn look_on(c: store.SavedConnection, mut w: PollMemory) -> u64 needs { Holding, arrtery.Downloader } fails { native.DbError } {
     let was = w.t.clone()
-    let (problem, hints): (Option<arrtery.Problem>, Vec<str>) = match (try arrtery.Downloader.look()) { .Ok(v) => (v.problem.clone(), v.hints.clone()), .Err(s) => (.Some(s.clone()), []) }
+    let (problem, hints, puts): (Option<arrtery.Problem>, Vec<str>, Option<arrtery.Place>) = match (try arrtery.Downloader.look()) { .Ok(v) => (v.problem.clone(), v.hints.clone(), v.puts.clone()), .Err(s) => (.Some(s.clone()), [], was.puts.clone()) }
     if problem is .Some(s) && s.cause == .Stopping { return IDLE_MS }
     hear(c, problem, hints)?
-    w.t = PolledDownloader { id: was.id, met: was.met || problem is .None, looked: true, problem }
+    w.t = PolledDownloader { id: was.id, met: was.met || problem is .None, looked: true, problem, puts }
     DownloaderStates.put(w.t)
     if !was.looked || was.met != w.t.met || said_of(was.problem) != said_of(w.t.problem) { ChangeFeed.changed(["titles", "downloads", "overview"]) }
     IDLE_MS

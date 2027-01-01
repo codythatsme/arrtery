@@ -13,7 +13,18 @@ priv fn track_music(development: bool) needs { MusicTracking } {
             let s = store.music_settings()?
             if s.enabled && store.setup()? == "done" {
                 let now = Now.seconds()
-                if s.path != "" && (initial || s.scanned == 0 || s.problem != "" || now >= s.scanned + GONE_THROUGH_EVERY) && (s.problem == "" || now >= scan_after) {
+                let ready = s.path != "" && (music_apart(s.path) catch {
+                    ApiError { said, .. } => {
+                        if s.problem != said {
+                            store.music_scan_problem(s.path, said)?
+                            ChangeFeed.changed(["music"])
+                        }
+                        false
+                    }
+                    _ => ?
+                })
+                if !ready && s.path != "" && s.problem == "" { wait = 1_200 }
+                if ready && (initial || s.scanned == 0 || now >= s.scanned + GONE_THROUGH_EVERY) && (s.problem == "" || now >= scan_after) {
                     scan_music(s, now)?
                     initial = false
                     scan_after = now + 60
@@ -27,7 +38,7 @@ priv fn track_music(development: bool) needs { MusicTracking } {
                     ChangeFeed.changed(["music"])
                     wait = 1_200
                 }
-                if TaskSignals.open() && store.music_due(now)? is .Some(b) {
+                if ready && TaskSignals.open() && store.music_due(now)? is .Some(b) {
                     if search_music(b, now)? { wait = std.num.min(wait, 5_000) }
                 }
             }

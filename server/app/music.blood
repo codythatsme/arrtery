@@ -61,7 +61,24 @@ priv fn separate_music(path: str, other: str, field: str) needs { std.sys.Fs } f
         fail ApiError { status: 422, field: field.clone(), code: "inside", said: "Choose a separate music folder outside your other libraries, downloads and arrtery’s data folder." }
     }
 }
-priv fn configure_music(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, RemovalGate, TaskSignals, ChangeFeed, std.sys.Fs } fails { native.DbError, ApiError } {
+priv fn check_download_folder(path: str, folder: str, puts: Option<arrtery.Place> = .None) needs { std.sys.Fs } fails { ApiError } {
+    if plain_path(folder.trim()) is .Some(named) { separate_music(path, named, "folder")? }
+    if puts is .Some(p) && p.root == arrtery.MACHINE { separate_music(path, joined("/", p.path), "folder")? }
+}
+/// A remote program may choose its own folder. Wait for the first poll before reading its disk.
+priv fn music_apart(path: str) -> bool needs { native.Db, DownloaderStates, std.sys.Fs } fails { native.DbError, ApiError } {
+    let statuses = DownloaderStates.all()
+    let ready = true
+    for d in store.connections()? {
+        if !is_downloader(d) { continue }
+        let folder = d.settings.lookup(WORKPLACE) ?? ""
+        let seen = statuses.find({ x => x.id == d.connection.id.n })
+        if !fetches_itself(d.connection.part) && folder.trim() == "" && !(seen is .Some(x) && x.looked) { ready = false }
+        check_download_folder(path, folder, if seen is .Some(x) { x.puts.clone() } else { .None })?
+    }
+    ready
+}
+priv fn configure_music(req: http.Request, home: str) -> http.Response needs { native.Db, native.Disk, RemovalGate, TaskSignals, ChangeFeed, DownloaderStates, std.sys.Fs } fails { native.DbError, ApiError } {
     begin_removal()?
     defer RemovalGate.leave()
     let c = body_of<MusicChoice>(req)?
@@ -72,9 +89,7 @@ priv fn configure_music(req: http.Request, home: str) -> http.Response needs { n
     if path != "" && c.enabled {
         separate_music(path, home, "folder")?
         for r in store.roots()? { separate_music(path, r.path, "folder")? }
-        for d in store.connections()? {
-            if fetches_itself(d.connection.part) { separate_music(path, workplace(d.settings.lookup(WORKPLACE) ?? "", home)?, "folder")? }
-        }
+        let _ = music_apart(path)?
         let g = look_at(path, "music")
         if g.problem is .Some(p) { fail ApiError { status: 422, code: "not_there", said: newly_chosen(path, p), field: "folder" } }
         if mark == "" { mark = g.mark.clone() }

@@ -32,9 +32,10 @@ priv fn tested_form(input: std.json.Value, target: str, caller: Caller, revision
     pass
 }
 
-priv fn save_test(req: http.Request, target: str, caller: Caller) -> http.Response needs { native.Db, Edits, Now, ChangeFeed, CrashGuard } fails { native.DbError, ApiError } {
+priv fn save_test(req: http.Request, target: str, caller: Caller) -> http.Response needs { native.Db, Edits, Now, ChangeFeed, CrashGuard, std.sys.Fs } fails { native.DbError, ApiError } {
     let input = body_of<std.json.Value>(req)?
     let t = tested_form(input, target, caller, req.header(REVISION) ?? "")?.form
+    if t.part.role is .Downloader && store.music_root()? is .Some(m) { check_download_folder(m.path, t.settings.lookup(WORKPLACE) ?? "")? }
     if !Edits.consume(console.text(input,"test"), caller.who, "tested", Now.running()) { fail test_gone() }
     if t.id is .Some(id) { return reconnect(t, id)? }
     connect(t)?
