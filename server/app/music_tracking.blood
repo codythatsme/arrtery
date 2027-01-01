@@ -7,7 +7,7 @@ priv bundle MusicTracking = { native.Db, native.Disk, core.Sources, core.Downloa
 priv fn track_music(development: bool) needs { MusicTracking } {
     let initial = true
     let scan_after: u64 = 0
-    let waiting: Option<MusicWait> = .None
+    let waiting: Vec<MusicWait> = []
     while TaskSignals.open() {
         let wait: u64 = 60_000
         try {
@@ -41,7 +41,7 @@ priv fn track_music(development: bool) needs { MusicTracking } {
                 }
                 if ready && TaskSignals.open() && store.music_due(now)? is .Some(b) {
                     if search_music(b, now, mut waiting)? { wait = std.num.min(wait, 5_000) }
-                } else { waiting = .None }
+                }
             }
         } catch {
             native.DbError { said, .. } | arrtery.Problem { said, .. } | ApiError { said, .. } => log_error("Music tracking failed: $said")
@@ -83,11 +83,11 @@ priv fn MusicPass.query(p: MusicPass) -> arrtery.Query {
     arrtery.Query { want, names: ["${p.artist} ${p.title}"] }
 }
 
-priv struct MusicOffer { priv source: core.ConnectionId, priv downloader: core.ConnectionId, priv offer: arrtery.Offer, priv score: u64 }
+priv struct MusicOffer { priv source: core.ConnectionId, priv downloader: core.ConnectionId, priv offer: arrtery.Offer, priv score: u64, priv pass: u64 }
 /// With a small allowance the single search, album search and grab can fall in different windows.
 priv struct MusicWait {
-    priv target: core.MusicId, priv pass: u64
-    priv checked: Vec<core.ConnectionId> = [], priv grabs: Vec<MusicOffer> = []
+    priv target: core.MusicId, priv due: u64
+    priv checked: Vec<(core.ConnectionId,u64)> = [], priv grabs: Vec<MusicOffer> = []
 }
 priv fn check_music_disk(s: store.MusicSettings) -> Option<core.Space> needs { native.Db, native.Disk, DryRun, std.sys.Fs } fails { native.DbError } {
     let g = look_at(s.path, "music")
@@ -103,7 +103,7 @@ priv fn check_music_disk(s: store.MusicSettings) -> Option<core.Space> needs { n
 priv fn retry_music(tries: u64, answered: bool) -> u64 {
     if !answered { 900 } else if tries == 0 { 3_600 } else if tries < 4 { 21_600 } else { 86_400 }
 }
-priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Option<MusicWait>) -> bool needs { MusicTracking } fails { native.DbError, arrtery.Problem } {
+priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Vec<MusicWait>) -> bool needs { MusicTracking } fails { native.DbError, arrtery.Problem } {
     let all = store.connections()?
     let clients: Vec<core.DownloaderStatus> = []
     for d in downloader_statuses_of(all, DownloaderStates.all()) {
@@ -129,33 +129,35 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Option<MusicWa
     if b.song && b.album != "" && b.album_released <= store.music_day(now) {
         passes.push(MusicPass { artist: b.album_artist.clone(), title: b.album.clone(), released: b.album_released.clone(), single: b.single })
     }
-    let start = if waiting is .Some(w) && w.target == b.target() && w.pass < passes.len() { w.pass } else { waiting = .None; 0 }
-    for pass in start..passes.len() {
+    let previous = waiting.find({ w => w.target == b.target() && w.due == b.due })
+    waiting.retain({ w => w.target != b.target() && w.due + 86_400 > now })
+    let next = MusicWait { target: b.target(), due: now + 60 }
+    if previous is .Some(w) { next.checked = w.checked.clone() }
+    let blocked = false
+    for pass in 0..passes.len() {
         let p = passes[pass]
         let query = p.query()
         let found: Vec<MusicOffer> = []
-        let budgets = budgets_of(all, now)?
-        if budgets.is_empty() { waiting = .None; return false }
-        let previous = waiting.clone()
-        waiting = .None
-        let next = MusicWait { target: b.target(), pass }
-        if previous is .Some(w) { next.checked = w.checked.clone() }
-        let blocked = false
-        for site in budgets {
-            if previous is .Some(w) && w.grabs.find({ f => f.source == site.source }) is .Some(f) {
+        for c in all {
+            // Another connection to this host may just have spent its last call.
+            let .Some(site) = budget_of(c, all, now)? else { continue }
+            if previous is .Some(w) && w.grabs.find({ f => f.source == site.source && f.pass == pass }) is .Some(f) {
                 if site.left(.Soon, now) > 0 { found.push(f.clone()) }
-                else { next.grabs.push(f.clone()) }
+                else if site.well || (c.connection.problem is .Some(t) && t.until > 0) { next.grabs.push(f.clone()) }
                 continue
             }
-            if !site.well || next.checked.contains(site.source) { continue }
+            if !site.well || next.checked.contains((site.source, pass)) { continue }
+            if pass > 0 && !next.checked.contains((site.source, 0)) { continue }
             let only_one = site.per_day == 1 || site.hour.limit == 1 || site.day.limit == 1
             let left = site.left(if only_one { .Soon } else { .Whenever }, now)
             if left == 0 { blocked = true; continue }
-            next.checked.push(site.source)
             let after = ""
             for _ in 0..std.num.min(left, 2) {
                 if !TaskSignals.open() || DryRun.only() != only || !store.still_seeking(b, now)? { return false }
-                let page = core.Sources.find(site.source, query, after) ?? break
+                let page = core.Sources.find(site.source, query, after) catch {
+                    arrtery.Problem { until, .. } => { if until > now { blocked = true }; break }
+                }
+                if after == "" { next.checked.push((site.source, pass)) }
                 answered = true
                 for o in page.offers {
                     let score = if p.single { core.song_score(p.artist, p.title, p.released, o, !b.song) } else { core.album_score(p.artist, p.title, p.released, o) }
@@ -172,7 +174,7 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Option<MusicWa
                         ruled_out = true
                         continue
                     }
-                    found.push(MusicOffer { source: site.source, downloader: d.id, offer: o.clone(), score })
+                    found.push(MusicOffer { source: site.source, downloader: d.id, offer: o.clone(), score, pass })
                 }
                 if page.more == "" || found.any({ f => f.source == site.source }) { break }
                 after = page.more.clone()
@@ -238,12 +240,15 @@ priv fn search_music(b: store.MusicSearch, now: u64, mut waiting: Option<MusicWa
                 }
             }
         }
-        if blocked || !next.grabs.is_empty() {
-            waiting = .Some(next)
-            return false
-        }
-        if next.checked.is_empty() { return false }
+        if !next.grabs.is_empty() { break }
     }
+    if blocked || !next.grabs.is_empty() {
+        store.music_search_result(b, now, next.due, "Waiting for an indexer’s request allowance", false)?
+        waiting.push(next)
+        ChangeFeed.changed(["music"])
+        return true
+    }
+    if !answered && next.checked.is_empty() { return false }
     let delay = retry_music(b.tries, answered)
     store.music_search_result(b, now, now + delay, said)?
     ChangeFeed.changed(["music"])

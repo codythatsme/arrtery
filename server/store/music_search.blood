@@ -77,9 +77,9 @@ priv fn music_still_wanted(mut tx: native.Tx, m: core.MusicId, now: u64, resume:
         AND EXISTS(SELECT 1 FROM setting WHERE name = 'setup' AND value = 'done')")?
 }
 
-pub fn music_search_result(b: MusicSearch, at: u64, due: u64, said: str) needs { native.Db } fails { native.DbError } {
+pub fn music_search_result(b: MusicSearch, at: u64, due: u64, said: str, complete: bool = true) needs { native.Db } fails { native.DbError } {
     let table = if b.song { sql"music_song" } else { sql"music_album" }
-    let _ = native.run(sql"UPDATE $table SET due = $due, tries = tries + 1, said = $said
+    let _ = native.run(sql"UPDATE $table SET due = $due, tries = tries + $complete, said = $said
         WHERE tries = ${b.tries} AND id IN (${available(b.target(), at)})")?
 }
 pub fn look_for_music_again() needs { native.Db } fails { native.DbError } {
@@ -102,20 +102,20 @@ pub fn album_for_filing(id: u64, job: core.DownloadId) -> Option<MusicSearch> ne
 
 @derive(sql.Row) pub struct SongToFile {
     pub id: u64, pub mbid: str, pub artist: str, pub title: str, pub version: str, pub album: Option<u64>
-    pub album_title: str, pub album_released: str, pub guest: bool, pub here: bool
+    pub album_title: str, pub album_released: str, pub here: bool
 }
-pub fn songs_for_filing(id: u64, job: core.DownloadId, now: u64, tags: Vec<str> = []) -> Vec<SongToFile> needs { native.Db } fails { native.DbError } {
+pub fn songs_for_filing(id: u64, job: core.DownloadId, now: u64, tags: Vec<str> = [], only: u64 = 0) -> Vec<SongToFile> needs { native.Db } fails { native.DbError } {
     // A tagged song on a compilation can already have been requested from a different record.
     let identified = if tags.is_empty() { sql"0" } else { sql"s.mbid IN ${sql.list(tags)}" }
     native.rows<SongToFile>(sql"SELECT s.id, s.mbid, a.name AS artist, s.title,
         CASE WHEN ${unambiguous_song()} THEN s.version ELSE '' END AS version, s.album,
         coalesce(b.title,'') AS album_title, coalesce(b.released,'') AS album_released,
-        b.artist IS NOT NULL AND b.artist <> s.artist AS guest, ${song_here()} AS here
+        ${song_here()} AS here
         FROM download d JOIN music_song target ON target.id = d.song
         JOIN music_song s ON s.id = target.id OR s.album = target.album OR $identified
         JOIN music_artist a ON s.artist = a.id LEFT JOIN music_album b ON s.album = b.id
         WHERE target.id = $id AND d.id = ${job.n} AND d.stage IN ('held','asked')
-        AND s.wanted AND s.released <= ${music_day(now)}
+        AND ($only = 0 OR s.id = $only) AND s.wanted AND s.released <= ${music_day(now)}
         AND NOT EXISTS(SELECT 1 FROM download other WHERE other.song = s.id AND other.id <> d.id AND other.stage <> 'closed')
         AND EXISTS(SELECT 1 FROM music_settings WHERE enabled AND mark <> '')
         ORDER BY s.id = target.id DESC, s.id")?

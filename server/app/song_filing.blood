@@ -28,8 +28,8 @@ priv fn audio_files(job: Vec<arrtery.File>) -> Vec<AudioTrack> needs { core.Disk
 priv fn matches_song(track: AudioTrack, s: store.SongToFile, release: str) -> bool {
     if track.recording != "" { return track.recording == s.mbid }
     if s.version == "" || core.track_words(track.name, s.artist) != s.version { return false }
-    // A compilation's title does not credit its guests. Require the performer on the single or file.
-    !s.guest || release.starts_with("${core.plain_words(s.artist)} ") || core.track_words(track.name, "") != s.version
+    // Either the downloaded release or the file must credit this performer.
+    release.starts_with("${core.plain_words(s.artist)} ") || core.track_words(track.name, "") != s.version
 }
 
 priv fn take_songs(o: core.Download, id: u64, job: Vec<arrtery.File>, now: u64) -> core.FilingResult needs { core.Disk, Hands } fails { arrtery.Problem, arrtery.Fault } {
@@ -48,7 +48,11 @@ priv fn take_songs(o: core.Download, id: u64, job: Vec<arrtery.File>, now: u64) 
             selected.push((s.clone(), matches[0].clone()))
         }
     }
-    for (s, file) in selected {
+    for (choice, file) in selected {
+        // Copying an earlier track can take long enough for someone to withdraw another.
+        let current = store.songs_for_filing(id, o.id, now, tags, choice.id) catch { t => fail t.problem() }
+        let .Some(s) = current.get_view(0) else { continue }
+        if s.here || !matches_song(file, s, release) { continue }
         let folder = core.song_folder(s.artist, s.album_title, s.album_released)
         let to = arrtery.Place { root: "music", path: "$folder/${core.track_name(file.name, s.album_title)}" }
         if !core.Disk.duplicate(file.from, to, false)? && !core.Disk.same(file.from, to)? {
