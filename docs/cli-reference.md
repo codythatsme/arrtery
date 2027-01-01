@@ -55,9 +55,9 @@ Choose a command
 3. Use show REF --section summary --wait to check counts and block_notice. Use
    list --verify to find ready read references, then draft them together.
 
-4. Imported sites default to feeds and approved requests. Set search_mode,
-   hourly_limit and daily_limit on each site link before applying. Arrtery
-   shares account quota with Prowlarr even in dry run.
+4. Imported sites default to feeds and approved requests. Set search_mode to all
+   only if you also want to search for imported gaps. Arrtery shares account
+   quota with Prowlarr even in dry run.
 
 5. Edit the choices file, run apply --input FILE --preview, then supply the
    listed --secret-fd bindings with --confirm. Applying consumes all pending
@@ -514,8 +514,8 @@ Review    Consumes all pending previews for this session, including unselected
 Preview without credentials. For each non-null
   data.effects[].links[].secret_field, pass --secret-fd links.CHOICE.INDEX.key=N
   on confirmation. Both indices start at 0. On Prowlarr links, set search_mode
-  to requests (default), feed, all or paused. Set hourly_limit and daily_limit
-  to leave room for other apps. Inspect data.conflict_details after applying.
+  to requests (default), feed, all or paused. Inspect data.conflict_details
+  after applying.
 See --help --json for the full JSON input schema.
 
 Example   arrtery setup import apply --input choices.json --preview
@@ -1429,10 +1429,9 @@ Effect    Contacts the provider unless pausing a search site or changing only
   --if-revision REVISION    Require the revision returned by the previous read
 Choose exactly one of --part, --id
 Use connections fields PART --json for live choices. Keep a stored secret by
-  omitting it. For a shared indexer, check available quota first. Use
-  search_mode=paused to stop requests, feed for new releases only, requests to
-  also search approved requests and manual picks, or all to search imported gaps
-  too. Set hourly_limit and daily_limit to leave room for other apps.
+  omitting it. New indexers default to search_mode=requests for new releases,
+  approved requests and manual picks. Choose all to search imported gaps too,
+  feed for new releases only or paused to stop all requests.
 
 Example   arrtery connections test --id 3 category=evenings
 Related   connections fields, connections show, connections add, connections set
@@ -3391,9 +3390,9 @@ Inspect connection, storage and backup problems
 Access    Owner session or API key, including read-only
 
   --check                   Exit 1 on any problem
-For each search site, traffic shows the mode, requests reserved by this server
-  in the last hour and 24 hours, effective limits and any retry time. Other apps
-  can use more of the account. Reading health never spends quota.
+For each search site, traffic shows the mode, requests sent by this server in
+  the last hour and 24 hours and any provider retry time. Other apps can use
+  more of the account. Reading health never spends quota.
 
 Example   arrtery health
 Related   connections list, connections test

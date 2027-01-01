@@ -445,11 +445,8 @@ export type Address = z.infer<typeof Address>
 export const SiteTraffic = z.object({
   search_mode: z.enum(['all', 'requests', 'feed', 'paused']),
   hourly_used: z.number(),
-  hourly_limit: z.number(),
   daily_used: z.number(),
-  daily_limit: z.number(),
   retry_at: z.number().nullable(),
-  provider_limited: z.boolean(),
 })
 
 export const HealthOf = z.object({

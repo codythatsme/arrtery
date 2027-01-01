@@ -18,11 +18,8 @@ const testedConnection = z.strictObject({
   begin: z.enum(['usual', 'all', 'new', 'none']).optional(),
   name: text.optional(),
 })
-const limit = z.number().int().min(1).max(10000).optional()
 export const importSite = z.object({
   search_mode: s.SiteTraffic.shape.search_mode.optional(),
-  hourly_limit: limit,
-  daily_limit: limit,
 })
 export const importChoice = z.object({
   ticket: text,

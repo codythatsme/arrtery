@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { application, importChoice, importSite, type ImportChoice } from '../api/contract.ts'
 
 const storageKey = 'arrtery.imports'
-// Retain site limits on reload. Never persist credentials or address and folder overrides.
+// Keep the chosen search mode on reload. Never persist credentials or address and folder overrides.
 const saved = z
   .array(
     z.object({

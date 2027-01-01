@@ -343,11 +343,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
             folder: '',
             key: '',
             search_mode: 'feed',
-            hourly_limit: 7,
-            daily_limit: 84,
           },
         ],
-        'wrong imported site limits or search mode',
+        'wrong imported search mode',
       )
     }
   }
@@ -801,7 +799,7 @@ try {
     const draft = JSON.parse(readFileSync(path, 'utf8'))
     draft.choices[0].retention_days = 14
     draft.choices[0].links.push({ index: 0, address: 'https://provider.example', folder: '/shared' })
-    draft.choices[1].links.push({ index: 0, search_mode: 'feed', hourly_limit: 7, daily_limit: 84 })
+    draft.choices[1].links.push({ index: 0, search_mode: 'feed' })
     writeFileSync(path, JSON.stringify(draft))
     await run('setup import apply', ['--input', 'choices.json', '--secret-fd', 'links.0.0.key=3'])
   }

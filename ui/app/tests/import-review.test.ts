@@ -162,9 +162,9 @@ test('changing an exception requires confirmation of the remaining quality holds
   assert.equal(needsQualityReview(revise(initial, { quality: false })), false)
 })
 
-test('site limits survive setup reload without saving credentials and overrides', () => {
+test('site search mode survives setup reload without saving credentials and overrides', () => {
   const plan = newPlan('prowlarr', { ...preview, roots: [], titles: [] })
-  const site = { index: 0, search_mode: 'requests' as const, hourly_limit: 6, daily_limit: 96 }
+  const site = { index: 0, search_mode: 'requests' as const }
   const link = { ...site, address: 'private', key: 'private', folder: 'private' }
   let stored = ''
   const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
@@ -179,8 +179,6 @@ test('site limits survive setup reload without saving credentials and overrides'
     saveImports([revise(plan, { links: [link] })])
     assert.ok(!stored.includes('private'))
     assert.deepEqual(loadImports()?.[0]?.choice.links, [{ ...site, address: '', key: '', folder: '' }])
-    for (const hourly_limit of [0, 1.5, 10001])
-      assert.match(importProblem(revise(plan, { links: [{ ...link, hourly_limit }] })) ?? '', /whole number/)
   } finally {
     if (original) Object.defineProperty(globalThis, 'sessionStorage', original)
     else Reflect.deleteProperty(globalThis, 'sessionStorage')

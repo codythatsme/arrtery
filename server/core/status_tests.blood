@@ -246,3 +246,22 @@ test "of looking for another copy it is said what came of it" {
     let a = TitleState { files: [a_file(1, [e.id], .P1080)], again: [e.id], search_records: [SearchRecord { unit: e.id, looked: JAN, found: 1, said: "SD, current file is 1080p" }] }
     assert status(t, e, a, JAN).said == "In library · no matching replacement · SD, current file is 1080p"
 }
+
+test "a monitored gap waits for the feed until a person requests it or a site searches the backlog" {
+    let t = a_show(1)
+    let e = an_episode(t, 1, 1)
+    let gap = Request { key: "import/1/101", back: false, ..a_request(t, .One { unit: e.id }, JAN) }
+    let a = TitleState { requests: [gap] }
+    let watching = Status { is: .Wanted, said: "Watching for new releases" }
+    assert status(t, e, a, JAN) == watching
+    assert needed(t, [e.clone()], a, JAN) == [e.id]
+    a.search_mode = .All
+    assert status(t, e, a, JAN).said == "Searching"
+    a.search_mode = .Requests
+    a.requests.push(a_request(t, .One { unit: e.id }, JAN))
+    assert status(t, e, a, JAN).next_try == .Some(JAN)
+    a.search_mode = .Feed
+    assert status(t, e, a, JAN) == watching
+    a.search_records = [SearchRecord { unit: e.id, looked: JAN, would: 10, said: "Found a copy" }]
+    assert status(t, e, a, JAN).said == "Found a copy"
+}

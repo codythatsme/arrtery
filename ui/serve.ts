@@ -300,13 +300,10 @@ export class MockServer {
         traffic:
           c.role === 'source'
             ? {
-                search_mode: c.settings.search_mode || 'all',
-                hourly_limit: Number(c.settings.hourly_limit || 60),
-                daily_limit: Number(c.settings.daily_limit || 500),
+                search_mode: c.settings.search_mode || 'requests',
                 hourly_used: 0,
                 daily_used: 0,
                 retry_at: null,
-                provider_limited: false,
               }
             : null,
       })),
@@ -593,7 +590,7 @@ export class Handler {
         if (hasSites) {
           effects.push({
             kind: 'search_quota',
-            said: 'Arrtery contacts the selected search sites directly and shares account quota with Prowlarr.',
+            said: 'Arrtery contacts enabled search sites directly, even in dry run. Feeds and searches use the same account quota as Prowlarr. By default, imported gaps wait for new releases.',
           })
         }
         deferred.push('Check credentials, folder conflicts and local edits when applying. Dry run stays on.')

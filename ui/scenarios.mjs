@@ -75,7 +75,7 @@ async function connect(p, id, values, { edit = false, extra } = {}) {
       await input.waitFor({ state: 'attached' })
       if (!(await input.isVisible()))
         await dialog
-          .getByText(part.several ? 'Server options' : /^(More options|Search limits)$/)
+          .getByText(part.several ? 'Server options' : 'More options', { exact: true })
           .nth(index)
           .click()
       if (field.input === 'switch') {

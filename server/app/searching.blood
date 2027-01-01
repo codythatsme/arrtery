@@ -126,7 +126,9 @@ priv fn seek_once(mut s: Seeker) -> u64 needs { core.ReleaseMarks, digest.C, See
 priv fn sign_of(a: store.SummaryContext, all: Vec<store.SavedConnection>) -> str needs { DryRun } {
     let out = "${a.films}|${a.shows}|${std.text.join(a.away, " ")}|${DryRun.only()}"
     // A site may have gone away and come back between two passes.
-    for c in all { if is_source(c) { out.push("|site ${c.connection.id.n} ${c.connection.problem.is_some()} ${c.connection.since} ${c.settings.lookup("search_mode") ?? "all"}") } }
+    for c in all {
+        if is_source(c) { out.push("|site ${c.connection.id.n} ${c.connection.problem.is_some()} ${c.connection.since} ${arrtery.search_mode(c.settings)}") }
+    }
     for d in a.downloader_statuses { out.push("|${d.id.n} ${d.met} ${d.problem.is_some()}") }
     out
 }
@@ -140,25 +142,18 @@ priv fn Seeker.let_go(mut s: Seeker) needs { Seeking } fails { native.DbError } 
 }
 priv fn budgets_of(all: Vec<store.SavedConnection>, now: u64) -> Vec<core.SearchBudget> needs { native.Db } fails { native.DbError } {
     let out: Vec<core.SearchBudget> = []
-    for c in all { if budget_of(c, all, now, true)? is .Some(b) { out.push(b.clone()) } }
+    for c in all { if budget_of(c, now)? is .Some(b) { out.push(b) } }
     out
 }
-priv fn budget_of(c: store.SavedConnection, all: Vec<store.SavedConnection>, now: u64, include_requests: bool = false) -> Option<core.SearchBudget> needs { native.Db } fails { native.DbError } {
+priv fn budget_of(c: store.SavedConnection, now: u64) -> Option<core.SearchBudget> needs { native.Db } fails { native.DbError } {
     if !is_source(c) { return .None }
-    let own = arrtery.site_limits(c.settings)
-    if !own.mode.searches_titles() || (own.mode == .Requests && !include_requests) { return .None }
+    let mode = arrtery.search_mode(c.settings)
+    if !mode.searches_titles() { return .None }
     let s = store.source_state(c.connection.id.n)? ?? store.SourceState { connection: c.connection.id.n, mark: "", looked: 0, per_day: 0, used: 0, renews: 0 }
-    let host = saved_host(c)
-    let limits = lookup_limits(shared_limits(host, own, all))
-    let used = site_usage(host, now)?
-    let recent = used.calls.filter({ at => now.saturating_sub(at) < SITE_HOUR })
-    let opens = if used.calls.is_empty() { 0 } else { used.calls[0].saturating_add(SITE_DAY) }
-    if !recent.is_empty() { opens = std.num.min(opens, recent[0].saturating_add(SITE_HOUR)) }
+    let usage = site_usage(saved_host(c), now)?
     .Some(core.SearchBudget {
-        source: c.connection.id, requests_only: own.mode == .Requests
-        per_day: s.per_day, used: s.used, renews: s.renews, well: c.connection.problem is .None && used.until <= now
-        hour: core.SearchWindow { limit: limits.hourly, used: recent.len() }
-        day: core.SearchWindow { limit: limits.daily, used: used.calls.len() }, opens
+        source: c.connection.id, requests_only: mode == .Requests
+        per_day: s.per_day, used: s.used, renews: s.renews, well: c.connection.problem is .None && usage.until <= now
     })
 }
 
@@ -224,6 +219,8 @@ pub fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext
     let due: Vec<core.SearchTarget> = []
     for u in f.units {
         let .Some(w) = mine.of(u.id) else { continue }
+        let personal = w.again || f.around.requests.any({ r => r.personal_for(f.title, u) })
+        if !a.search_mode.allows_search(personal) { continue }
         let search_record = f.around.search_records.find({ h => h.unit == u.id }) ?? core.SearchRecord { unit: u.id }
         if search_record.turn {
             // It waits for room, and what was found is still known. After a restart it is not.
@@ -235,13 +232,12 @@ pub fn Seeker.consider(s: Seeker, f: store.TitleRecord, ab: store.SummaryContext
         }
         let since = if w.again { search_record.looked } else { core.hunted_since(f.title, u, f.around.requests) ?? now }
         let failed_at = core.failed_at(f.around.tried, u.id)
-        let personal = w.again || f.around.requests.any({ r => r.personal_for(f.title, u) })
         let only: Vec<core.ConnectionId> = []
         if search_record.due(since, failed_at, u.retry_group()) > now {
             for c in all {
                 if c.connection.problem.is_some() || !search_record.missed(c.connection.since) || !is_source(c) { continue }
-                let mode = arrtery.site_limits(c.settings).mode
-                if mode == .All || (mode == .Requests && personal) { only.push(c.connection.id) }
+                let mode = arrtery.search_mode(c.settings)
+                if mode.allows_search(personal) { only.push(c.connection.id) }
             }
             if only.is_empty() { continue }
         }
@@ -430,7 +426,7 @@ priv fn context_of(f: store.TitleRecord, a: core.TitleState, all: Vec<store.Save
     core.SearchContext {
         title: f.title.clone(), units: f.units.clone(), needed: p.all.filter({ w => !w.again }).map({ w => w.unit }), again: p.all.filter({ w => w.again }).map({ w => w.unit }), early
         urgent: p.all.map({ w => core.Urgent { unit: w.unit, urgency: w.urgency } }), have: f.around.files.clone(), choice: store.quality()?.of(kind, f.title.choice), advanced: store.advanced()?, exclude: store.exclusions()?
-        rests: f.units.filter({ u => core.resting(f.title, u, a, now).is_some() }).map({ u => u.id }), tried: f.around.tried.clone(), blocks: store.blocklist(f.title.id)?, downloader_statuses: a.downloader_statuses.clone(), sources: all.filter({ c => is_source(c) && arrtery.site_limits(c.settings).mode != .Paused }).map({ c => c.connection.id }), space: space_for(kind)?, now
+        rests: f.units.filter({ u => core.resting(f.title, u, a, now).is_some() }).map({ u => u.id }), tried: f.around.tried.clone(), blocks: store.blocklist(f.title.id)?, downloader_statuses: a.downloader_statuses.clone(), sources: all.filter({ c => is_source(c) && arrtery.search_mode(c.settings) != .Paused }).map({ c => c.connection.id }), space: space_for(kind)?, now
     }
 }
 /// What the names of posts mean for a title.
@@ -859,10 +855,14 @@ priv fn look_for_page(unit: core.UnitId) -> Option<arrtery.Problem> needs { Seek
     let .Some(u) = f.units.find({ x => x.id == unit }) else { return .None }
     let all = store.connections()?.filter({ c => is_source(c) })
     if all.is_empty() { return .Some(arrtery.Problem { cause: .Setup, said: "No search site connected. Add one in Settings." }) }
-    if !all.any({ c => arrtery.site_limits(c.settings).mode.searches_titles() }) { return .Some(arrtery.Problem { cause: .Paused, said: "Title searches are paused. Check the search mode in Connections." }) }
+    if !all.any({ c => arrtery.search_mode(c.settings).searches_titles() }) { return .Some(arrtery.Problem { cause: .Paused, said: "Title searches are paused. Check the search mode in Connections." }) }
     let queries = core.queries_for(f.title, u, false)
-    if f.title.name.kind == .Show { queries.append_cloned(core.queries_for(f.title, u, true)) }
-    let well = all.filter({ c => c.connection.problem is .None && arrtery.site_limits(c.settings).mode.searches_titles() })
+    if f.title.name.kind == .Show {
+        for season in core.queries_for(f.title, u, true) {
+            if !queries.any({ q => q.want == season.want }) { queries.push(season.clone()) }
+        }
+    }
+    let well = all.filter({ c => c.connection.problem is .None && arrtery.search_mode(c.settings).searches_titles() })
     let problems = std.tasks.par_map(well, { c => fill_from(c.connection.id, t.n, unit.n, queries) })
     // One that answers is enough.
     if problems.any({ s => s is .None }) {
@@ -873,15 +873,17 @@ priv fn look_for_page(unit: core.UnitId) -> Option<arrtery.Problem> needs { Seek
         return .None
     }
     for s in problems { if s is .Some(x) { return .Some(x.clone()) } }
-    if all.find({ c => arrtery.site_limits(c.settings).mode.searches_titles() }) is .Some(c) { c.connection.problem.clone() } else { .None }
+    if all.find({ c => arrtery.search_mode(c.settings).searches_titles() }) is .Some(c) { c.connection.problem.clone() } else { .None }
 }
-priv fn fill_from(source: core.ConnectionId, title: u64, unit: u64, queries: Vec<arrtery.Query>) -> Option<arrtery.Problem> needs { core.Sources, Fetching, ChangeFeed, Now } {
+priv fn fill_from(source: core.ConnectionId, title: u64, unit: u64, queries: Vec<arrtery.Query>) -> Option<arrtery.Problem> needs { core.Sources, OfferCache, ChangeFeed, Now } {
     let problem: Option<arrtery.Problem> = .None
     let answered = false
     for q in queries {
         let after = ""
         for _ in 0..PAGES {
             let p = core.Sources.find(source, q, after) catch { s => {
+                // An explicit wait applies to the whole site, including alternate numbering and season packs.
+                if s.until > Now.seconds() { return if answered { .None } else { .Some(s) } }
                 problem = .Some(s)
                 break
             } }

@@ -35,12 +35,20 @@ function Health() {
                                 ? 'New releases only'
                                 : c.traffic?.search_mode === 'requests'
                                   ? 'Feed and requests'
-                                  : 'Connected'}
+                                  : c.traffic
+                                    ? 'Feed and searches'
+                                    : 'Connected'}
                           </Muted>
                         )}
                       </Row>
+                      {c.traffic && (
+                        <Muted>
+                          Requests · {c.traffic.hourly_used} in the last hour · {c.traffic.daily_used} in the
+                          last 24 hours
+                        </Muted>
+                      )}
                       {c.traffic?.retry_at != null && c.traffic.search_mode !== 'paused' && (
-                        <Muted>Retry after {date(c.traffic.retry_at)}</Muted>
+                        <Muted>Site requested a pause until {date(c.traffic.retry_at)}</Muted>
                       )}
                     </Stack>
                   </Link>

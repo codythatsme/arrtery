@@ -89,27 +89,27 @@ test "three episodes of a season are asked for as a season, two one by one" {
     assert q.searches.len() == 2 && q.searches[0].units == [u(101), u(102), u(103)]
     assert q.searches[0].queries.len() == 1 && q.searches[0].queries[0].want == .Season { season: 1 }
 }
-test "a back catalogue leaves something of the day for tonight" {
+test "personal requests go first and the backlog can use the full reported allowance" {
     let many: Vec<SearchTarget> = []
     for s in 1..=20 { many.push(a_search_target(s.to_u32(), 1, .Whenever)) }
     let p = plan_seek(many, [SearchBudget { source: src(1), per_day: 8, renews: JAN + 100 }], 99, JAN)
-    assert p.searches.len() == 6 && p.next == .Some(JAN + 100)
+    assert p.searches.len() == 8 && p.next == .Some(JAN + 100)
     many.push(a_search_target(30, 1, .Now))
     let q = plan_seek(many, [SearchBudget { source: src(1), per_day: 8, used: 6, renews: JAN + 100 }], 99, JAN)
-    assert q.searches.len() == 1 && q.searches[0].units == [u(3001)]
+    assert q.searches.len() == 2 && q.searches[0].units == [u(3001)]
     // "No limit", as some sites put it.
     let endless = SearchBudget { source: src(1), per_day: std.u64.MAX, used: 6, renews: JAN + 100 }
-    assert plan_seek(many, [endless.clone()], 99, JAN).searches.len() == 21
+    assert plan_seek(many, [endless], 99, JAN).searches.len() == 21
     assert plan_seek(many, [SearchBudget { used: std.u64.MAX - 1, ..endless }], 99, JAN).searches.len() == 1
     // A new day starts from nothing.
     let r = plan_seek(many, [SearchBudget { source: src(1), per_day: 8, used: 8, renews: JAN - 1 }], 99, JAN)
-    assert r.searches.len() == 6
+    assert r.searches.len() == 8
 }
 test "a source that is unwell or used up is left alone, and the others are asked" {
     let one: Vec<SearchTarget> = [a_search_target(1, 1, .Now)]
     let b: Vec<SearchBudget> = [SearchBudget { source: src(1), well: false }, SearchBudget { source: src(2), per_day: 5, used: 5, renews: JAN + 9 }, SearchBudget { source: src(3) }]
     assert plan_seek(one, b, 9, JAN).searches[0].sources == [src(3)]
-    assert plan_seek(one, [b[0].clone()], 9, JAN).searches.is_empty()
+    assert plan_seek(one, [b[0]], 9, JAN).searches.is_empty()
 }
 test "nothing due means nothing to do, and says when there will be" {
     let q = a_search_target(1, 1, .Soon)
@@ -134,7 +134,7 @@ test "whatever happens, no source is asked more than it allows in a day, and nob
                 today = 0
                 if now >= b.renews { break }
             }
-            let p = plan_seek(all, [b.clone()], t.uint_span(1, 5), now)
+            let p = plan_seek(all, [b], t.uint_span(1, 5), now)
             for s in p.searches {
                 today += s.queries.len()
                 b.used += s.queries.len()
@@ -200,7 +200,7 @@ test "site pacing treats imported gaps as backfill and still prioritizes a perso
     let gap = Request { key: "import/1/101", back: false, ..a_request(t, .One { unit: e.id }, JAN) }
     let budget = SearchBudget { source: src(1), per_day: 100, used: 75, renews: JAN + DAY }
     let priority = urgency(t, e, [gap.clone()], true, JAN)
-    assert priority == .Whenever && budget.left(priority, JAN) == 0
+    assert priority == .Whenever && budget.left(JAN) == 25
     let mine = a_request(t, .One { unit: e.id }, JAN)
     assert !gap.personal_for(t, e) && mine.personal_for(t, e)
     assert !(Request { answer: .Asked, ..mine.clone() }).personal_for(t, e)
@@ -215,10 +215,10 @@ test "feed and requests searches only approved personal requests even in a mixed
     let targets: Vec<SearchTarget> = [a_search_target(1, 1, .Now), a_search_target(1, 2, .Now), a_search_target(1, 3, .Now)]
     targets[1].personal = true
     let only = SearchBudget { source: src(1), requests_only: true }
-    let p = plan_seek(targets, [only.clone()], 5, JAN)
+    let p = plan_seek(targets, [only], 5, JAN)
     assert p.searches.len() == 1 && p.searches[0].units == [u(102)]
     assert p.searches[0].queries[0].want == .Episode { season: 1, episode: 2 }
-    let mixed = plan_seek(targets, [only.clone(), SearchBudget { source: src(2) }], 5, JAN)
+    let mixed = plan_seek(targets, [only, SearchBudget { source: src(2) }], 5, JAN)
     assert mixed.searches.len() == 3
     for s in mixed.searches { assert s.sources.contains(src(1)) == (s.units == [u(102)]) && s.sources.contains(src(2)) }
     targets[1].personal = false
@@ -237,26 +237,39 @@ test "an empty search can ask just the site that came back before the next sched
     let a = SearchBudget { source: src(1) }
     let b = SearchBudget { source: src(2), requests_only: true }
     let now = JAN + HOUR
-    assert plan_seek([q.clone()], [a.clone(), b.clone()], 3, now).searches.is_empty()
+    assert plan_seek([q.clone()], [a, b], 3, now).searches.is_empty()
     q.only = [src(2)]
-    let p = plan_seek([q.clone()], [a.clone(), b.clone()], 3, now)
+    let p = plan_seek([q.clone()], [a, b], 3, now)
     assert p.searches.len() == 1 && p.searches[0].sources == [src(2)]
-    let busy = SearchBudget { opens: now + 60, hour: SearchWindow { limit: 6, used: 6 }, ..b.clone() }
-    let waits = plan_seek([q.clone()], [a.clone(), busy], 3, now)
+    let busy = SearchBudget { per_day: 6, used: 6, renews: now + 60, ..b }
+    let waits = plan_seek([q.clone()], [a, busy], 3, now)
     assert waits.searches.is_empty() && waits.next == .Some(now + 60)
     q.personal = false
     assert plan_seek([q], [a, b], 3, now).searches.is_empty()
 }
 
-test "site pacing keeps the last quarter of both rolling windows free even without an account quota" {
-    let many: Vec<SearchTarget> = []
-    for s in 1..=20 { many.push(a_search_target(s.to_u32(), 1, .Whenever)) }
-    let hour = SearchWindow { limit: 8, used: 4 }
-    let day = SearchWindow { limit: 20, used: 14 }
-    let b = SearchBudget { source: src(1), hour, day, opens: JAN + 80 }
-    let p = plan_seek(many, [b.clone()], 99, JAN)
-    assert p.searches.len() == 1 && p.next == .Some(JAN + 80)
-    assert plan_seek(many, [SearchBudget { day: SearchWindow {}, ..b.clone() }], 99, JAN).searches.len() == 2
-    for q in mut many { q.urgency = .Now }
-    assert plan_seek(many, [b], 99, JAN).searches.len() == 4
+test "site pacing ignores hundreds of imported gaps but looks for a personal request immediately" {
+    let backlog: Vec<SearchTarget> = []
+    for season in 1..=37 {
+        for episode in 1..=11 {
+            backlog.push(a_search_target(season.to_u32(), episode.to_u32(), .Whenever))
+        }
+    }
+    let normal = SearchBudget { source: src(1), requests_only: true }
+    assert plan_seek(backlog, [normal], 500, JAN).searches.is_empty()
+    let opted_in = plan_seek(backlog, [SearchBudget { source: src(2) }], 500, JAN)
+    assert opted_in.searches.len() == 37 && opted_in.searches.all({ q => q.units.len() == 11 && q.queries.len() == 1 })
+    backlog.push(SearchTarget { personal: true, ..a_search_target(1, 12, .Now) })
+    let plan = plan_seek(backlog, [normal], 500, JAN)
+    assert plan.searches.len() == 1 && plan.searches[0].units == [u(112)]
+}
+
+test "site pacing asks once per season even when two episode lists disagree within it" {
+    let t = a_show(1)
+    let u = an_episode(t, 1, 1)
+    u.numbers.push(Number { by: .Other { name: "streaming" }, season: 2, episode: 8 })
+    u.numbers.push(Number { by: .Other { name: "disc" }, season: 2, episode: 9 })
+    let seasons = queries_for(t, u, true)
+    assert seasons.len() == 2 && seasons[0].want == .Season { season: 1 } && seasons[1].want == .Season { season: 2 }
+    assert queries_for(t, u, false).len() == 3
 }
