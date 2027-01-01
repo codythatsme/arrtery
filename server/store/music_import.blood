@@ -18,11 +18,12 @@ pub struct ImportAlbum {
     pub expected: u64
 }
 
-pub fn import_music_only(folder: str, music: Vec<ImportArtist>, now: u64) -> Option<Vec<ImportConflict>> needs { native.Db } fails { native.DbError } {
+pub fn import_music_only(folder: str, music: Vec<ImportArtist>, now: u64, fixed: bool) -> Option<Vec<ImportConflict>> needs { native.Db } fails { native.DbError } {
     native.write { mut tx =>
         if !tx.value<bool>(sql"SELECT EXISTS(SELECT 1 FROM music_settings WHERE enabled AND path = $folder)
             AND EXISTS(SELECT 1 FROM setting WHERE name = 'setup' AND value = 'done')
-            AND EXISTS(SELECT 1 FROM setting WHERE name = 'only look')")? { return .None }
+            AND ($fixed OR EXISTS(SELECT 1 FROM setting WHERE name = 'only look'))")? { return .None }
+        if fixed { set_within(mut tx, "only look", "yes")? }
         .Some(import_music(mut tx, music, now)?)
     }?
 }
@@ -45,7 +46,8 @@ priv fn import_music(mut tx: native.Tx, music: Vec<ImportArtist>, now: u64) -> V
             }
             let id = album_in(mut tx, artist, b)?
             let want = entry.monitored && entry.reported == 0 && b.released.len() == 10 && (if b.released > today { a.upcoming } else { a.missing })
-            tx.run(sql"UPDATE music_album SET wanted = $want, expected = ${entry.expected},
+            let pending = a.follow && entry.monitored && entry.reported == 0 && b.released.len() != 10
+            tx.run(sql"UPDATE music_album SET wanted = CASE WHEN $pending THEN NULL ELSE $want END, expected = ${entry.expected},
                 reported = CASE WHEN EXISTS(SELECT 1 FROM music_file WHERE album = $id) THEN 0 ELSE ${entry.reported} END
                 WHERE id = $id AND wanted IS NULL")?
         }

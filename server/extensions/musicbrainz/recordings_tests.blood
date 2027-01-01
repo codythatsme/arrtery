@@ -8,7 +8,7 @@ test "a song search, a recording lookup and an album track share the recording i
     let search = "{\"recordings\":[$TRACK,{\"title\":\"Video\",\"id\":\"$TRACK_ID\",\"artist-credit\":[{\"artist\":$ARTIST}],\"video\":true},{}]}"
     let reply = "{\"releases\":[{\"title\":\"Record\",\"release-group\":$ALBUM,\"media\":[{\"position\":2,\"tracks\":[{}, {\"position\":4,\"id\":\"$BAND\",\"recording\":$TRACK}]}]}]}"
     provide { std.sys.Clock.Test, arrtery.Web.Canned([
-        arrtery.Exchange { url: "$SITE/recording?query=High%20Street&limit=20&fmt=json", answer: std.bytes.of_str(search) }
+        arrtery.Exchange { url: "$SITE/recording?query=High%20Street&dismax=true&limit=20&fmt=json", answer: std.bytes.of_str(search) }
         arrtery.Exchange { url: "$SITE/recording/$TRACK_ID?inc=artist-credits+release-groups&fmt=json", answer: std.bytes.of_str(TRACK) }
         arrtery.Exchange { url: LIST.clone(), answer: std.bytes.of_str(reply) }
     ]), Catalogue.Shared } {
@@ -31,7 +31,7 @@ test "song matches prefer an earlier album over later editions and keep the albu
     let appearances = "[{\"release-group\":$newer},{\"release-group\":$collection},{\"release-group\":$group}]"
     let reply = "{\"recordings\":[{\"id\":\"$TRACK_ID\",\"title\":\"High Street\",\"artist-credit\":[{\"artist\":$ARTIST}],\"releases\":$appearances}]}"
     provide { std.sys.Clock.Test, arrtery.Web.Canned([
-        arrtery.Exchange { url: "$SITE/recording?query=High%20Street&limit=20&fmt=json", answer: std.bytes.of_str(reply) }
+        arrtery.Exchange { url: "$SITE/recording?query=High%20Street&dismax=true&limit=20&fmt=json", answer: std.bytes.of_str(reply) }
     ]), Catalogue.Shared } {
         let r = Catalogue.find("High Street", "song")?.songs[0]
         assert r.artist.mbid == BAND && r.album is .Some(b) && b.mbid == RECORD && b.released == "2025-11"

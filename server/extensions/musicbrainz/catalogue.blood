@@ -27,7 +27,7 @@ pub layer Catalogue.Shared(): Catalogue needs { arrtery.Web, std.sys.Clock } {
         let what = match kind { "song" => "recording", "album" => "release-group", _ => "artist" }
         let query = ""
         std.enc.push_percent(mut query, words, .Component)
-        let doc = read(line, "$what?query=$query&limit=20")?
+        let doc = read(line, "$what?query=$query&dismax=true&limit=20")?
         let root = doc.root()
         if !(root.get("${what}s") is .Some(items) && items.is_array()) { fail unreadable() }
         if kind == "song" { Matches { songs: arrtery.gather(root, "recordings", { n => recording(n) }) } }
@@ -111,11 +111,12 @@ priv fn performer(n: std.json.DocNode) -> Option<arrtery.Artist> {
     let details: Vec<str> = [label(n, "disambiguation"), label(n, "type"), label(n, "country")]
     .Some(arrtery.Artist { mbid, name, detail: std.text.join(details.filter({ d => d != "" }), " · ") })
 }
-priv fn record(n: std.json.DocNode, browse: bool = false) -> Option<arrtery.Album> {
+priv fn record(n: std.json.DocNode, browse: bool = false, tracks: bool = false) -> Option<arrtery.Album> {
     let mbid = arrtery.music_id(arrtery.text(n, "id"))?
     let title = label(n, "title")
     let kind = label(n, "primary-type")
-    if title.is_empty() || !(kind is "Album" | "EP") { return .None }
+    if title.is_empty() || (!tracks && !(kind is "Album" | "EP")) { return .None }
+    if !(kind is "Album" | "EP" | "Single") { kind = "Other" }
     // Only a clear, empty secondary type list identifies a studio record for automatic following.
     // Search results can omit this field. They are only used to make an explicit choice.
     let shown = if n.get("secondary-types") is .Some(a) && a.is_array() {
@@ -124,6 +125,9 @@ priv fn record(n: std.json.DocNode, browse: bool = false) -> Option<arrtery.Albu
             if tag is "Live" | "Compilation" | "Remix" | "Soundtrack" | "DJ-mix" | "Mixtape/Street" { tag } else { "Other" }
         }
     } else if browse { "Other" } else { kind }
+    arrtery.each(n, "secondary-types") { t =>
+        if t.as_str() is .Some(s) && s is "Live" | "Remix" { shown = s.clone() }
+    }
     .Some(arrtery.Album { mbid, title, kind: shown, released: arrtery.music_date(arrtery.text(n, "first-release-date")) })
 }
 priv fn credited(n: std.json.DocNode) -> Option<Credit> {

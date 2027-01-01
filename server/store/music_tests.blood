@@ -122,7 +122,7 @@ test "music import rechecks the chosen path, leaves missing albums alone and pre
         let present = arrtery.Album { mbid: "51ac9f54-5738-4028-91f3-d4c08eea36a5", title: "Clouds", released: "2020-01-01" }
         let choice = ImportArtist { source_id: 7, artist: BAND, follow: true, upcoming: true, albums: [
             ImportAlbum { source_id: 11, album: RECORD, monitored: true, reported: 0, expected: 4 },
-            ImportAlbum { source_id: 12, album: present, monitored: true, reported: 2, expected: 8 },
+            ImportAlbum { source_id: 12, album: present.clone(), monitored: true, reported: 2, expected: 8 },
             ImportAlbum { source_id: 13, album: held, monitored: false, reported: 0, expected: 0 }
         ] }
         assert set_music(true, "/elsewhere", "")?
@@ -137,6 +137,8 @@ test "music import rechecks the chosen path, leaves missing albums alone and pre
         assert request_album(page.albums[1].id, true)?
         assert import_setup([], [], roots, now, [], ImportedNames {}, [], [choice])? == .Some([ImportConflict { app: "lidarr", kind: "artist", reason: "local_changes", source_id: .Some(7), local_id: .Some(page.artists[0].id) }])
         assert music_page("", "wanted", 0, 0, now)?.albums.len() == 1
+        assert add_music(BAND, .Some(present), false, now)? == .Some(page.artists[0].id)
+        assert music_page("clouds", "wanted", 0, 0, now)?.albums[0].reported == 0
         assert native.value<u64>(sql"SELECT count(*) FROM title")? == 0
     }
 }

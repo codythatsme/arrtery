@@ -7,11 +7,13 @@ namespace musicbrainz
 priv fn singer(n: std.json.DocNode) -> Option<arrtery.Artist> {
     performer(n.get("artist-credit")?.at(0)?.get("artist")?)
 }
-priv fn song_of(n: std.json.DocNode) -> Option<arrtery.Song> {
+priv fn song_of(n: std.json.DocNode, kind: str = "") -> Option<arrtery.Song> {
     let mbid = arrtery.music_id(arrtery.text(n, "id"))?
     let title = label(n, "title")
     if title == "" || arrtery.yes(n, "video") { return .None }
-    .Some(arrtery.Song { mbid, title, detail: label(n, "disambiguation"), length_ms: arrtery.number(n, "length"),
+    let detail = label(n, "disambiguation")
+    if detail == "" && kind is "Live" | "Remix" { detail = kind.clone() }
+    .Some(arrtery.Song { mbid, title, detail, length_ms: arrtery.number(n, "length"),
         released: arrtery.music_date(arrtery.text(n, "first-release-date")) })
 }
 
@@ -36,7 +38,6 @@ priv fn album_credit(credit: Option<arrtery.Artist>, artist: arrtery.Artist) -> 
     if credit is .Some(a) && a.mbid != artist.mbid { .Some(a.clone()) } else { .None }
 }
 priv fn recording(n: std.json.DocNode) -> Option<arrtery.Recording> {
-    let song = song_of(n)?
     let artist = singer(n)?
     let groups = arrtery.gather(n, "release-groups", { g => appearance(g) })
     // Search embeds release groups in releases. The recording lookup returns them directly.
@@ -49,10 +50,10 @@ priv fn recording(n: std.json.DocNode) -> Option<arrtery.Recording> {
             .Some(item)
         })
     }
-    if groups.is_empty() { return .Some(arrtery.Recording { artist, song }) }
+    if groups.is_empty() { return .Some(arrtery.Recording { artist, song: song_of(n)? }) }
     groups.sort_by({ (a: Appearance, b: Appearance) -> Ordering => by_release(a, b) })
     let album_artist = album_credit(groups[0].artist, artist)
-    .Some(arrtery.Recording { artist, song, album: .Some(groups[0].album.clone()), album_artist })
+    .Some(arrtery.Recording { artist, song: song_of(n, groups[0].album.kind)?, album: .Some(groups[0].album.clone()), album_artist })
 }
 
 /// Show one official edition, keeping disc numbers and the order printed on that edition.
@@ -62,14 +63,14 @@ priv fn track_list(root: std.json.DocNode, group: str) -> TrackList fails { arrt
     let r = releases.at(0) ?? return TrackList {}
     let g = r.get("release-group") ?? { fail unreadable() }
     if arrtery.music_id(arrtery.text(g, "id")) != .Some(group.clone()) { fail unreadable() }
-    let album = record(g) ?? { fail unreadable() }
+    let album = record(g, false, true) ?? { fail unreadable() }
     let credit: Option<arrtery.Artist> = if singer(r) is .Some(a) { .Some(a.clone()) } else { singer(g) }
     let result = TrackList { edition: label(r, "title") }
     arrtery.each(r, "media") { disc =>
         let position = arrtery.number(disc, "position")
         arrtery.each(disc, "tracks") { t =>
             let n = t.get("recording") ?? return
-            let song = song_of(n) ?? return
+            let song = song_of(n, album.kind) ?? return
             let artist = singer(n) ?? singer(t) ?? credit.clone() ?? return
             let album_artist = album_credit(credit, artist)
             result.tracks.push(Track { disc: position, number: arrtery.number(t, "position"),
