@@ -14,12 +14,12 @@ function fail(message: string): never {
   process.exit(1)
 }
 
-const usage = `./dev infra plan [STACK ...]     Compare GitHub and Cloudflare with infra/ and change nothing
-./dev infra apply STACK ...      Make the changes that plan showed, without asking again
-./dev infra secrets              List the deployment secrets and what is missing. Values stay on GitHub
-./dev infra secrets set NAME     Send a secret from Bloodpact to its GitHub environment
-./dev infra test                 Check types and run the offline tests
-./dev infra setup                Reinstall dependencies from the lockfile
+const usage = `npm run infra:plan [-- STACK ...]   Compare GitHub and Cloudflare with infra/ without changing them
+npm run infra:secrets               List deployment secrets and what is missing. Values stay on GitHub
+npm run infra:secrets -- set NAME   Send a secret from Bloodpact to its GitHub environment
+npm run infra:apply -- STACK ...    Make the changes that plan showed, without asking again
+npm run infra:test                  Check types and run the offline tests
+npm run infra:setup                 Reinstall dependencies from the lockfile
 
 Stacks    ${stacks.join(', ')}. plan looks at all of them unless you name some.
 --new     Provision a Worker that has never existed. Without it, a Worker needs its saved state.`
@@ -88,7 +88,7 @@ function listSecrets() {
   const compare = (place: string, live: ReturnType<typeof listed>, declared: typeof secrets[string]) => {
     for (const [secret, source] of Object.entries(declared)) {
       const found = live.find(s => s.name === secret)
-      const how = 'stack' in source ? './dev infra apply ' + source.stack : './dev infra secrets set ' + secret
+      const how = 'stack' in source ? 'npm run infra:apply -- ' + source.stack : 'npm run infra:secrets -- set ' + secret
       say(place, secret, found ? `set ${found.updated_at.slice(0, 10)} by ${how}` : 'MISSING. Run ' + how)
       if (!found) wrong = true
     }
@@ -110,7 +110,7 @@ function setSecret(secret: string) {
   if (!places.length) fail('infra/settings.ts has no secret called ' + secret + '.')
   for (const [place, declared] of places) {
     const source = declared[secret]
-    if ('stack' in source) fail(`The ${source.stack} stack sets ${secret}. Use ./dev infra apply ${source.stack}.`)
+    if ('stack' in source) fail(`The ${source.stack} stack sets ${secret}. Use npm run infra:apply -- ${source.stack}.`)
     run('bloodpact', [
       'give', '--title', source.title, '--field', source.field,
       '--for', `Set ${secret} for ${name} in ${place} on GitHub`,

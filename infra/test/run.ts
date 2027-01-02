@@ -39,8 +39,10 @@ if [ -n "$env" ]; then CLOUDFLARE_API_TOKEN=from-bloodpact exec "$@"; else print
     reporting: false, environments: {}, workers: {}, tokens: [], writes: [],
   })
   const run = async (command: string, failure?: RegExp) => {
+    const [action, ...args] = command.split(' ')
     const { code, output } = await new Promise<{ code: unknown, output: string }>(done =>
-      execFile(process.execPath, [join(import.meta.dirname, '../dev.ts'), ...command.split(' ')], {
+      execFile('npm', ['run', '--silent', 'infra:' + action, '--', ...args], {
+        cwd: join(import.meta.dirname, '../..'),
         timeout: 60_000,
         env: {
           HOME: home, NO_COLOR: '1', PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
