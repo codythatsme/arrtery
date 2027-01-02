@@ -32,7 +32,7 @@ test('overlapping pages keep one library row with the latest status', () => {
 test('identical title and year do not merge releases with different catalogue IDs', () => {
   const existing = titles[0]!
   const film = { ...found[0]!, title: existing.title, kind: existing.kind, year: existing.year }
-  const second = { ...film, ids: [{ key: 'tvmaze', value: '2' }] }
+  const second = { ...film, ids: [{ key: 'tvdb', value: '2' }] }
   const { library, catalogue } = groupResults([existing], [film, second])
   assert.deepEqual(library, [existing])
   assert.deepEqual(catalogue, [film, second])

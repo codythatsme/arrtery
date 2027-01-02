@@ -8,6 +8,8 @@ const portable = [
   'docs/**/*.md',
   'assets/**/*.{png,svg,webp}',
   'contract/**/*.{json,md,txt,webp}',
+  'worker/**',
+  '.github/workflows/tvdb.yml',
   'www/*.{css,html,md}',
   'www/{examples,test,test-files}.ts',
   'www/{assets,public}/**/*.{css,html,jpg,js,png,svg,txt,webp,woff2}',
@@ -36,5 +38,5 @@ const paths = diff.toString().split('\0').filter(Boolean)
 const reason = paths.find(needsMac)
 if (reason) console.error('Requiring macOS for ' + JSON.stringify(reason))
 else if (!paths.length) console.error('Empty diff. Requiring macOS.')
-else console.error('Linux and website checks cover all ' + paths.length + ' changed paths.')
+else console.error('Linux and web checks cover all ' + paths.length + ' changed paths.')
 console.log(Boolean(reason) || paths.length === 0)

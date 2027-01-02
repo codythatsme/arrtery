@@ -24,7 +24,7 @@ priv fn library() -> core.TitleId needs { native.Db } fails { native.DbError, st
     let t = add_title(new_show(), 1)?
     let list: Vec<str> = []
     for e in 1..=9 { list.push("1x$e Night$e 2020-01-0$e #$e") }
-    let _ = keep_facts(t, "tvmaze", a_show([], a_list(list)?), false, 1)?
+    let _ = keep_facts(t, "tvdb", a_show([], a_list(list)?), false, 1)?
     t
 }
 /// What the task does once it knows the title: every video that says "S01E0n" is that unit.
@@ -541,11 +541,11 @@ test "the folder of a show is where most of it went, also when we put one into t
         let _ = look_at("tv", 10, there)?
         recognise_all(t, 11)?
         native.run(sql"UPDATE title SET home_root = 'tv', home_path = 'Harbour Lights' WHERE id = ${t.n}")?
-        for e in mut there { e.path = e.path.replace("Harbour Lights/", "Harbour Lights {tvdb-1}/") }
+        for e in mut there { e.path = e.path.replace("Harbour Lights/", "Harbour Lights {tvdb-77}/") }
         native.write { mut tx => put_file(mut tx, core.File { id: core.FileId { n: 0 }, title: t, units: [core.UnitId { n: 5 }], place: arrtery.Place { root: "tv", path: "Harbour Lights/S01E05.mkv" }, bytes: 9, added: 12 })? }?
         there.push(core.Entry { path: "Harbour Lights/S01E05.mkv", bytes: 9 })
         assert look_at("tv", 20, there)?.moved == 4
-        assert native.value<str>(sql"SELECT home_path FROM title WHERE id = ${t.n}")? == "Harbour Lights {tvdb-1}"
+        assert native.value<str>(sql"SELECT home_path FROM title WHERE id = ${t.n}")? == "Harbour Lights {tvdb-77}"
     } }
 }
 priv fn home_of(t: core.TitleId) -> str needs { native.Db } fails { native.DbError } { native.value<str>(sql"SELECT coalesce(home_path, '-') FROM title WHERE id = ${t.n}")? }
@@ -554,13 +554,13 @@ test "a show that somebody asked for before another program had any of it lives 
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbLibrary } {
         let t = library()?
         assert home_of(t)? == "-"
-        let there = nights("Harbour Lights {tvdb-1}/Season 1", 1, 8)
+        let there = nights("Harbour Lights {tvdb-77}/Season 1", 1, 8)
         let _ = look_at("tv", 10, there)?
         recognise_all(t, 11)?
-        assert home_of(t)? == "Harbour Lights {tvdb-1}" && core.Library.room(t)?.home.path == "Harbour Lights {tvdb-1}"
+        assert home_of(t)? == "Harbour Lights {tvdb-77}" && core.Library.room(t)?.home.path == "Harbour Lights {tvdb-77}"
         // And when nobody wrote down which folder is its own.
         native.run(sql"UPDATE title SET home_root = NULL, home_path = NULL")?
-        assert core.Library.room(t)?.home.path == "Harbour Lights {tvdb-1}"
+        assert core.Library.room(t)?.home.path == "Harbour Lights {tvdb-77}"
     } }
 }
 test "a folder that is called like the show is its folder, whatever else that may mean and however the seasons in it are called" {
@@ -582,10 +582,10 @@ test "a folder in which nothing of a title is, or less than elsewhere, is not it
         let t = library()?
         // It was chosen for something that never came.
         assert core.Library.room(t)?.home.path == "Harbour Lights (2021)"
-        let theirs = nights("Harbour Lights {tvdb-1}", 1, 1)
+        let theirs = nights("Harbour Lights {tvdb-77}", 1, 1)
         let _ = look_at("tv", 10, theirs)?
         recognise_all(t, 11)?
-        assert home_of(t)? == "Harbour Lights {tvdb-1}"
+        assert home_of(t)? == "Harbour Lights {tvdb-77}"
         // Ours was first, and the other program goes on in its own.
         native.run(sql"UPDATE title SET home_path = 'Harbour Lights (2021)'")?
         native.write { mut tx => put_file(mut tx, core.File { id: core.FileId { n: 0 }, title: t, units: [core.UnitId { n: 9 }], place: arrtery.Place { root: "tv", path: "Harbour Lights (2021)/S01E09.mkv" }, bytes: 9, added: 12 })? }?
@@ -593,11 +593,11 @@ test "a folder in which nothing of a title is, or less than elsewhere, is not it
         theirs.push(ours.clone())
         let _ = look_at("tv", 20, theirs)?
         assert home_of(t)? == "Harbour Lights (2021)"
-        let more = nights("Harbour Lights {tvdb-1}", 1, 5)
+        let more = nights("Harbour Lights {tvdb-77}", 1, 5)
         more.push(ours)
         let _ = look_at("tv", 30, more)?
         recognise_all(t, 31)?
-        assert home_of(t)? == "Harbour Lights {tvdb-1}"
+        assert home_of(t)? == "Harbour Lights {tvdb-77}"
         // Folders that uploads are called by, and those with others in them, are nobody's.
         native.run(sql"DELETE FROM file")?
         native.run(sql"UPDATE title SET home_root = NULL, home_path = NULL")?
@@ -606,7 +606,7 @@ test "a folder in which nothing of a title is, or less than elsewhere, is not it
         loose.push(core.Entry { path: "Harbour.Lights.S01.1080p-GRP/S01E03.mkv", bytes: 703 })
         let _ = look_at("tv", 40, loose)?
         recognise_all(t, 41)?
-        let other = add_title(NewTitle { kind: .Show, lead: "tvmaze", name: "Tin Orchard" }, 1)?
+        let other = add_title(NewTitle { kind: .Show, lead: "tvdb", name: "Tin Orchard" }, 1)?
         native.run(sql"UPDATE file SET title = ${other.n} WHERE path LIKE 'Kids/Tin%'")?
         native.run(sql"UPDATE title SET home_root = NULL, home_path = NULL")?
         assert core.Library.room(t)?.home.path == "Kids/Harbour Lights (2021)"

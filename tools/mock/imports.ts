@@ -289,6 +289,7 @@ export class SetupSource {
         show.units.map((u) => ({
           id: u.season * 1000 + u.episode,
           seriesId: 9,
+          tvdbId: u.ident,
           seasonNumber: u.season,
           episodeNumber: u.episode,
           airDate: u.day,

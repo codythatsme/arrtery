@@ -83,7 +83,7 @@ test "what else would be welcome is wanted, not here, and not on its way" {
     provide { Hashed, digest.C, std.tasks.PoolTasks, native.C } { provide { native.Db.Memory, DbDownloads, DbLibrary } {
         lay_out()?
         let t = add_title(new_show(), 10)?
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Pilot 2020-01-01", "1x2 Glass 2020-01-08", "1x3 Salt 2020-01-15", "0x1 Extra 2020-01-01"])?), false, 1_000)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(["1x1 Pilot 2020-01-01", "1x2 Glass 2020-01-08", "1x3 Salt 2020-01-15", "0x1 Extra 2020-01-01"])?), false, 1_000)?
         assert core.Library.room(t)?.needed.is_empty()
         native.run(sql"INSERT INTO request(title, who, part, answer, at) VALUES (${t.n}, 1, 'all', 'approved', 5)")?
         assert core.Library.room(t)?.needed.map({ u => u.n }) == [1, 2, 3]
@@ -99,7 +99,7 @@ test "what the owner asks for last is what counts" {
         lay_out()?
         let own = core.Choice { resolution: .K4, size: .Small }
         let t = ask_for(new_show(), .All, .Some(own), NOW + 100)?
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Pilot 2020-01-01", "1x2 Glass 2020-01-08", "2x1 Salt 2030-01-15"])?), false, NOW + 100)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(["1x1 Pilot 2020-01-01", "1x2 Glass 2020-01-08", "2x1 Salt 2030-01-15"])?), false, NOW + 100)?
         assert wanted_units(t)? == "111" && title_record(t)? is .Some(f) && f.title.choice == .Some(own)
         assert monitor_title(t, .New, NOW + 200)? && wanted_units(t)? == "001"
         assert monitor_title(t, .Season { season: 1 }, NOW + 300)? && wanted_units(t)? == "111"
@@ -124,14 +124,14 @@ test "asking for one season and part of another leaves earlier seasons alone whe
             "1x1 Pilot 2000-01-01", "1x2 High Water 2000-01-08", "0x1 Special 2001-01-01",
             "22x1 North 2021-01-01", "22x2 South 2021-01-08", "23x1 East 2022-01-01", "23x2 West 2022-01-08",
         ])?
-        let _ = keep_facts(t, "tvmaze", a_show([], episodes), false, NOW)?
+        let _ = keep_facts(t, "tvdb", a_show([], episodes), false, NOW)?
         let _ = put(t, 1, "S01E01.mkv")?
         let _ = put(t, 4, "S22E01.mkv")?
         assert sought_ids()?.is_empty()
         assert monitor_title(t, .Season { season: 22 }, NOW)?
         assert monitor_title(t, .One { unit: core.UnitId { n: 7 } }, NOW)?
         episodes.append_move(a_list(["1x3 Low Water 2000-01-15", "22x3 Storm 2021-01-15", "23x3 Fog 2022-01-15", "24x1 Land 2023-01-01"])?)
-        let _ = keep_facts(t, "tvmaze", a_show([], episodes), false, NOW + 1)?
+        let _ = keep_facts(t, "tvdb", a_show([], episodes), false, NOW + 1)?
         let .Some(f) = title_record(t)? else { return assert false }
         let needed = core.needed(f.title, f.units, f.around, NOW + 1)
         assert f.units.filter({ e => needed.contains(e.id) }).map({ e => e.label() }) == ["S22E02", "S22E03", "S23E02"]

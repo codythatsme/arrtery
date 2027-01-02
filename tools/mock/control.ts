@@ -142,7 +142,7 @@ export function overview(mock, method, rest, ask) {
         password: JELLYFIN_PASSWORD,
       },
       tmdb: { address: b + '/at/api.themoviedb.org', key: TMDB_KEY },
-      tvmaze: { address: b + '/at/api.tvmaze.com' },
+      tvdb: { address: b + '/at/tvdb.arrtery.app' },
       opensubtitles: {
         address: b + '/at/api.opensubtitles.com',
         key: opensubtitles.KEY,
@@ -902,7 +902,7 @@ export function liven(mock, films, tv) {
   if (!isDir(films) && !isDir(tv)) {
     messy.lay(mock, films, tv)
   }
-  Object.assign(mock.far, { tmdb: 0.2, tvmaze: 0.2 })
+  Object.assign(mock.far, { tmdb: 0.2, tvdb: 0.2 })
   for (const lib of [mock.plex.library, mock.jellyfin.library]) {
     lib.set_section('film', films)
     lib.set_section('show', tv)

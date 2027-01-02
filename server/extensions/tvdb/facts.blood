@@ -1,0 +1,98 @@
+namespace tvdb
+
+@derive(std.Json) pub struct Hit {
+    @std.Json(rename: "tvdb_id") priv value: str
+    priv name: str
+    priv year: Option<str>
+    priv country: Option<str>
+    priv overview: Option<str>
+    @std.Json(rename: "image_url") priv image: Option<str>
+    @std.Json(rename: "remote_ids") priv remote: Option<Vec<Remote>>
+}
+@derive(std.Json) pub struct Show {
+    priv id: u64
+    priv name: str
+    @std.Json(rename: "originalCountry") priv country: Option<str>
+    @std.Json(rename: "originalLanguage") priv language: Option<str>
+    @std.Json(rename: "firstAired") priv first: Option<str>
+    @std.Json(rename: "remoteIds") priv remote: Option<Vec<Remote>>
+    priv aliases: Option<Vec<Named>>
+    priv translations: Option<Translations>
+    priv image: Option<str>
+    priv overview: Option<str>
+    priv genres: Option<Vec<Named>>
+    priv status: Option<Named>
+    @std.Json(rename: "averageRuntime") priv runtime: Option<u32>
+}
+@derive(std.Json) priv struct Remote { priv id: str, @std.Json(rename: "sourceName") priv source: Option<str> }
+@derive(std.Json) priv struct Named { priv name: Option<str> }
+@derive(std.Json) priv struct Translations { @std.Json(rename: "nameTranslations") priv names: Option<Vec<Named>> }
+@derive(std.Json) pub struct Episode {
+    priv id: u64
+    @std.Json(rename: "seriesId") priv show: u64
+    @std.Json(rename: "seasonNumber") priv season: u32
+    priv number: u32
+    @std.Json(rename: "absoluteNumber") priv absolute: Option<u32>
+    priv aired: Option<str>
+    priv name: Option<str>
+    priv runtime: Option<u32>
+}
+
+priv fn series(id: u64, title: str, year: str, remote: Option<Vec<Remote>>) -> arrtery.Name {
+    let ids: Vec<arrtery.Pair> = [arrtery.Pair { key: "tvdb", value: "$id" }]
+    for r in remote ?? [] {
+        let source = std.text.lower(r.source ?? "")
+        let key = match source {
+            "imdb" | "imdb.com" => "imdb"
+            "themoviedb.com" | "themoviedb.com - tv" | "tmdb" => "tmdb"
+            _ => continue
+        }
+        if key == "tmdb" && (std.num.parse_u64(r.id) ?? 0) == 0 { continue }
+        if key == "imdb" && !r.id.starts_with("tt") { continue }
+        if !ids.any({ p => p.key == key }) { ids.push(arrtery.Pair { key, value: r.id.clone() }) }
+    }
+    let n = std.num.parse_u64(arrtery.cut(year, 0, 4)) ?? 0
+    arrtery.Name { kind: .Show, title: title.trim(), year: if n > 0 { .Some(n.to_u32()) } else { .None }, ids }
+}
+priv fn poster(image: Option<str>) -> str {
+    let url = image ?? ""
+    if url.starts_with("https://artworks.thetvdb.com/") { url.clone() } else { "" }
+}
+pub fn Hit.id(h: Hit) -> u64 { std.num.parse_u64(h.value) ?? 0 }
+pub fn Hit.found(h: Hit) -> arrtery.Found {
+    arrtery.Found {
+        name: series(h.id(), h.name, h.year ?? "", h.remote)
+        about: (h.overview ?? "").trim(), poster: poster(h.image), country: country_of(h.country ?? "")
+    }
+}
+
+pub fn Show.identity(s: Show) -> arrtery.Name { series(s.id, s.name, s.first ?? "", s.remote) }
+
+pub fn Show.facts(s: Show, all: Vec<Episode>) -> arrtery.Facts {
+    let aliases: Vec<arrtery.Alias> = []
+    let names = s.aliases ?? []
+    if s.translations is .Some(t) { names.append_cloned(t.names ?? []) }
+    for a in names {
+        let title = (a.name ?? "").trim()
+        if title.is_empty() || std.text.eq_fold(title, s.name) || aliases.any({ x => std.text.eq_fold(x.title, title) }) { continue }
+        aliases.push(arrtery.Alias { title })
+    }
+    let episodes: Vec<arrtery.Episode> = []
+    for e in all {
+        let title = (e.name ?? "").trim()
+        episodes.push(arrtery.Episode {
+            season: e.season, episode: e.number, absolute: if e.absolute == .Some(0) { .None } else { e.absolute },
+            title: if title is "TBA" | "TBD" { "" } else { title },
+            airs: arrtery.day_of(e.aired ?? ""), minutes: e.runtime ?? 0,
+            ids: [arrtery.Pair { key: "tvdb", value: "${e.id}" }],
+        })
+    }
+    arrtery.Facts {
+        name: s.identity(), about: (s.overview ?? "").trim(),
+        country: country_of(s.country ?? ""), aliases, poster: poster(s.image),
+        language: arrtery.language(s.language ?? ""), minutes: s.runtime ?? 0,
+        ended: s.status is .Some(status) && status.name == .Some("Ended"),
+        drawn: (s.genres ?? []).any({ g => (g.name ?? "") is "Animation" | "Anime" }),
+        episodes,
+    }
+}

@@ -1,4 +1,4 @@
-/// The mock TMDB, TVmaze and OpenSubtitles: what is odd about them, and what their documentation says and nobody
+/// The mock TMDB, TheTVDB and OpenSubtitles: what is odd about them, and what their documentation says and nobody
 /// expects. That arrtery understands them is tested beside each extension.
 namespace tests
 
@@ -43,12 +43,12 @@ test "searching at TMDB" { provide { TestEnv.Set } {
     assert tmdb_films("D\u{e9}j\u{e0} Lune").num("total_results") == 1
     assert tmdb_films("De\u{301}ja\u{300} Lune").num("total_results") == 0
 
-    // A show by the name that it has abroad, which TVmaze does not know.
+    // A show by the name that it has abroad, which TheTVDB does not know.
     let lake = tmdb("/search/tv", "query=The%20Northern%20Lake").at("results")
     assert listed(lake.rows("", "name | origin_country/0")) == listed(["The Northern Lake | NO"])
     assert lake.text("0/first_air_date").starts_with("1996")
     assert tmdb("/tv/${lake.num("0/id")}", "append_to_response=external_ids").num("external_ids/tvdb_id") == mock("titles/nordmere").num("tvdb")
-    assert maze("/search/shows?q=The+Northern+Lake").len("") == 0
+    assert tvdb("/search?type=series&query=The+Northern+Lake").len("") == 0
 } }
 
 test "a film and a show at TMDB with all that is asked for along with them" { provide { TestEnv.Set } {
@@ -94,88 +94,36 @@ priv fn named_oddly(j: Json, name: str) -> Json needs { Effects } {
     j.all("").get_cloned(at) ?? .Null
 }
 
-// ---- TVmaze
+// ---- TheTVDB
 
-priv fn maze(path: str, status: u64 = 200) -> Json needs { Effects } {
-    let a = visit("/at/api.tvmaze.com$path")
-    if a.status != status { wrong("TVmaze answers $path with ${a.shortly()}, not with $status") }
-    a.json()
+priv fn tvdb(path: str, status: u64 = 200) -> Json needs { Effects } {
+    let a = visit("/at/tvdb.arrtery.app/v4$path")
+    if a.status != status { wrong("TheTVDB answers $path with ${a.shortly()}, expected $status") }
+    if status == 200 { a.json().at("data") } else { a.json() }
 }
 
-test "searching at TVmaze is as particular as it is" { provide { TestEnv.Set } {
+test "TheTVDB searches return summaries with TVDB and external IDs" { provide { TestEnv.Set } {
     start_stopped_mock()
-    let typo = maze("/search/shows?q=tidewatr+ofice")
-    assert typo.text("0/show/name") == "The Tidewater Office"
-    assert typo.float("0/score") < 1.0
-    // What the real one answered on 26 December 2026, with other names. Its page only says that it forgives typos.
-    for (query, found) in [
-        ("the glass parish", "The Glass Parish 2008, The Glass Parish 2021")
-        ("K.T. Moss", "K.T. Moss 2018"), ("KT Moss", "K.T. Moss 2018"), ("K T Moss", "")
-        ("Aunt Ida's Guild of L.A.M.P.S", "Aunt Ida's Guild of L.A.M.P.S. 2013"), ("Aunt Ida's Guild of LAMPS", "Aunt Ida's Guild of L.A.M.P.S. 2013"), ("Aunt Ida's Guild of L A M P S", "")
-        ("Regatta 9 Race to the Pier", "Regatta 9: Race to the Pier 2019"), ("Regatta 9: Race to the Pier", "Regatta 9: Race to the Pier 2019"), ("Regatta 9 - Race to the Pier", "")
-        ("Umbrella Slayer Kasa no Yaiba", ""), ("Umbrella Slayer: Kasa no Yaiba", ""), ("Umbrella Slayer", "Umbrella Slayer 2019")
-        ("Lamp Street US", ""), ("Lamp Street", "Lamp Street 2012, Lamp Street 2019")
-        ("KWB Ruthless Gardeners", ""), ("Ruthless Gardeners", "Ruthless Gardeners 2020")
-        // The other names count as well, and a longer one is found by its beginning.
-        ("The Clock House", "La Casa del Reloj 2020")
-    ] {
-        let all = maze("/search/shows?q=${in_url(query)}").rows("", "show/name | show/premiered").map({ r => r.replace(" | ", " ")[0..r.len() - 8].clone() })
-        all.sort()
-        if std.text.join(all, ", ") != found { wrong("TVmaze finds ${std.text.join(all, ", ")} for $query, and should find ${if found == "" { "nothing" } else { found }}") }
+    let hit = tvdb("/search?type=series&query=tidewatr+ofice").at("0")
+    assert hit.show("name | tvdb_id | country") == "The Tidewater Office | 8900001 | usa"
+    assert !hit.has("episodes")
+    for id in ["tt99500001", "9500001"] {
+        assert tvdb("/search/remoteid/$id").num("0/series/id") == 8900001
     }
-    let attics = maze("/search/shows?q=The+Attic").rows("", "show/name")
-    attics.sort()
-    assert listed(attics) == listed(["The Attic", "The Attic of Fernside House", "The Attic of Marsh Manor"])
-    assert maze("/search/shows?q=Riksby").at("0/show").show("name | premiered").starts_with("Riksby | 1994")
+    assert tvdb("/search?type=series&query=the+glass+parish").len("") == 2
+    assert tvdb("/search?type=series&query=The+Clock+House").text("0/name") == "La Casa del Reloj"
+    let _ = tvdb("/series/1/extended", 404)
 } }
 
-test "a show at TVmaze, and what may be missing of it" { provide { TestEnv.Set } {
+test "official TVDB order includes specials, absolute numbers and unknown dates" { provide { TestEnv.Set } {
     start_stopped_mock()
-    // By the number of somebody else it is somewhere else, and that is here too.
-    let moved = visit("/at/api.tvmaze.com/lookup/shows?thetvdb=8900001")
-    assert moved.status == 301
-    assert moved.header("Location") == "${mock_address()}/at/api.tvmaze.com/shows/900001"
-    assert visit("/at/api.tvmaze.com/lookup/shows?thetvdb=1").shortly() == "404 null"
-    assert maze("/shows/1", 404).text("name") == "Not Found"
-
-    let office = maze("/shows/900001?embed[]=episodes&embed[]=akas")
-    assert office.show("status | network/country/timezone | webChannel | externals/thetvdb") == "Running | America/New_York | null | 8900001"
-    let next = last_of(office.text("_links/nextepisode/href").split("/"))
-    // Its hour is that of where it is shown, and its stamp is not.
-    assert office.at("_embedded/episodes/[id=$next]").show("season | number | airdate | airtime | airstamp") == "3 | 4 | 2026-12-24 | 13:15 | 2026-12-24T18:15:00+00:00"
-    // Of one that nobody knows anything of there is a name all the same.
-    assert office.at("_embedded/episodes/-1").show("name | airdate | airstamp") == "TBA |  | null"
-
-    let more = maze("/shows/900001?embed[]=cast&embed[]=nextepisode&embed[]=previousepisode").at("_embedded")
-    assert more.show("nextepisode/number | previousepisode/number") == "4 | 3"
-    assert more.len("cast") > 0
-    // A show with nothing to come has no such thing, not even an empty one beside the last.
-    assert !maze("/shows/900002?embed=nextepisode").has("_embedded")
-    assert listed(maze("/shows/900002?embed[]=nextepisode&embed[]=previousepisode").names("_embedded")) == listed(["previousepisode"])
-    // One that the mock server does not have is remembered as a gap.
-    let _ = maze("/shows/900001?embed=crew", 404)
-    assert listed(mock("requests?unknown=1&service=tvmaze").rows("", "path")) == listed(["/shows/900001"])
-} }
-
-test "episodes at TVmaze without an hour, without a number, and by the day" { provide { TestEnv.Set } {
-    start_stopped_mock()
-    let landed = maze("/shows/900010/episodes").those("", "season=2")
-    assert landed.len() > 1
-    for e in landed { if e.show("airdate | airtime | airstamp") != "2026-12-21 |  | 2026-12-21T12:00:00+00:00" { wrong("a season that landed all at once has the episode ${e.encode()}") } }
-    assert maze("/shows/900010").is_null("network")
-
-    assert maze("/shows/900011/episodes").len("") == 8
-    let specials = maze("/shows/900011/episodes?specials=1").all("").filter({ e => e.text("number") == "null" })
-    assert listed(specials.map({ e => e.show("season | type") })) == listed(["1 | significant_special", "1 | significant_special"])
-
-    // A daily show counts its seasons by the year.
-    assert maze("/shows/900003/episodesbydate?date=2026-12-23").at("0").show("season | airtime") == "2026 | 23:35"
-    assert listed(maze("/shows/900003/seasons").rows("", "number")) == listed(["2026", "2027"])
-    let _ = maze("/shows/900003/episodesbydate?date=2026-12-26", 404)       // a Saturday
-
-    // Where a name belongs is not always said.
-    assert listed(maze("/shows/900004/akas").all("").map({ a => "${a.text("name")} ${if a.is_null("country") { "nowhere" } else { a.text("country/code") }}" })) == listed(["紙の彗星 nowhere", "Kami no Suisei JP", "Paper Comets: Second Fold US"])
-    assert maze("/shows/900001/akas").whole() == json("[]").whole()
+    let office = tvdb("/series/8900001/episodes/official/eng?page=0")
+    assert office.those("episodes", "seasonNumber=3")[3].show("number | aired") == "4 | 2026-12-24"
+    assert office.text("episodes/-1/name") == "TBA" && !office.has("episodes/-1/aired")
+    let bees = tvdb("/series/8900011/episodes/official/eng?page=0")
+    assert bees.those("episodes", "seasonNumber=0").map({ e => e.num("number") }) == [1, 2]
+    let comets = tvdb("/series/8900004/episodes/official/eng?page=0")
+    assert comets.show("episodes/12/seasonNumber | episodes/12/number | episodes/12/absoluteNumber") == "2 | 1 | 13"
 } }
 
 // ---- OpenSubtitles
@@ -308,9 +256,9 @@ test "a film is found by its checksum, and nobody has to wait while OpenSubtitle
     say(line, request(mock_port(), question), end)
     rest(100)
     let began = tick()
-    let _ = maze("/shows/900001")
+    let _ = tvdb("/series/8900001/episodes/official/eng?page=0")
     let took = tick() - began
-    if took > 5000 { wrong("TVmaze took $took ms to answer while OpenSubtitles was looking") }
+    if took > 5000 { wrong("TheTVDB took $took ms to answer while OpenSubtitles was looking") }
     if TestEnv.take(line, 1) is .Some(come) { if come.len() > 0 { wrong("OpenSubtitles had answered already, so this proves nothing") } } else { wrong("OpenSubtitles hung up") }
     let found = hear_answer(line, question, end).json()
     TestEnv.hang_up(line)

@@ -88,7 +88,6 @@ pub fn NameMatcher.lay_out(l: NameMatcher, all: Vec<FolderVideo>, listed: bool, 
         out[x] = .Ask { said: r.why(clues, s, []), likely: [], could_be: out[x].units() }
     }
     if one is .None { for i in 0..all.len() { if all[i].apart && !mine[i].is_empty() && mine[i].all({ s => clues[s].how == .Open || clues[s].name.is_none() }) { out[i] = r.match_first_season(mine[i], clues) } } }
-    apply_imported_episodes(all, listed, mut out)
     // Two that would be the same one: at most one of them is, and whoever says yes to both is wrong for certain.
     let guessed: std.BTreeMap<str, u64> = std.BTreeMap.new()
     for x in out { if x is .Ask { likely, .. } && !likely.is_empty() {
@@ -98,12 +97,13 @@ pub fn NameMatcher.lay_out(l: NameMatcher, all: Vec<FolderVideo>, listed: bool, 
     for i in 0..out.len() { if out[i] is .Ask { said, likely, could_be } && (guessed.get_cloned(std.text.join(likely.map({ u => "${u.n}" }), " ")) ?? 0) > 1 { out[i] = .Ask { said: said.clone(), likely: [], could_be: could_be.clone() } } }
     for i in 0..all.len() { if out[i] is .Unlisted && is_elsewhere(all[i].path, l.volume.title) { out[i] = .Ask { said: "Named after another title", likely: [], could_be: [] } } }
     for i in 0..all.len() { if all[i].heard != "" && !(out[i] is .Is) && r.heard_of(all[i], out) is .Some(u) { out[i] = .Is { units: [u], by_name: true } } }
+    apply_imported_episodes(all, listed, mut out)
     out
 }
 /// A source can count one double-length video as a single episode. Keep the local
 /// split if it covers the assignment and no other imported file owns the extra part.
 priv fn apply_imported_episodes(all: Vec<FolderVideo>, listed: bool, mut out: Vec<EpisodeMatch>) {
-    if !all.any({ v => v.imported is .Some(ids) && !ids.is_empty() }) { return }
+    if !all.any({ v => v.imported.is_some() }) { return }
     let assigned: Set<u64> = Set.new()
     let placed: Set<u64> = Set.new()
     let repeated: Set<u64> = Set.new()
@@ -125,12 +125,12 @@ priv fn apply_imported_episodes(all: Vec<FolderVideo>, listed: bool, mut out: Ve
         if source.len() == 1 && reordered.contains(source[0].n) { continue }
         let local = out[i].units()
         let overlap = local.any({ u => !source.contains(u) && assigned.contains(u.n) })
-        if !overlap && source.all({ u => local.contains(u) }) { continue }
+        if !source.is_empty() && !overlap && source.all({ u => local.contains(u) }) { continue }
         if !source.is_empty() { out[i] = .Is { units: source.clone(), by_name: false } }
-        // A separately imported extra (e.g. a recap) can't take a regular episode
-        // already accounted for by another file just because its number fits.
+        // Until every imported episode is identified, a matching filename or
+        // media server title cannot establish which subtitles belong here.
         else if listed { out[i] = .Unlisted }
-        else { out[i] = .Ask { said: "Another imported file covers this episode", likely: [], could_be: local } }
+        else { out[i] = .Ask { said: "Waiting for the imported episodes to be identified", likely: [], could_be: local } }
     }
 }
 /// Some files are numbered in a different order. Trust their names only where

@@ -241,7 +241,7 @@ test "catalogues are there from the start" { provide { TestEnv.Set } {
     let there = get("/api/connections")
     assert there.len("connections") == 2
     let tmdb = there.num("connections/[part=tmdb]/id")
-    assert there.text("connections/[part=tmdb]/role") == "catalogue" && there.text("connections/[part=tvmaze]/role") == "catalogue"
+    assert there.text("connections/[part=tmdb]/role") == "catalogue" && there.text("connections/[part=tvdb]/role") == "catalogue"
     let _ = expect_refusal(409, "POST", "/api/connections", "{part: tmdb, settings: {key: ${quoted(key_of("tmdb").text("key"))}}}")
     let got = put("/api/connections/$tmdb", "{part: tmdb, settings: {key: ${quoted(key_of("tmdb").text("key"))}}}")
     assert got.at("settings") == json("{key: {set: true}}")
@@ -438,7 +438,7 @@ priv fn times_asked(service: str) -> u64 needs { Effects } { asked(service, "").
 
 test "somebody who wants quiet for days is not waited for" { provide { TestEnv.Set } {
     nothing_connected()
-    for (part, settings) in [("tvmaze", "{}"), ("tmdb", "{key: ${quoted(key_of("tmdb").text("key"))}}")] {
+    for (part, settings) in [("tvdb", "{}"), ("tmdb", "{key: ${quoted(key_of("tmdb").text("key"))}}")] {
         trouble(part, "how: busy, seconds: 999999")
         let began = tick()
         let t = try_out(json("{part: $part, settings: $settings}"))
@@ -446,7 +446,7 @@ test "somebody who wants quiet for days is not waited for" { provide { TestEnv.S
         assert tick() - began < 22_000
     }
     let began = tick()
-    let _ = expect_refusal(503, "GET", "/api/find/show/tvmaze:1", "")
+    let _ = expect_refusal(503, "GET", "/api/find/show/tvdb:1", "")
     assert tick() - began < 22_000
 } }
 

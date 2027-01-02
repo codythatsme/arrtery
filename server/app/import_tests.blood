@@ -51,11 +51,12 @@ test "import recognizes Sonarr's web pair and raw Blu-ray source and keeps unsup
 
 test "import keeps verified scene numbers and file links relative to the chosen root" {
     let show = r#"{"id":9,"title":"Tin Orchard","path":"/shows/Tin Orchard","rootFolderPath":"/shows","tvdbId":77,"useSceneNumbering":true}"#
-    let episode = r#"{"seriesId":9,"seasonNumber":3,"episodeNumber":1,"sceneSeasonNumber":5,"sceneEpisodeNumber":2,"title":"The Road","airDate":"2024-02-10","episodeFileId":81,"episodeFile":{"id":81,"seriesId":9,"relativePath":"Season 3/One.mkv","path":"/shows/Tin Orchard/Season 3/One.mkv","size":312}}"#
+    let episode = r#"{"seriesId":9,"tvdbId":412,"seasonNumber":3,"episodeNumber":1,"sceneSeasonNumber":5,"sceneEpisodeNumber":2,"title":"The Road","airDate":"2024-02-10","episodeFileId":81,"episodeFile":{"id":81,"seriesId":9,"relativePath":"Season 3/One.mkv","path":"/shows/Tin Orchard/Season 3/One.mkv","size":312}}"#
     let a = Imported { preview: ImportPreview { roots: ["/shows"] } }
     let v = std.json.decode<std.json.Value>(show)?
     a.add_title(v, [std.json.decode<std.json.Value>(episode)?], [], .Show, 0, "", Map.new())?
     let .Some(s) = a.shows[0].selection else { return assert false }
+    assert a.shows[0].name.lead == "tvdb" && s.episodes[0].tvdb_id == 412
     assert s.videos == [store.ImportedVideo { id: 81, path: "Tin Orchard/Season 3/One.mkv", bytes: 312 }]
     assert s.episodes[0].scene == .Some(store.SceneNumber { season: 5, episode: 2 }) && s.episodes[0].name == "The Road"
     assert !std.json.encode(a.preview).contains("One.mkv")

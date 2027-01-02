@@ -15,36 +15,26 @@ priv fn numbers_of(t: core.TitleId) -> str needs { native.Db } fails { native.Db
     std.text.join(f.units.map({ u => "${u.label()} ${u.name}" }), ", ")
 }
 
-test "a show goes by the list that its videos go by, with all that is in it, and back" {
+test "an alternate file order cannot add episodes or seasons to the official listing" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
         let t = add_title(new_show(), 10)?
-        let theirs = SecondListing { catalogue: "tmdb", facts: .Some(a_show(["tmdb 9"], a_list(evenings(true, 1))?)) }
-        let _ = keep_facts_with(t, "tvmaze", a_show([], a_list(evenings(false, 1))?), false, .Some(theirs.clone()), 1_800_000_000)?
-        assert numbers_of(t)? == "S01E01 Episode 1, S01E02 Episode 2, S01E03 Episode 3, S01E04 Episode 4, S01E05 Episode 5, S01E06 Episode 6"
+        let more = evenings(true, 1)
+        more.push("9x1 The Best of Last Year 2024-06-02 #590")
+        more.push("10x1 Highlights 2024-06-03 #591")
+        let theirs = told_by(a_show(["tmdb 9"], a_list(more)?))
+        let _ = keep_facts_with(t, "tvdb", a_show([], a_list(evenings(false, 1))?), false, .Some(theirs.clone()), 1_800_000_000)?
         let l = lists_of(t)?
-        assert l.goes_by == "" && l.name == "tmdb" && l.first.len() == 6 && l.second.len() == 7
+        assert l.goes_by == "" && l.name == "tmdb" && l.first.len() == 6 && l.second.len() == 6
+        let was = (title_record(t)? ?? { return assert false }).units.map({ u => u.id })
         go_by(t, "tmdb")?
-        // The look back is an episode like any other, and the one behind it is not called "Episode 6" any more.
-        assert numbers_of(t)? == "S01E01 Episode 1, S01E02 Episode 2, S01E03 Episode 3, S01E04 Episode 4, S01E05 Episode 5, S01E06 Second Helpings 1, S01E07 Episode 7"
-        let .Some(f) = title_record(t)? else { return }
-        assert f.title.goes_by == "tmdb" && f.units.all({ u => u.listed.is_some() && !u.unlisted }) && f.units[5].day == "2025-06-06"
-        assert f.units[6].number(.Other { name: "tvmaze" }) is .Some(n) && n.episode == 6
-        // Asked again they say the same, and nothing is new. A week later both have more.
-        let was = f.units.map({ u => u.id })
         keep_second(t, theirs, 1_800_000_100)?
-        assert title_record(t)? is .Some(g) && g.units.map({ u => u.id }) == was
-        let more = SecondListing { catalogue: "tmdb", facts: .Some(a_show(["tmdb 9"], a_list(evenings(true, 2))?)) }
-        let _ = keep_facts_with(t, "tvmaze", a_show([], a_list(evenings(false, 2))?), false, .Some(more), 1_800_000_200)?
-        let .Some(g) = title_record(t)? else { return }
-        assert g.units.len() == 14 && g.units[12].name == "Second Helpings 2" && g.units[13].label() == "S01E14" && g.units.slice(0, 7).all({ u => was.contains(u.id) })
-        // And back: what only the other one has goes, unless somebody has it.
-        let _ = put(t, g.units[5].id.n, "Harbour Lights/Harbour Lights - S01E06 - Second Helpings #1.mkv")?
-        go_by(t, "")?
-        let .Some(h) = title_record(t)? else { return }
-        assert h.units.count({ u => !u.unlisted }) == 12 && h.units.count({ u => u.unlisted }) == 1
-        go_by(t, "tmdb")?
-        assert forget_catalogue("tmdb")?.is_empty() && title_record(t)? is .Some(i) && i.title.goes_by == "" && i.units.count({ u => !u.unlisted }) == 12
+        let .Some(f) = title_record(t)? else { return assert false }
+        assert f.units.map({ u => u.id }) == was && f.units.all({ u => u.season() == .Some(1) })
+        assert f.units[5].number(.Other { name: "tvdb" }) is .Some(n) && n.episode == 6
+        assert f.units[5].label() == "S01E07"
+        assert forget_catalogue("tmdb")?.is_empty()
+        assert numbers_of(t)?.ends_with("S01E06 Episode 6")
     } }
 }
 test "what is not here is called by the numbers of what is" {
@@ -54,7 +44,7 @@ test "what is not here is called by the numbers of what is" {
         let list: Vec<str> = []
         for e in 1..=4 { list.push("20x$e Night$e 2026-01-0$e #$e") }
         list.push("21x1 Night5 2027-01-01 #5")
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(list)?), false, 1_000)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(list)?), false, 1_000)?
         native.write { mut tx => tx.run(sql"INSERT INTO request(title, who, part, season, answer, at) VALUES (${t.n}, 1, 'season', 20, 'approved', 5)")? }?
         for e in 1..=3 {
             let path = "Harbour Lights/Harbour Lights - S21E0$e.mkv"
@@ -80,21 +70,19 @@ test "what somebody watched follows the video that they watched" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
         let t = add_title(new_show(), 10)?
-        let theirs = SecondListing { catalogue: "tmdb", facts: .Some(a_show(["tmdb 9"], a_list(evenings(true, 1))?)) }
-        let _ = keep_facts_with(t, "tvmaze", a_show([], a_list(evenings(false, 1))?), false, .Some(theirs), 1_800_000_000)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(evenings(true, 1))?), false, 1_800_000_000)?
         let server = linked("plex")?
-        // The media server calls a video by its number. The seventh here is the sixth of our list, and until now nothing had it.
-        let sixth = (title_record(t)? ?? { return }).units[5].id
+        // The file was initially linked one episode too early. Plex knows it by its filename.
+        let fifth = (title_record(t)? ?? { return }).units[4].id
         let path = "Harbour Lights/Harbour Lights - S01E06 - Second Helpings #1.mkv"
-        let _ = put(t, sixth.n, path)?
-        let play = core.Play { unit: .Some(sixth), on: false, ..a_play(server, "4", a_showing("Harbour Lights", ["tvmaze 77"], .Some(1), .Some(6)), 1_000) }
+        let _ = put(t, fifth.n, path)?
+        let play = core.Play { unit: .Some(fifth), on: false, ..a_play(server, "4", a_showing("Harbour Lights", ["tvdb 77"], .Some(1), .Some(6)), 1_000) }
         let _ = keep_plays([play])?
-        go_by(t, "tmdb")?
         let .Some(f) = title_record(t)? else { return }
         let done = keep_laying(t, EpisodeAssignment { was: f.around.files.clone(), placed: [Placed { path: path.clone(), units: [f.units[5].id] }] }, 20)?
         assert done.moved == [path]
         let back = plays_since(server, 0)?
-        assert f.units[5].name == "Second Helpings 1" && back[0].unit == .Some(f.units[5].id) && back[0].unit != .Some(sixth)
+        assert f.units[5].name == "Second Helpings 1" && back[0].unit == .Some(f.units[5].id) && back[0].unit != .Some(fifth)
     } }
 }
 test "an episode that the second list knows first is there once, whatever the two call it" {
@@ -103,17 +91,17 @@ test "an episode that the second list knows first is there once, whatever the tw
         let t = add_title(new_show(), 10)?
         let (ours, theirs) = (evenings(false, 1), evenings(true, 1))
         theirs.push("1x8 June 9, 2025 2025-06-09 #508")
-        let _ = keep_facts_with(t, "tvmaze", a_show([], a_list(ours)?), false, .Some(SecondListing { catalogue: "tmdb", facts: .Some(a_show(["tmdb 9"], a_list(theirs)?)) }), 1_800_000_000)?
+        let _ = keep_facts_with(t, "tvdb", a_show([], a_list(ours)?), false, .Some(SecondListing { catalogue: "tmdb", facts: .Some(a_show(["tmdb 9"], a_list(theirs)?)) }), 1_800_000_000)?
         go_by(t, "tmdb")?
         // Our list ends before it, and may only not know it yet.
-        assert (title_record(t)? ?? { return }).units.len() == 7
+        assert (title_record(t)? ?? { return }).units.len() == 6
         ours.push("1x7 No 812 Quay 2025-06-09 #7")
-        let _ = keep_facts_with(t, "tvmaze", a_show([], a_list(ours)?), false, .Some(SecondListing { catalogue: "tmdb", facts: .Some(a_show(["tmdb 9"], a_list(theirs)?)) }), 1_800_000_100)?
+        let _ = keep_facts_with(t, "tvdb", a_show([], a_list(ours)?), false, .Some(SecondListing { catalogue: "tmdb", facts: .Some(a_show(["tmdb 9"], a_list(theirs)?)) }), 1_800_000_100)?
         let .Some(f) = title_record(t)? else { return }
-        assert f.units.len() == 8 && f.units[7].label() == "S01E08" && f.units[7].name == "No 812 Quay"
+        assert f.units.len() == 7 && f.units[6].label() == "S01E08" && f.units[6].name == "No 812 Quay"
         // One that ours leaves out at first and has later, by another name, is still one.
         ours.push("1x8 The Best of the Week 2025-06-06 #8")
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(ours)?), false, 1_800_000_200)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(ours)?), false, 1_800_000_200)?
         assert (title_record(t)? ?? { return }).units.len() == 8
     } }
 }

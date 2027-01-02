@@ -8,7 +8,7 @@ import { as_json } from './serve.ts'
 // * Films have `title` and `release_date`; shows have `name` and `first_air_date`.
 // * A missing date is "" for films and null for shows. A missing picture is null.
 // * The key is ?api_key= or `Authorization: Bearer`.
-// * It counts some shows differently from TVmaze: Paper Comets is one season of 24, Orbital Janitors has its pilot among
+// * It counts some shows differently from TheTVDB: Paper Comets is one season of 24, Orbital Janitors has its pilot among
 //   the specials, The Winter Timetable has a season more, The Great Marrow Contest goes by the year, and Captain Umbrella
 //   has two long seasons, and an episode group that counts from the very first.
 // * It finds nothing by a name that is spelled with its accents apart, as an old disk does. (Seen on 26 December 2026.)

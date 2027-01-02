@@ -153,6 +153,7 @@ priv fn keep_episodes(mut tx: native.Tx, id: u64, catalogue: str, f: arrtery.Fac
         for p in e.ids { tx.run(sql"INSERT OR IGNORE INTO unit_ident(title, catalogue, key, value, unit) VALUES ($id, $catalogue, ${p.key}, ${p.value}, $unit)")? }
     }
     for x in dropped { tx.run(sql"INSERT OR IGNORE INTO number(title, catalogue, by, season, episode, unit) VALUES ($id, $catalogue, 'aired', ${x.1.0}, ${x.1.1}, ${x.0})")? }
+    if lead && !f.episodes.is_empty() { let _ = drop_unlisted(mut tx, id)? }
     // Another list may say something else about what is here, and may have what none had.
     if lead && list_as_told(mut tx, id, catalogue)? != told { let _ = tx.run(sql"UPDATE title SET laid = 0 WHERE id = $id")? }
 }
@@ -169,12 +170,10 @@ priv fn counted_units(mut tx: native.Tx, id: u64, catalogue: str) -> Vec<core.Co
         at.insert(u, out.len())
         out.push(core.Counted { unit: core.UnitId { n: u } })
     }
-    // What only another list has is found by its name and its day. Its number here is that of something else in this one.
-    let elsewhere = tx.column<u64>(sql"SELECT DISTINCT c.unit FROM second_number c JOIN unit_facts f ON f.unit = c.unit AND f.catalogue = c.catalogue WHERE c.title = $id")?
     // Another catalogue's count first, and the disk's only where there is none.
     for r in tx.rows<CountedRow>(sql"SELECT unit, catalogue, season, episode FROM number WHERE title = $id AND by = 'aired' ORDER BY catalogue = '', catalogue")? {
         let i = at.get_cloned(r.unit) ?? continue
-        if r.catalogue == catalogue { out[i].mine = .Some((r.season, r.episode)) } else if out[i].other is .None && !elsewhere.contains(r.unit) { out[i].other = .Some((r.season, r.episode)) }
+        if r.catalogue == catalogue { out[i].mine = .Some((r.season, r.episode)) } else if out[i].other is .None { out[i].other = .Some((r.season, r.episode)) }
     }
     for r in tx.rows<UnitIdentRow>(sql"SELECT unit, key, value FROM unit_ident WHERE title = $id AND catalogue = $catalogue")? {
         let i = at.get_cloned(r.unit) ?? continue

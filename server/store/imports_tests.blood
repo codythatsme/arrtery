@@ -62,8 +62,8 @@ test "a Plex approval limited to a season respects the rest of the import" {
         let s = Selection { since: NOW, follow: false, future: false, missing: false, known: [1, 2], seasons: [], episodes: [] }
         let row = ImportTitle { source_id: 4, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
         assert import_setup([row], [], [], NOW)? == .Some([])
-        let show = a_show(["tvmaze 77"], a_list(["1x1 Pilot 2017-01-04 #11", "2x1 Low Water 2018-01-11 #12"])?)
-        let _ = keep_facts(t, "tvmaze", show, false, NOW)?
+        let show = a_show(["tvdb 77"], a_list(["1x1 Pilot 2017-01-04 #11", "2x1 Low Water 2018-01-11 #12"])?)
+        let _ = keep_facts(t, "tvdb", show, false, NOW)?
         let list = linked("plex.watchlist")?
         let item = arrtery.WatchlistItem { key: "n 2", who: somebody("n", "Noor"), name: show.name.clone() }
         assert heed(list, "plex.watchlist", [item], TV, NOW + 30)?.asked == 1
@@ -88,9 +88,9 @@ test "import tracking keeps earlier seasons and exceptions off after catalogue c
         assert import_setup([row.clone()], [], [], NOW, [])? == .Some([])
         assert import_setup([row.clone()], [], [], NOW, [])? == .Some([ImportConflict { app: "sonarr", kind: "title", reason: "local_changes", source_id: .Some(83), local_id: .Some(t.n) }])
         let episodes = a_list(["1x1 Old 2001-01-01", "1x2 Updated 2024-01-01", "22x1 Gap 2022-01-01", "22x2 Skip 2024-01-02", "22x3 Match 2024-01-03", "22x4 Have 2024-01-04", "22x5 Mismatch 2024-01-06"])?
-        let _ = keep_facts(t, "tvmaze", a_show([], episodes), false, NOW)?
+        let _ = keep_facts(t, "tvdb", a_show([], episodes), false, NOW)?
         episodes.append_move(a_list(["0x1 Extra 2024-02-01", "22x6 Late 2021-01-01", "23x1 New 2024-02-02"])?)
-        let _ = keep_facts(t, "tvmaze", a_show([], episodes), false, NOW + 1)?
+        let _ = keep_facts(t, "tvdb", a_show([], episodes), false, NOW + 1)?
         let .Some(f) = title_record(t)? else { return assert false }
         assert f.title.selected && f.title.allowed == ["720p"]
         let needed = core.needed(f.title, f.units, f.around, 1_750_000_000)
@@ -110,14 +110,14 @@ test "import tracking survives a reschedule and waits for a date without accepti
         ] }
         let row = ImportTitle { source_id: 3, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
         assert import_setup([row], [], [], NOW, [])? == .Some([])
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 First Light 2024-01-04 #11", "1x2 Heavy Rain #12"])?), false, NOW)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(["1x1 First Light 2024-01-04 #11", "1x2 Heavy Rain #12"])?), false, NOW)?
         let .Some(first) = title_record(t)? else { return assert false }
         assert first.around.requests.len() == 1
         let waiting = import_tracking(first)?
         assert waiting.following && waiting.pending.len() == 3 && waiting.pending[0].reason == "Waiting for an air date"
         assert waiting.pending[1].reason == "No matching catalogue episode"
         let later = a_list(["1x1 First Light 2024-01-09 #11", "1x2 Heavy Rain 2024-01-05 #12", "1x3 Clearing 2024-01-07 #13", "1x4 Episode 4 2024-01-08 #14"])?
-        let _ = keep_facts(t, "tvmaze", a_show([], later), false, NOW + 1)?
+        let _ = keep_facts(t, "tvdb", a_show([], later), false, NOW + 1)?
         let .Some(f) = title_record(t)? else { return assert false }
         assert f.around.requests.len() == 2 && f.around.requests.any({ w => w.id == first.around.requests[0].id })
         let pending = import_tracking(f)?.pending
@@ -137,7 +137,7 @@ test "moving the air date across setup keeps the original choice about historica
         ] }
         let row = ImportTitle { source_id: 4, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
         assert import_setup([row], [], [], NOW)? == .Some([])
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Past 2023-11-15 #11", "1x2 Next 2023-11-13 #12"])?), false, NOW)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(["1x1 Past 2023-11-15 #11", "1x2 Next 2023-11-13 #12"])?), false, NOW)?
         let .Some(f) = title_record(t)? else { return assert false }
         assert f.around.requests.len() == 1 && f.around.requests[0].of == .One { unit: f.units[1].id }
     } }
@@ -154,7 +154,7 @@ test "a catalogue already using release numbering needs the same title before an
         let row = ImportTitle { source_id: 3, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
         assert import_setup([row], [], [], NOW, [])? == .Some([])
         let eps = a_list(["17x6 A Different Story 2015-03-14 #101", "19x6 The Long Journey! 2016-03-26 #102", "23x6 Unrelated 2020-01-12 #103"])?
-        let _ = keep_facts(t, "tvmaze", a_show([], eps), false, NOW)?
+        let _ = keep_facts(t, "tvdb", a_show([], eps), false, NOW)?
         let .Some(f) = title_record(t)? else { return assert false }
         assert f.around.requests.len() == 1 && f.around.requests[0].of == .One { unit: f.units[1].id }
         assert f.units[1].label() == "S19E06"
@@ -175,7 +175,7 @@ test "a different episode number needs a unique matching name and day and remain
         let row = ImportTitle { source_id: 3, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
         assert import_setup([row], [], [], NOW)? == .Some([])
         let eps = a_list(["2x38 Heading Home! 2016-07-17 #101", "2x39 Episode 45 2016-07-17 #102", "2x40 Together 2016-07-17 #103", "2x41 Staying 2016-07-18 #104", "2x42 Return 2016-07-17 #105", "2x43 Return 2016-07-17 #106"])?
-        for i in 0..2 { let _ = keep_facts(t, "tvmaze", a_show([], eps), false, NOW + i)? }
+        for i in 0..2 { let _ = keep_facts(t, "tvdb", a_show([], eps), false, NOW + i)? }
         let .Some(f) = title_record(t)? else { return assert false }
         assert f.around.requests.len() == 1 && f.around.requests[0].of == .One { unit: f.units[0].id }
         assert f.units[0].label() == "S02E38" && import_tracking(f)?.pending.len() == 5
@@ -199,7 +199,7 @@ test "a matching name and day cannot shuffle files against both verified source 
             videos: [ImportedVideo { id: 31, path: "S01E01 - Snow.mkv", bytes: 42 }, ImportedVideo { id: 32, path: "S01E02 - Ice.mkv", bytes: 43 }] }
         let row = ImportTitle { source_id: 4, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
         assert import_setup([row], [], [], NOW)? == .Some([])
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Snow 2016-07-18 #11", "1x2 Ice 2016-07-17 #12"])?), false, NOW)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(["1x1 Snow 2016-07-18 #11", "1x2 Ice 2016-07-17 #12"])?), false, NOW)?
         let .Some(f) = title_record(t)? else { return assert false }
         let videos = imported_videos(f)?
         assert videos.get_cloned(("S01E01 - Snow.mkv", 42)) == .Some([])
@@ -215,11 +215,11 @@ test "projections beyond the followed catalogue wait for confirmation even if th
         let s = Selection { since: NOW, follow: true, future: true, missing: false, seasons: [35], known: [34, 35], episodes: [] }
         let row = ImportTitle { source_id: 4, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
         assert import_setup([row], [], [], NOW)? == .Some([])
-        let first = a_show(["tvmaze 77"], a_list(["34x1 Pilot 2027-01-04 #11", "34x2 Low Water 2027-01-11 #12", "34x3 High Tide 2027-01-18 #13", "34x4 The Flood 2027-01-25 #14"])?)
+        let first = a_show(["tvdb 77"], a_list(["34x1 Pilot 2027-01-04 #11", "34x2 Low Water 2027-01-11 #12", "34x3 High Tide 2027-01-18 #13", "34x4 The Flood 2027-01-25 #14"])?)
         let second = a_show(["tmdb 9"], a_list(["35x1 Pilot 2027-01-04", "35x2 Low Water 2027-01-11", "35x3 High Tide 2027-01-18"])?)
         // The two catalogues can be associated once there is a shared broadcast.
         let after_three: u64 = 1_800_403_200
-        let _ = keep_facts_with(t, "tvmaze", first, false, .Some(told_by(second)), after_three)?
+        let _ = keep_facts_with(t, "tvdb", first, false, .Some(told_by(second)), after_three)?
         go_by(t, "tmdb")?
         let .Some(before) = title_record(t)? else { return assert false }
         assert before.units[3].label() == "S35E04" && before.units[3].listed.is_none()
@@ -240,11 +240,11 @@ test "a previously confirmed episode with a placeholder name stays requested aft
         let s = Selection { since: NOW, follow: true, future: false, missing: false, seasons: [1], known: [1], episodes: [ep] }
         let row = ImportTitle { source_id: 3, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
         assert import_setup([row], [], [], NOW, [])? == .Some([])
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Episode 1 2024-01-01 #12"])?), false, NOW)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(["1x1 Episode 1 2024-01-01 #12"])?), false, NOW)?
         let .Some(first) = title_record(t)? else { return assert false }
         assert first.around.requests.len() == 1
         for day in ["", "2024-02-02"] {
-            let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Episode 1 $day #12"])?), false, NOW + 1)?
+            let _ = keep_facts(t, "tvdb", a_show([], a_list(["1x1 Episode 1 $day #12"])?), false, NOW + 1)?
             let .Some(f) = title_record(t)? else { return assert false }
             assert f.around.requests.len() == 1 && f.around.requests[0].id == first.around.requests[0].id
         }
@@ -263,7 +263,7 @@ test "import uses confirmed scene numbers in searches and keeps the library numb
         let row = ImportTitle { source_id: 3, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
         assert import_setup([row], [], [], NOW, [])? == .Some([])
         let eps = a_list(["1x1 Bright Sky 2024-01-05 #11", "1x2 Heavy Rain 2024-01-03 #12", "1x3 Sunset 2024-01-03 #13", "1x4 Snow 2024-01-04 #14"])?
-        for i in 0..2 { let _ = keep_facts(t, "tvmaze", a_show([], eps), false, NOW + i)? }
+        for i in 0..2 { let _ = keep_facts(t, "tvdb", a_show([], eps), false, NOW + i)? }
         let .Some(f) = title_record(t)? else { return assert false }
         assert f.units[0].label() == "S01E01" && f.units.count({ u => u.number(.Scene).is_some() }) == 1
         assert core.queries_for(f.title, f.units[0], false)[0].want is .Episode { season: 3, episode: 8 }
@@ -283,10 +283,10 @@ test "import uses the whole file association or none of it when a video holds tw
             episodes: [ep.clone(), ImportedEpisode { episode: 2, ..ep.clone() }] }
         let row = ImportTitle { source_id: 3, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
         assert import_setup([row], [], [], NOW, [])? == .Some([])
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Rain 2024-01-03 #11"])?), false, NOW)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(["1x1 Rain 2024-01-03 #11"])?), false, NOW)?
         let .Some(first) = title_record(t)? else { return assert false }
         assert (imported_videos(first)?.get_cloned((v.path.clone(), v.bytes)) ?? []).is_empty()
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(["1x1 Rain 2024-01-03 #11", "1x2 Sunshine 2024-01-03 #12"])?), false, NOW + 1)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(["1x1 Rain 2024-01-03 #11", "1x2 Sunshine 2024-01-03 #12"])?), false, NOW + 1)?
         let .Some(f) = title_record(t)? else { return assert false }
         let videos = imported_videos(f)?
         assert videos.get_cloned((v.path.clone(), v.bytes)) == .Some([f.units[0].id, f.units[1].id])
@@ -294,19 +294,19 @@ test "import uses the whole file association or none of it when a video holds tw
     } }
 }
 
-test "import tracking follows corrected local numbers immediately and only once" {
+test "Sonarr tracking keeps the official season even when the files use scene numbers" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
         let t = add_title(new_show(), NOW)?
         let list: Vec<str> = []
-        let s = Selection { since: 1_800_000_000, follow: true, future: true, missing: true, seasons: [21], known: [21], episodes: [] }
+        let s = Selection { since: 1_800_000_000, follow: true, future: true, missing: true, seasons: [20], known: [20], episodes: [] }
         for e in 1..=4 {
             list.push("20x$e Night$e 2026-01-0$e #$e")
-            s.episodes.push(ImportedEpisode { season: 21, episode: e.to_u32(), day: "2026-01-0$e", monitored: true, present: e < 4 })
+            s.episodes.push(ImportedEpisode { tvdb_id: e, season: 20, scene: .Some(SceneNumber { season: 21, episode: e.to_u32() }), episode: e.to_u32(), day: "2026-01-0$e", monitored: true, present: e < 4 })
         }
         let row = ImportTitle { source_id: 5, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
         assert import_setup([row], [], [], NOW, [])? == .Some([])
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(list)?), false, 1_800_000_000)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(list)?), false, 1_800_000_000)?
         for e in 1..=3 {
             let path = "Harbour Lights/Harbour Lights - S21E0$e.mkv"
             let _ = put(t, e, path)?
@@ -315,10 +315,11 @@ test "import tracking follows corrected local numbers immediately and only once"
                 number_units(mut tx, t.n)?
             } }?
         }
-        assert numbers_of(t)? == "S21E01 Night1, S21E02 Night2, S21E03 Night3, S21E04 Night4"
+        assert numbers_of(t)? == "S20E01 Night1, S20E02 Night2, S20E03 Night3, S20E04 Night4"
         let .Some(before) = title_record(t)? else { return assert false }
+        assert before.units[0].number(.Scene) is .Some(n) && n.season == 21
         assert before.around.requests.len() == 1 && before.around.requests[0].of == .One { unit: before.units[3].id }
-        let _ = keep_facts(t, "tvmaze", a_show([], a_list(list)?), false, 1_800_000_001)?
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(list)?), false, 1_800_000_001)?
         let .Some(after) = title_record(t)? else { return assert false }
         assert after.around.requests.len() == 1
         assert after.around.requests[0].id == before.around.requests[0].id
@@ -328,8 +329,8 @@ test "import tracking follows corrected local numbers immediately and only once"
 test "import identifies a skipped source title and its conflicting catalogue key without changing it" {
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
-        let t = add_title(NewTitle { ids: pairs(["tvmaze 77","imdb tt1234567"]), ..new_show() }, NOW)?
-        let source = NewTitle { ids: pairs(["tvmaze 77","imdb tt7654321"]), ..new_show() }
+        let t = add_title(NewTitle { ids: pairs(["tvdb 77","imdb tt1234567"]), ..new_show() }, NOW)?
+        let source = NewTitle { ids: pairs(["tvdb 77","imdb tt7654321"]), ..new_show() }
         let row = ImportTitle { source_id: 83, name: source, tags: ["Weekend"], selection: .None, choice: .None, allowed: [], hold: "" }
         let missing = ImportTitle { source_id: 84, name: NewTitle { ids: [], ..new_show() }, ..row.clone() }
         assert import_setup([row, missing], [], [], NOW)? == .Some([
@@ -365,7 +366,7 @@ test "activity history links existing titles by catalogue identity without repla
             event: Event { at: 123, action: "download.failed", outcome: "failure", said: "Download failed", job: "sonarr:3" }
         }
         let other = ImportedEvent { item: 8, ids: [], external_id: "instance:4", ..row.clone() }
-        let conflict = ImportedEvent { item: 9, ids: pairs(["tvmaze 77", "tvmaze 79"]), external_id: "instance:5", ..row.clone() }
+        let conflict = ImportedEvent { item: 9, ids: pairs(["tvdb 77", "tvdb 79"]), external_id: "instance:5", ..row.clone() }
         let before = native.value<u64>(sql"SELECT count(*) FROM news")?
         for _ in 0..2 { assert import_setup([], [], [], NOW, [row.clone(), other.clone(), conflict.clone()])? == .Some([]) }
         let events = history(HistoryFilter { source: "sonarr" }, 50)?
@@ -390,5 +391,64 @@ test "file naming import is independent by kind and never overwrites later local
         set_naming(core.FileNaming {})?
         assert import_setup([], [], [], NOW, [], tv)? == .Some([ImportConflict { app: "sonarr", kind: "naming", reason: "local_settings" }])
         assert naming()? == core.FileNaming {}
+    } }
+}
+
+test "Sonarr episode IDs keep monitoring and files with a renumbered special" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let t = add_title(new_show(), NOW)?
+        let v = ImportedVideo { id: 81, path: "Harbour Lights/S02E13.mkv", bytes: 312 }
+        let e = ImportedEpisode { tvdb_id: 71, season: 2, episode: 13, name: "Behind the Scenes", day: "2020-01-01", monitored: true, present: true, file_id: v.id }
+        let missing = ImportedEpisode { tvdb_id: 73, season: 2, episode: 14, name: "Outtakes", day: "2020-01-02", monitored: true, present: false }
+        let s = Selection { since: NOW, follow: true, future: false, missing: true, seasons: [2], known: [2], episodes: [e, missing], videos: [v.clone()] }
+        let row = ImportTitle { source_id: 4, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
+        assert import_setup([row], [], [], NOW)? == .Some([])
+        let fresh = a_show([], a_list(["2x13 Behind the Scenes 2020-01-01 #72", "0x3 Making Waves 2021-01-01 #71", "0x4 High Tide 2021-01-02 #73"])?)
+        let _ = keep_facts(t, "tvdb", fresh, false, NOW)?
+        let .Some(f) = title_record(t)? else { return assert false }
+        let .Some(special) = f.units.find({ u => u.label() == "S00E03" }) else { return assert false }
+        let .Some(wanted) = f.units.find({ u => u.label() == "S00E04" }) else { return assert false }
+        assert f.around.requests.len() == 1 && f.around.requests[0].of == .One { unit: wanted.id }
+        assert native.value<u64>(sql"SELECT count(*) FROM number WHERE catalogue = 'sonarr' AND season = 2 AND episode = 13")? == 0
+        assert imported_videos(f)?.get_cloned((v.path.clone(), v.bytes)) == .Some([special.id])
+        assert import_tracking(f)?.pending.is_empty()
+    } }
+}
+
+test "a one-week date discrepancy does not silence a monitored Sonarr episode or enable its replacement" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        let t = add_title(new_show(), NOW)?
+        let e = ImportedEpisode { tvdb_id: 71, season: 1, episode: 13, day: "2027-01-10", monitored: true, present: false }
+        let s = Selection { since: NOW, follow: true, future: false, missing: false, seasons: [1], known: [1], episodes: [e] }
+        let row = ImportTitle { source_id: 4, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
+        assert import_setup([row], [], [], NOW)? == .Some([])
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(["1x13 Episode 13 2027-01-10 #72"])?), false, NOW)?
+        let .Some(first) = title_record(t)? else { return assert false }
+        assert first.around.requests.is_empty() && import_tracking(first)?.pending.len() == 1
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(["1x13 Episode 13 2027-01-17 #71"])?), false, NOW + 1)?
+        let .Some(f) = title_record(t)? else { return assert false }
+        assert f.around.requests.len() == 1 && f.units[0].day == "2027-01-17" && import_tracking(f)?.pending.is_empty()
+    } }
+}
+
+test "a Sonarr video matched to a TVDB special is eligible for English subtitles" {
+    provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
+        lay_out()?
+        set_roots([Root { id: "tv", path: "/tv", mark: "a" }], false, 1)?
+        let t = add_title(new_show(), NOW)?
+        let v = ImportedVideo { id: 81, path: "Specials/S00E08.mkv", bytes: 1_000 }
+        let e = ImportedEpisode { tvdb_id: 71, season: 0, episode: 8, day: "", monitored: false, present: true, file_id: v.id }
+        let s = Selection { since: NOW, follow: true, future: false, missing: true, seasons: [], known: [0], episodes: [e], videos: [v.clone()] }
+        let row = ImportTitle { source_id: 4, name: new_show(), selection: .Some(s), choice: .None, allowed: [], hold: "" }
+        assert import_setup([row], [], [], NOW)? == .Some([])
+        let _ = keep_facts(t, "tvdb", a_show([], a_list(["0x8 Other 2022-04-02 #72", "0x11 The Special 2022-04-03 #71"])?), false, NOW)?
+        let .Some(f) = title_record(t)? else { return assert false }
+        let .Some(ids) = imported_videos(f)?.get_cloned((v.path.clone(), v.bytes)) else { return assert false }
+        assert ids.len() == 1 && f.units.any({ u => u.id == ids[0] && u.label() == "S00E11" })
+        let file = a_video(t, ids[0], v.path, TODAY, [spoken("en")])?
+        let gaps = lacking(core.SubtitleSettings { languages: ["en"] }, ["tv"], TODAY)?
+        assert gaps.len() == 1 && gaps[0].file == file && f.around.requests.is_empty()
     } }
 }

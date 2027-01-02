@@ -102,9 +102,16 @@ priv fn unlisted_unit(mut tx: native.Tx, title: u64, x: Unlisted) -> u64 needs {
     id
 }
 @derive(sql.Row) priv struct UnlistedRow { priv id: u64, priv name: str, priv season: u32, priv episode: u32 }
-/// Those whose video is gone. What somebody has watched stays, so that it still says what it was.
+/// Keep any local associations, even while a catalogue has no entry for the episode.
 priv fn drop_unlisted(mut tx: native.Tx, title: u64) -> bool needs { native.Db } fails { native.DbError } {
-    tx.run(sql"DELETE FROM unit WHERE title = $title AND unlisted = 1 AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM play p WHERE p.unit = unit.id) AND NOT EXISTS (SELECT 1 FROM name_answer s, json_each(s.units) e WHERE s.title = $title AND e.value = unit.id)")?.changed > 0
+    let changed = false
+    for unit in tx.column<u64>(sql"SELECT id FROM unit WHERE title = $title AND unlisted = 1 AND NOT EXISTS (SELECT 1 FROM file_unit x WHERE x.unit = unit.id)")? {
+        if !in_use(mut tx, title, unit)? {
+            tx.run(sql"DELETE FROM unit WHERE id = $unit")?
+            changed = true
+        }
+    }
+    changed
 }
 
 /// A file is another episode than it was taken for. It stays the same file, with all that is known of it.

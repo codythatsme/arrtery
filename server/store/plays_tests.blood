@@ -3,7 +3,7 @@ namespace store
 priv fn a_showing(title: str, ids: [str], season: Option<u32>, episode: Option<u32>) -> arrtery.PlayedItem {
     arrtery.PlayedItem { name: arrtery.Name { kind: if season is .None { .Film } else { .Show }, title: title.clone(), ids: pairs(ids) }, season, episode }
 }
-priv fn night(e: u32) -> arrtery.PlayedItem { a_showing("Harbour Lights", ["tvmaze 77"], .Some(1), .Some(e)) }
+priv fn night(e: u32) -> arrtery.PlayedItem { a_showing("Harbour Lights", ["tvdb 77"], .Some(1), .Some(e)) }
 priv fn a_past(key: str, who: str, s: arrtery.PlayedItem, at: u64) -> arrtery.PastPlay { arrtery.PastPlay { key: key.clone(), who: somebody(who, "P$who"), showing: s.clone(), at } }
 priv fn a_play(server: u64, who: str, s: arrtery.PlayedItem, began: u64) -> core.Play {
     core.Play { server: core.ConnectionId { n: server }, stream: "s", who: somebody(who, "P$who"), showing: s.clone(), began, seen: began + 600, watched_ms: 600_000, at_ms: 600_000, reached_ms: 600_000, length_ms: 2_700_000 }
@@ -15,7 +15,7 @@ test "a play is kept whole" {
         let server = linked("plex")?
         let p = core.Play {
             unit: .Some(core.UnitId { n: 2 }), credits_ms: 5, paused: true, video: .Converted, sound: .Remuxed, why: "Why.", most_kbps: 900, player: "TV", address: "192.0.2.4", away: true, captions: "nl", finished: true
-            ..a_play(server, "4", arrtery.PlayedItem { episode_title: "Night2", place: .Some(place("tv", "a/b.mkv")), key: "k1", ..a_showing("Harbour Lights", ["tvmaze 77"], .Some(1), .Some(2)) }, NOW)
+            ..a_play(server, "4", arrtery.PlayedItem { episode_title: "Night2", place: .Some(place("tv", "a/b.mkv")), key: "k1", ..a_showing("Harbour Lights", ["tvdb 77"], .Some(1), .Some(2)) }, NOW)
         }
         let kept = keep_plays([p.clone()])?
         assert kept.len() == 1 && kept[0].id.n > 0
@@ -50,15 +50,15 @@ test "a play finds its unit when the library gets to know it, and loses nothing 
     provide { std.tasks.PoolTasks, native.C } { provide { native.Db.Memory } {
         lay_out()?
         let server = linked("plex")?
-        let by_id = a_showing("Something Else", ["tvmaze 77"], .Some(1), .Some(1))
+        let by_id = a_showing("Something Else", ["tvdb 77"], .Some(1), .Some(1))
         let by_name = a_showing("HARBOUR LIGHTS", [], .Some(1), .Some(2))
         let by_file = arrtery.PlayedItem { place: .Some(place("tv", "odd.mkv")), ..a_showing("Nobody Knows", [], .Some(9), .Some(9)) }
-        let other = a_showing("Never Here", ["tvmaze 5"], .Some(1), .Some(1))
+        let other = a_showing("Never Here", ["tvdb 5"], .Some(1), .Some(1))
         let _ = keep_plays([a_play(server, "4", by_id, 1_000), a_play(server, "4", by_name, 2_000), a_play(server, "4", by_file, 3_000), a_play(server, "4", other, 4_000)])?
         assert tie_loose()? == 0 && unit_on(by_id)? is .None
         let was = loose()?
         let t = add_title(new_show(), 1)?
-        let _ = keep_facts(t, "tvmaze", a_show(["tvmaze 77"], a_list(["1x1 Night1 2020-01-01 #1", "1x2 Night2 2020-01-02 #2", "1x3 Night3 2020-01-03 #3"])?), false, 1)?
+        let _ = keep_facts(t, "tvdb", a_show(["tvdb 77"], a_list(["1x1 Night1 2020-01-01 #1", "1x2 Night2 2020-01-02 #2", "1x3 Night3 2020-01-03 #3"])?), false, 1)?
         let _ = put(t, 3, "odd.mkv")?
         assert loose()?.library != was.library && loose()?.plays == 1
         assert tie_loose()? == 3
@@ -77,7 +77,7 @@ test "looking back by person, by title, by time, and page by page" {
         let t = library()?
         make_owner("Robin", "x", 1)?
         let (plex, jelly) = (linked("plex")?, linked("jellyfin")?)
-        let s = a_showing("Harbour Lights", ["tvmaze 77"], .Some(1), .Some(2))
+        let s = a_showing("Harbour Lights", ["tvdb 77"], .Some(1), .Some(2))
         let all: Vec<core.Play> = []
         // Two that began in the same second, so that a page can end between them.
         for i in 0..10 { all.push(a_play(if i < 7 { plex } else { jelly }, if i % 2 == 0 { "4" } else { "5" }, if i == 9 { a_showing("A Film", [], .None, .None) } else { s }, NOW + i / 2 * 100)) }
