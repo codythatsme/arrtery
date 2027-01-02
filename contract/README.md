@@ -13,7 +13,7 @@ Every title, person and address here is invented. The posters were drawn for arr
 
 ## Pairing a music client
 
-Only the signed-in owner can call `POST /api/clients/code`. Settings keeps the ticket for `POST /api/clients/check` and renders the following plain UTF-8 JSON locally. The example code is for tests only.
+Only the signed-in owner can call `POST /api/clients/code`. Settings keeps the ticket for `POST /api/clients/check` and renders the following plain UTF-8 JSON locally as a QR code. **Copy code** copies exactly the same text, for clients that accept it pasted. The example code is for tests only.
 
 ```json
 {"type":"arrtery.connect","url":"https://music.example.test:8443/arrtery","code":"0101010101010101010101010101010101010101010101010101010101010101"}

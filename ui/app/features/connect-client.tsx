@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiFailure, send, useRead } from '../api/client'
 import { Button, ErrorNote, Link, Modal, Muted, Notice, Row, Section, Stack, Text } from '../design'
+import { PairingCopy } from '../design/pairing-copy'
 import { PairingQR } from '../design/pairing-qr'
 import { clientBase, pairingPayload } from './pairing'
 
@@ -16,7 +17,7 @@ export function ConnectClient({ music, connected }: { music: boolean; connected:
   const [remaining, setRemaining] = useState(0)
   const [busy, wait] = useState(false)
   const [error, setError] = useState<Error | null>(null)
-  // Keep the QR out of query caches, URLs and storage. Only the ticket is needed for cleanup.
+  // Keep the code out of query caches, URLs and storage. Only the ticket is needed for cleanup.
   const pending = useRef<string | null>('')
   useEffect(() => {
     pending.current = ''
@@ -136,7 +137,7 @@ export function ConnectClient({ music, connected }: { music: boolean; connected:
           title="Connect client"
           open
           onOpenChange={() => change()}
-          description="After signing in with Plex, scan this code in Murmur. Anyone who scans it can browse your music and request songs and albums."
+          description="After signing in with Plex, scan this code in Murmur, or copy it and paste it under Enter Manually. Anyone with the code can browse your music and request songs and albums."
         >
           <Stack>
             <Text strong>{invite.base}</Text>
@@ -146,6 +147,7 @@ export function ConnectClient({ music, connected }: { music: boolean; connected:
             {remaining > 0 ? (
               <>
                 <PairingQR value={pairingPayload(invite.base, invite.code)} />
+                <PairingCopy value={pairingPayload(invite.base, invite.code)} />
                 <Muted>
                   Single use · Expires in {Math.floor(remaining / 60)}:
                   {String(remaining % 60).padStart(2, '0')}
