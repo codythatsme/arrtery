@@ -15,7 +15,7 @@ Run `./dev www --help` from the repository root. The site builds independently w
 
 The [publishing workflow](../.github/workflows/www.yml) deploys the tested build from `main` to the `arrtery-www` Worker. Set `ARRTERY_WWW_DOMAIN=arrtery.app` to check production URLs locally.
 
-The maintainer provisions the Worker, its custom domain and the `www-production` GitHub environment separately. Only the `main` branch can deploy to that environment. The environment holds two values.
+The [infrastructure stacks](../infra/README.md) manage the Worker, its custom domain and the `www-production` GitHub environment. Only the `main` branch can deploy to that environment. The environment holds two values.
 
 | Name | Kind | Purpose |
 | --- | --- | --- |

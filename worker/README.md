@@ -48,7 +48,7 @@ The tests run the Worker in Cloudflare's runtime against a local stand-in for Th
 
 The workflow publishes each change on `main` as a new version of the `arrtery-tvdb` Worker, then asks the live Worker for each kind of answer. Pull requests only run the tests.
 
-The maintainer provisions the Worker, its custom domain and the `tvdb-production` GitHub environment separately. Do this before the workflow first reaches `main`. GitHub would otherwise create the environment without its protection. Only the `main` branch can deploy to it. It holds three values.
+The [TVDB infrastructure stack](../infra/tvdb.ts) manages the Worker, its custom domain and the `tvdb-production` GitHub environment. [Provision the stack](../infra/README.md#plan-and-apply) before the first deployment so GitHub uses the protected environment. Only `main` can deploy to it. It holds three values.
 
 | Name | Kind | Purpose |
 | --- | --- | --- |
@@ -56,4 +56,4 @@ The maintainer provisions the Worker, its custom domain and the `tvdb-production
 | `CLOUDFLARE_API_TOKEN` | Secret | Individual Workers Editor scoped to `arrtery-tvdb` |
 | `TVDB_API_KEY` | Secret | TheTVDB v4 key that needs no subscriber PIN |
 
-To rotate the API key, change the secret and run the workflow on `main`.
+To rotate the API key, update it in Bloodpact, [send it to GitHub](../infra/README.md#secrets) and run the workflow on `main`.

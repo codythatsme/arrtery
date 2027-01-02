@@ -14,6 +14,8 @@ const portable = [
   'www/{examples,test,test-files}.ts',
   'www/{assets,public}/**/*.{css,html,jpg,js,png,svg,txt,webp,woff2}',
   'www/builder/{benchmarks,content,measurements,measurements_tests,tour}.blood',
+  'infra/**',
+  '.github/workflows/infra.yml',
   'ui/app/**/*.{css,mp3,svg,ts,tsx,webp,wgsl}',
   'ui/web/app.webmanifest',
   'server/{captions,core,media,parse}/*.blood',

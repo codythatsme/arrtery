@@ -33,7 +33,7 @@ const FINE_EMAIL =
 const V4 = /(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\w)(\/\d+)?/g
 const V6 = /(?<![\w:.])([0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){3,7})(?![\w:.])/g
 const HEX = /(?<!\w)(?=[0-9a-f]*\d)(?=\d*[a-f])[0-9a-f]{32,128}(?!\w)/gi
-const FINE_HEX = /\b\w*(?:sha|rev|commit|checksum|digest|integrity|sums?)\w*\b|^\s*(?:- )?uses: /i
+const FINE_HEX = /\b\w*(?:sha|rev|commit|checksum|digest|integrity|sums?)\w*\b|\bcloudflareAccount\b|^\s*(?:- )?uses: /i
 const SECRET =
   /\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|\bsk-[\w-]{20,}|\bxox[abp]-[\w-]{10,}|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bops_[\w-]{40,}/g
 const HOME =

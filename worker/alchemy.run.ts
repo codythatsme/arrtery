@@ -9,9 +9,9 @@ if (!commit) throw new Error('Set GITHUB_SHA to the commit to publish')
 
 export default Alchemy.Stack(
   'arrtery-tvdb',
-  // Each release adds one immutable version. The private infrastructure stack
-  // owns the parent Worker, domain, and credentials across releases. Keeping
-  // state in memory also keeps the TheTVDB key out of any state file.
+  // Each release adds one immutable version. infra/tvdb.ts owns the parent
+  // Worker, domain and publishing token. Keep release state in memory so
+  // Alchemy never writes the API key to a state file.
   { providers: Cloudflare.providers(), state: Alchemy.inMemoryState() },
   Effect.gen(function* () {
     const release = yield* Cloudflare.Worker('Release', {
