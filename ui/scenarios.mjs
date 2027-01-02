@@ -446,6 +446,45 @@ export const scenarios = {
       assert.ok(box && box.width >= 240 && box.height === box.width)
       return code
     }
+    const payload = (code) =>
+      JSON.stringify({ type: 'arrtery.connect', url: 'https://music.example.test:8443/arrtery', code })
+    // Don't touch the desktop clipboard. Plain HTTP on a local network has no navigator.clipboard.
+    const clipboard = (access) =>
+      p.page.evaluate((access) => {
+        window.copied = null
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: access === 'allowed' ? { writeText: async (text) => (window.copied = text) } : undefined,
+        })
+        document.execCommand = (command) => {
+          if (access !== 'selection' || command !== 'copy') return false
+          window.copied = getSelection().toString()
+          return document.queryCommandEnabled('copy')
+        }
+      }, access)
+    const text = p.loc('textbox', 'Pairing code')
+    async function copies(code) {
+      await p.button('Copy code')
+      await p.loc('button', 'Code copied').and(p.page.locator(':focus')).waitFor()
+      assert.equal(await p.page.evaluate(() => window.copied), payload(code))
+      assert.equal(await p.page.locator('textarea').count(), 0)
+      assert.equal(await text.count(), 0)
+      assert.ok(!(await p.page.content()).includes(code))
+      await p.loc('button', 'Copy code').waitFor()
+    }
+    async function copiesByHand(code) {
+      await clipboard('blocked')
+      await p.button('Copy code')
+      await text.and(p.page.locator(':focus')).waitFor()
+      assert.equal(await text.inputValue(), payload(code))
+      const selected = await text.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd))
+      assert.equal(selected, payload(code))
+    }
+    async function gone(code) {
+      await text.waitFor({ state: 'hidden' })
+      assert.equal(await p.loc('button', 'Copy code').count(), 0)
+      assert.ok(!(await p.page.content()).includes(code))
+    }
     async function redeem(code, status) {
       const r = await fetch(p.base + 'api/clients/pair', {
         method: 'POST',
@@ -456,18 +495,28 @@ export const scenarios = {
       await r.body.cancel()
     }
     const first = await issue('Connect client')
+    await clipboard('allowed')
+    await copies(first)
+    await clipboard('selection')
+    await copies(first)
+    await copiesByHand(first)
     await p.button('Cancel')
     await qr.waitFor({ state: 'hidden' })
+    await gone(first)
     await redeem(first, 410)
-    await issue('Connect client')
+    const second = await issue('Connect client')
+    await copiesByHand(second)
     await told(mock, 'clock', { advance: '2m' })
     await p.see(/Code expired/)
+    await gone(second)
     await p.page.setViewportSize({ width: 390, height: 844 })
     const next = await issue('New code')
+    await copiesByHand(next)
     await redeem(next, 200)
     await p.see(/Murmur connected/)
     await p.see(/Music only/)
     await qr.waitFor({ state: 'hidden' })
+    await gone(next)
     await p.confirm('Revoke key')
     await p.loc('button', 'Revoke key').waitFor({ state: 'hidden' })
   },
