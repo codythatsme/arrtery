@@ -18,7 +18,7 @@ export const workers = {
   tvdb: { stack: 'ArrteryTvdb', name: 'arrtery-tvdb', domain: 'tvdb.arrtery.app', environment: 'tvdb-production' },
 }
 
-// Every secret the workflows may use. A stack sets its own. `./dev infra secrets set` sends the others from Bloodpact.
+// Every secret the workflows may use. A stack sets its own. `npm run infra:secrets -- set` sends the others from Bloodpact.
 export const secrets: Record<string, Record<string, { stack: string } | { title: string, field: string }>> = {
   'www-production': { CLOUDFLARE_API_TOKEN: { stack: 'website' } },
   'tvdb-production': {

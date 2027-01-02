@@ -16,7 +16,7 @@ describe('secrets', { concurrency: 4 }, () => {
     answer('actions_secrets')
     assert.equal((await run('secrets')).match(/set 2027-01-02/g)?.length, 3)
     answer('environments_tvdb-production_secrets', 'CLOUDFLARE_API_TOKEN')
-    assert.match(await run('secrets', /./), /TVDB_API_KEY +MISSING\. Run \.\/dev infra secrets set TVDB_API_KEY/)
+    assert.match(await run('secrets', /./), /TVDB_API_KEY +MISSING\. Run npm run infra:secrets -- set TVDB_API_KEY/)
     answer('environments_tvdb-production_secrets', 'CLOUDFLARE_API_TOKEN', 'TVDB_API_KEY')
     answer('actions_secrets', 'FORGOTTEN')
     assert.match(await run('secrets', /./), /\(repository\) +FORGOTTEN +UNKNOWN/)

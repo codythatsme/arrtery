@@ -10,14 +10,16 @@ These [Alchemy](https://alchemy.run) stacks manage the arrtery repository on Git
 
 [settings.ts](settings.ts) has the names, required checks and secrets. Everybody needs a pull request to change `main`, including admins. Force pushes and deletion are blocked. A solo maintainer can merge without a second reviewer.
 
+Run `npm run` at the repository root to list the infrastructure commands. They install their dependencies in `infra/` when needed.
+
 ## Plan and apply
 
 Use Node 22.18 or newer. Sign in to GitHub CLI as an administrator of the repository. The Worker stacks also need [Bloodpact](https://github.com/codythatsme/bloodpact) and the [saved state](#state).
 
 ```sh
-./dev infra plan
-./dev infra apply github
-./dev infra plan github
+npm run infra:plan
+npm run infra:apply -- github
+npm run infra:plan -- github
 ```
 
 `plan` only reads. It compares GitHub's current merge rules and security settings with the policy, and the Workers with their saved state. Read it before you apply, because `apply` doesn't ask again. The last plan should say `no changes`.
@@ -30,13 +32,13 @@ Only require a check in [settings.ts](settings.ts) once its job runs on every pu
 
 ## Secrets
 
-`./dev infra secrets` compares the secrets on GitHub with [settings.ts](settings.ts). It shows names and dates. GitHub never returns values.
+`npm run infra:secrets` compares the secrets on GitHub with [settings.ts](settings.ts). It shows names and dates. GitHub never returns values.
 
 | Environment | Secret | Set by |
 | --- | --- | --- |
-| `www-production` | `CLOUDFLARE_API_TOKEN` | `./dev infra apply website` |
-| `tvdb-production` | `CLOUDFLARE_API_TOKEN` | `./dev infra apply tvdb` |
-| `tvdb-production` | `TVDB_API_KEY` | `./dev infra secrets set TVDB_API_KEY` |
+| `www-production` | `CLOUDFLARE_API_TOKEN` | `npm run infra:apply -- website` |
+| `tvdb-production` | `CLOUDFLARE_API_TOKEN` | `npm run infra:apply -- tvdb` |
+| `tvdb-production` | `TVDB_API_KEY` | `npm run infra:secrets -- set TVDB_API_KEY` |
 
 Only `main` can deploy to these environments. Each Cloudflare token has the Individual Workers Editor permission for one Worker. The TheTVDB key goes from Bloodpact straight to GitHub and is never in the saved state. After replacing it, run the Worker's publishing workflow on `main`.
 
@@ -62,4 +64,4 @@ Treat `infra/.alchemy/log` as private too.
 
 ## Test
 
-`./dev infra test` checks types and runs every command against simulated services. It needs no account. Use `./dev setup infra` after changing the lockfile.
+`npm run infra:test` checks types and runs every command against simulated services. It needs no account. Use `npm run infra:setup` after changing the lockfile.
