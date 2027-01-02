@@ -6,6 +6,7 @@ usage() {
 ./dev run       Start arrtery with simulated services
 ./dev look      Preview the UI with sample data
 ./dev www       Build the website
+./dev infra     Manage the GitHub repository, Cloudflare Workers and deployment secrets
 ./dev check     Check types, formatting and repository rules
 ./dev test      Run unit tests
 ./dev e2e       Test the server against simulated services
@@ -20,8 +21,8 @@ Build slots   slot
 Run ./dev COMMAND --help for options. Logs are in out/logs/.
 TEXT
       ;;
-    setup) echo './dev setup [system blood packages ui chrome] | ./dev setup www
-Run all app setup steps or name individual steps. The website has its own dependencies.' ;;
+    setup) echo './dev setup [system blood packages ui chrome] | ./dev setup www | ./dev setup infra
+Run all app setup steps or name individual steps. The website and infra have their own dependencies.' ;;
     run) echo './dev run [--fresh]
 Open http://localhost:4747. Use ./dev mock to inspect services. --fresh resets the local sample library and settings.' ;;
     look) echo './dev look [--fresh]
@@ -32,6 +33,7 @@ build   Render the website into www/dist/ (default)
 serve   Run the local Worker at http://localhost:4750
 ci      Build and rehearse publishing offline
 check   Also test the site in Chromium and save screenshots in out/www/' ;;
+    infra) exec node infra/dev.ts --help ;;
     check) echo './dev check
 Check Blood, TypeScript, formatting, the CLI catalogue and repository rules (node tools/rules.ts --list).' ;;
     test) echo './dev test [NAME | blood [NAME] | ui | tools | mock]
@@ -68,8 +70,10 @@ esac
 case ${2:-} in
   -h | --help) usage "$1"; exit $? ;;
 esac
-if [ "${1:-}" = www ]; then shift; exec node www/dev.ts "$@"; fi
-if [ "$#" = 2 ] && [ "$1" = setup ] && [ "$2" = www ]; then exec node www/dev.ts setup; fi
+case ${1:-}/${2:-}/$# in
+  setup/www/2 | setup/infra/2) exec node "$2/dev.ts" setup ;;
+  www/* | infra/*) folder=$1; shift; exec node "$folder/dev.ts" "$@" ;;
+esac
 export PATH="$HOME/.blood/bin:$PATH" BLOOD_CALLS=off NO_COLOR=1
 # Blood treats the SQLite source as time-dependent unless the build has a fixed date.
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}
