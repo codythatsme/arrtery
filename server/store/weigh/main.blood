@@ -110,7 +110,7 @@ priv fn weigh_plays() needs { native.Db, std.sys.Stdio } fails { native.DbError 
     for i in 0..PLAYS {
         let (show, e) = (i * 7 % SHOWS, i % 76)
         let of = if i % 5 == 0 { arrtery.PlayedItem { name: arrtery.Name { kind: .Film, title: name_of(i % FILMS), ids: [arrtery.Pair { key: "tmdb", value: "${9_000_000 + i % FILMS}" }] } } } else {
-            arrtery.PlayedItem { name: arrtery.Name { kind: .Show, title: "${name_of(show)} Show", ids: [arrtery.Pair { key: "tvmaze", value: "${900_000 + show}" }] }, season: .Some((e / 10 + 1).to_u32()), episode: .Some((e % 10 + 1).to_u32()) }
+            arrtery.PlayedItem { name: arrtery.Name { kind: .Show, title: "${name_of(show)} Show", ids: [arrtery.Pair { key: "tvdb", value: "${900_000 + show}" }] }, season: .Some((e / 10 + 1).to_u32()), episode: .Some((e % 10 + 1).to_u32()) }
         }
         past.push(arrtery.PastPlay { key: "$i", who: arrtery.Person { id: "${i % 6}", name: "Person ${i % 6}" }, showing: of, at: NOW - (PLAYS - i) * 15_000 })
     }
@@ -155,15 +155,15 @@ priv fn fill() needs { native.Db } fails { native.DbError } {
         if n % 20 == 0 { request(t)? } else { put(t, "films", "${name_of(n)} $n/film.mkv", 1)? }
     }
     for n in 0..SHOWS {
-        let name = arrtery.Name { kind: .Show, title: "${name_of(n)} Show", year: .Some(2015), ids: [arrtery.Pair { key: "tvmaze", value: "${900_000 + n}" }] }
-        let t = store.add_title(store.NewTitle { kind: .Show, lead: "tvmaze", name: name.title.clone(), ids: name.ids.clone() }, NOW - n * 7_200)?
+        let name = arrtery.Name { kind: .Show, title: "${name_of(n)} Show", year: .Some(2015), ids: [arrtery.Pair { key: "tvdb", value: "${900_000 + n}" }] }
+        let t = store.add_title(store.NewTitle { kind: .Show, lead: "tvdb", name: name.title.clone(), ids: name.ids.clone() }, NOW - n * 7_200)?
         let episodes: Vec<arrtery.Episode> = []
         for e in 0..80 {
             // One show in ten is still on, and its last episodes are to come.
             let day = if n % 10 == 0 && e > 75 { "2027-01-0${e - 75}" } else { "20${15 + e / 10}-03-${10 + e % 10}" }
-            episodes.push(arrtery.Episode { season: (e / 10 + 1).to_u32(), episode: (e % 10 + 1).to_u32(), title: "The ${FIRST[e % 20]} ${SECOND[(e + n) % 20]}", airs: day, minutes: 45, ids: [arrtery.Pair { key: "tvmaze", value: "${n * 1_000 + e}" }] })
+            episodes.push(arrtery.Episode { season: (e / 10 + 1).to_u32(), episode: (e % 10 + 1).to_u32(), title: "The ${FIRST[e % 20]} ${SECOND[(e + n) % 20]}", airs: day, minutes: 45, ids: [arrtery.Pair { key: "tvdb", value: "${n * 1_000 + e}" }] })
         }
-        let _ = store.keep_facts(t, "tvmaze", arrtery.Facts { name, about: "An invented show.", minutes: 45, ended: n % 10 != 0, episodes }, false, NOW)?
+        let _ = store.keep_facts(t, "tvdb", arrtery.Facts { name, about: "An invented show.", minutes: 45, ended: n % 10 != 0, episodes }, false, NOW)?
         if n % 5 == 0 { request(t)? }
         put(t, "tv", "${name_of(n)} Show", 76)?
     }

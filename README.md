@@ -26,7 +26,7 @@ For a headless server, see `arrtery service install --help` or use the [Docker C
 
 ## Set up your library
 
-1. Choose your film and TV folders or import from Sonarr, Radarr or Prowlarr. Films require a [TMDB API key](https://www.themoviedb.org/settings/api).
+1. Choose your film and TV folders or import from Sonarr, Radarr or Prowlarr. For films, add a [TMDB API key](https://www.themoviedb.org/settings/api). Shows use TheTVDB through `tvdb.arrtery.app` and need no setup.
 2. Connect Plex or Jellyfin if you want to track watch history.
 3. Add an indexer and a downloader, or configure them later in Settings.
 
@@ -51,4 +51,4 @@ Run `arrtery` to browse commands or `arrtery help --search subtitles` to find on
 
 [Command reference](docs/cli-reference.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
 
-Subtitles provided by [OpenSubtitles.com](https://opensubtitles.com). This product uses the TMDB API but is not endorsed or certified by TMDB.
+TV series data provided by [TheTVDB](https://www.thetvdb.com). Subtitles provided by [OpenSubtitles.com](https://opensubtitles.com). This product uses the TMDB API but is not endorsed or certified by TMDB.

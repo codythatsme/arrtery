@@ -231,12 +231,13 @@ priv fn touch(mut titles: Vec<u64>, now: Map<u64, core.File>, id: core.FileId) -
 }
 
 @derive(sql.Row) priv struct EndingRow { priv title: u64, priv path: str }
-/// The record of a file ends. Whoever took it away does not want it fetched again; somebody asking anew does.
+/// Remember removals for episodes we could fetch again. An unlisted video
+/// cannot be fetched and its last copy can disappear without leaving a unit.
 priv fn end_file(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fails { native.DbError } {
     let .Some(f) = tx.first<EndingRow>(sql"SELECT title, path FROM file WHERE id = ${id.n}")? else { return }
     let units = tx.column<u64>(sql"SELECT unit FROM file_unit x WHERE file = ${id.n} AND NOT EXISTS (SELECT 1 FROM file_unit y WHERE y.unit = x.unit AND y.file <> x.file) ORDER BY at")?
     tx.run(sql"DELETE FROM file WHERE id = ${id.n}")?
-    for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u")? }
+    for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u AND unlisted = 0")? }
     no_other_in(mut tx, core.TitleId { n: f.title }, unit_ids(units))?
     title_event(mut tx, .FileRemoved, f.title, "file:${id.n}", now)?
     add_news(mut tx, [core.News { at: now, what: .Lost, said: "“${core.name_of(f.path)}” removed from its folder", title: .Some(core.TitleId { n: f.title }), units: unit_ids(units) }])?
@@ -258,7 +259,7 @@ priv fn tell_traded(mut tx: native.Tx, root: str, n: u64, now: u64) needs { nati
 /// What was in a folder that the owner gave up for another is not fetched again.
 priv fn let_go(mut tx: native.Tx, id: core.FileId, now: u64) needs { native.Db } fails { native.DbError } {
     let units = tx.column<u64>(sql"SELECT unit FROM file_unit x WHERE file = ${id.n} AND NOT EXISTS (SELECT 1 FROM file_unit y WHERE y.unit = x.unit AND y.file <> x.file)")?
-    for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u")? }
+    for u in units { tx.run(sql"UPDATE unit SET let_go = $now WHERE id = $u AND unlisted = 0")? }
     if tx.first<EndingRow>(sql"SELECT title, path FROM file WHERE id = ${id.n}")? is .Some(f) { no_other_in(mut tx, core.TitleId { n: f.title }, unit_ids(units))? }
 }
 /// Of these titles, those that were here only because of a video, and have none any more.

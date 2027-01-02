@@ -26,8 +26,13 @@ priv struct Tally {
 @derive(Copy) priv struct Step { priv i: u64, priv season: u32 }
 
 /// The number of each. No two have the same. `.None`: nobody has one for it.
-pub fn numbers_here(all: Vec<Tagged>) -> Vec<Option<(u32, u32)>> {
+pub fn numbers_here(all: Vec<Tagged>, official: bool = false) -> Vec<Option<(u32, u32)>> {
     let h = Tally { all: all.clone(), out: Vec.filled(all.len(), .None), last: Vec.filled(all.len(), 0), taken: std.BTreeSet.new(), row: row_of(all), called: Map.new() }
+    // A Sonarr import can have scene numbers in every filename. Reserve the
+    // official slots before giving numbers to any unlisted videos.
+    if official {
+        for i in 0..all.len() { if all[i].list is .Some(n) { h.give(i, n) } }
+    }
     h.keep_own()
     h.name_seasons()
     // Each goes on from what is on the disk, and never from what was only worked out here.
@@ -108,6 +113,7 @@ priv fn Tally.keep_own(mut h: Tally) -> () {
     for p in 0..h.row.len() {
         let .Some(r) = said[p] else { continue }
         let i = h.row[p].i
+        if h.out[i].is_some() { continue }
         let fits = h.all[i].list is .None || h.all[i].list == .Some((r.season, r.first)) || swapped.contains(h.row[p].season)
         for behind in [false, true] {
             if fits { break }

@@ -59,7 +59,7 @@ test "every folder is what it is and nobody is asked" { provide { TestEnv.Set } 
         ("Boatyard (2016)", "boatyard-2012", "Boatyard (2012)"),
         ("Moor", "moor", "Moor (2017)"),
         ("Slow Lamps 2099", "slow-lamps-2099", "Slow Lamps 2099 (2025)"),
-        // TVmaze knows it as Nordmere and by nothing else. TMDB calls it The Northern Lake, and knows both numbers.
+        // TheTVDB knows it as Nordmere and by nothing else. TMDB calls it The Northern Lake, and knows both numbers.
         ("The Northern Lake (1996)", "nordmere", "Nordmere (1996)"),
     ]
     let movies = [
@@ -98,7 +98,7 @@ test "every folder is what it is and nobody is asked" { provide { TestEnv.Set } 
     assert r.show("known | of | episodes") == "$all | $all | []"
     assert same(here("The Tin: Where Ida Moor Kept Her Buttons"), ["1x01", "1x02", "1x03", "1x04", "1x05"])
     // A few questions for each.
-    assert asked("tvmaze", "/search/shows").len() <= 3 * (shows.len() + 2)
+    assert asked("tvdb", "/v2/tvdb/search/").len() <= 3 * (shows.len() + 2)
     assert_no_strangers()
 } }
 
@@ -255,7 +255,7 @@ priv fn not_it(title: Json, path: str) -> str needs { Effects } { post("/api/tit
 priv fn number_in(key: str, by: str) -> str needs { Effects } { mock("titles/$key").text(by) }
 /// The title that the owner names: `{kind, ids}`.
 priv fn is_really(kind: str, key: str) -> str needs { Effects } {
-    let by = if kind == "film" { "tmdb" } else { "tvmaze" }
+    let by = if kind == "film" { "tmdb" } else { "tvdb" }
     "{kind: $kind, ids: [{key: $by, value: '${number_in(key, by)}'}]}"
 }
 priv fn say_it_is(question: str, kind: str, key: str) needs { Effects } { let _ = post("/api/recognition/$question", is_really(kind, key)) }
@@ -332,7 +332,7 @@ test "a show is one question, and what the owner said before does not hold it" {
     wrong_gull()
     let n = not_it(title("Captain Gull"), "${tv()}/Captain Gull")
     assert same(recognition().rows("unclear", "id | videos"), ["$n | 26"])
-    let _ = expect_eventually("the older one to be offered", 20) { => offered_there() == ["tvmaze ${number_in("captain-gull-1998", "tvmaze")}"] }
+    let _ = expect_eventually("the older one to be offered", 20) { => offered_there() == ["tvdb ${number_in("captain-gull-1998", "tvdb")}"] }
     say_it_is(n, "show", "captain-gull-1998")
     let _ = expect_eventually("the show to be what they said", 20) { => put_to_titles() == ["Captain Gull: Captain Gull (1998) x26"] }
     assert nothing_asked()

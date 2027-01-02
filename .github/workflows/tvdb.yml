@@ -1,0 +1,79 @@
+name: Publish tvdb.arrtery.app
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'worker/**'
+      - '.github/workflows/tvdb.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arrtery-tvdb-${{ github.event.pull_request.number || 'production' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  ALCHEMY_TELEMETRY_DISABLED: '1'
+
+defaults:
+  run:
+    working-directory: worker
+
+jobs:
+  # Runs on pull requests, including those from forks. It must never need a secret.
+  check:
+    name: Check TheTVDB Worker
+    if: github.repository == 'codythatsme/arrtery' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Test in the Workers runtime and rehearse publishing offline
+        run: npm test
+
+  # Takes nothing from the job above but its success. Alchemy publishes worker.ts from this checkout of main.
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: tvdb-production
+      url: https://tvdb.arrtery.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: worker
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Publish one version with Alchemy
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          # Alchemy resolves a label even when workers.dev and preview URLs
+          # are both off. Skip the account lookup. No such URL is published.
+          CLOUDFLARE_WORKERS_SUBDOMAIN: disabled
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TVDB_API_KEY: ${{ secrets.TVDB_API_KEY }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing Cloudflare account ID}"
+          : "${CLOUDFLARE_API_TOKEN:?Missing Worker deployment token}"
+          : "${TVDB_API_KEY:?Missing TheTVDB v4 API key}"
+          ./node_modules/.bin/alchemy deploy --stage production --yes --no-input
+      - name: Verify the live Worker
+        run: node verify-release.ts

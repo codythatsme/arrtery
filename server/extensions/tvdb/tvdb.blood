@@ -1,0 +1,211 @@
+/// TheTVDB v4. Official aired order keeps Sonarr episode IDs and season numbers together.
+namespace tvdb
+
+priv const SITE: str = "https://tvdb.arrtery.app/v4"
+
+pub fn parts() -> Vec<arrtery.Part> {
+    [arrtery.Part {
+        id: "tvdb", name: "TheTVDB", role: .Catalogue, about: "Shows",
+        credit: .Some(arrtery.Credit { said: "TV series data provided by TheTVDB.", link: "https://www.thetvdb.com" }),
+    }]
+}
+
+pub layer Tvdb(): arrtery.Catalogue needs { Pace } {
+    fn search(words: str, kind: arrtery.Kind) -> Vec<arrtery.Found> fails { arrtery.Problem } {
+        if kind == .Film || words.trim().is_empty() { return [] }
+        for w in ways_to_ask(words) {
+            let found = find(w)?
+            if !found.is_empty() { return found.map({ s => s.found() }) }
+        }
+        []
+    }
+    fn facts(name: arrtery.Name) -> Option<arrtery.Facts> fails { arrtery.Problem } {
+        if name.kind == .Film { return .None }
+        let .Some(show) = identify(name)? else { return .None }
+        .Some(show.facts(episodes_of(show.id)?))
+    }
+}
+
+// ---- which show ----------------------------------------------------------------------------------
+
+/// So many questions one search may take.
+priv const WAYS: u64 = 4
+/// What to ask for, the most exact first. The next is only asked when nothing came of the one before. Its search is forgiving
+/// about letters and not about words: each of them has to be in the name. A stroke that stands alone means "without what follows",
+/// and it knows "K.T. Moss" and "KT Moss", and not "K T Moss".
+priv fn ways_to_ask(words: str) -> Vec<str> {
+    let all = std.text.split_whitespace(without_year(words.trim()))
+    if all.is_empty() { return [] }
+    let parts: Vec<Vec<str>> = [[]]
+    for w in all {
+        if w is "-" | "–" | "—" | "|" | "/" | "~" {
+            parts.push([])
+            continue
+        }
+        let last = parts.len() - 1
+        let ends = w.ends_with(":") && w.len() > 1
+        parts[last].push(if ends { w[..w.len() - 1].clone() } else { w.clone() })
+        if ends { parts.push([]) }
+    }
+    parts.retain({ p => !p.is_empty() })
+    if parts.is_empty() { return [] }
+    let out: Vec<str> = []
+    let whole: Vec<str> = []
+    for p in parts { whole.append_cloned(p) }
+    let plain = glued(whole)
+    push_way(mut out, plain)
+    // "Plan B A Story" had no letters to put together.
+    push_way(mut out, whole)
+    // "Lamp Street (US)" and "Lamp Street US": the list says where it is from, and not in its name.
+    if plain.len() > 1 && is_country(plain[plain.len() - 1]) { push_way(mut out, plain.slice(0, plain.len() - 1)) }
+    // "Umbrella Slayer - Kasa no Yaiba" is only called by its first part there, and "Fernway - Slow Lamps" by its second.
+    if parts.len() > 1 {
+        push_way(mut out, glued(parts[0]))
+        push_way(mut out, glued(parts[parts.len() - 1]))
+    }
+    // The one who made it stands in front, or a second name behind.
+    if plain.len() > 2 { push_way(mut out, plain.slice(1, plain.len())) }
+    if plain.len() > 3 { push_way(mut out, plain.slice(0, 2)) }
+    out.truncate(WAYS)
+    out
+}
+priv fn push_way(mut out: Vec<str>, words: Vec<str>) -> () {
+    let way = std.text.join(words, " ")
+    // A letter or two find anything.
+    if way.len() > 2 || out.is_empty() { if !out.contains(way) { out.push(way) } }
+}
+/// "K T Moss" as "KT Moss".
+priv fn glued(words: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    let open = false
+    for w in words {
+        let one = w.len() == 1 && std.text.is_ascii_alpha(w.byte(0))
+        if one && open {
+            let last = out.len() - 1
+            out[last] = "${out[last]}$w"
+        } else { out.push(w.clone()) }
+        open = one
+    }
+    out
+}
+priv fn is_country(word: str) -> bool {
+    let bare = word.replace("(", "").replace(")", "").replace("[", "").replace("]", "")
+    bare is "US" | "USA" | "UK" | "GB" | "AU" | "CA" | "NZ" | "IE" | "ZA" | "IN" | "JP" | "KR" | "DE" | "FR" | "ES" | "IT" | "NL" | "BE" | "SE" | "NO" | "DK" | "FI" | "IL" | "BR" | "MX" | "PL" | "TR"
+}
+/// Nobody has a year in brackets in a name, and the search takes no other.
+priv fn without_year(words: str) -> str {
+    let at = words.rfind(" (") ?? return words.clone()
+    let rest = words[at + 2..]
+    if rest.len() == 5 && rest.ends_with(")") && (std.num.parse_u64(arrtery.cut(rest, 0, 4)) ?? 0) > 0 { words[..at].trim() } else { words.clone() }
+}
+
+@derive(std.Json) priv struct Results { priv data: Vec<Hit> }
+@derive(std.Json) priv struct ByRemote { priv data: Vec<Candidate> }
+@derive(std.Json) priv struct Candidate { priv series: SeriesId }
+@derive(std.Json) priv struct SeriesId { priv id: u64 }
+@derive(std.Json) priv struct Details { priv data: Show }
+@derive(std.Json) priv struct Page { priv data: Listing, priv links: Links }
+@derive(std.Json) priv struct Links {
+    priv next: Option<str>
+    @std.Json(rename: "total_items") priv total: Option<u64>
+    @std.Json(rename: "page_size") priv size: Option<u64>
+}
+@derive(std.Json) priv struct Listing { priv episodes: Vec<Episode> }
+
+priv fn find(words: str) -> Vec<Hit> needs { Pace } fails { arrtery.Problem } {
+    let q = ""
+    std.enc.push_percent(mut q, words.trim(), .Component)
+    let .Some(r) = read<Results>("/search?type=series&query=$q")? else { return [] }
+    r.data.filter({ h => h.id() > 0 && !h.name.trim().is_empty() })
+}
+
+priv fn details_of(id: u64) -> Option<Show> needs { Pace } fails { arrtery.Problem } {
+    if id == 0 { return .None }
+    let .Some(details) = read<Details>("/series/$id/extended?meta=translations&short=true")? else { return .None }
+    let show = details.data
+    if show.id != id || show.name.trim().is_empty() { fail unreadable() }
+    .Some(show)
+}
+
+/// Numeric IDs overlap across providers. Check the source in the full listing before asking for episodes.
+priv fn by_remote(p: arrtery.Pair) -> Option<Show> needs { Pace } fails { arrtery.Problem } {
+    let (prefix, longest) = if p.key == "imdb" { (2u64, 14u64) } else { (0u64, 10u64) }
+    if (prefix > 0 && !p.value.starts_with("tt")) || (prefix == 0 && p.value.starts_with("0")) { return .None }
+    if p.value.len() <= prefix || p.value.len() > longest ||
+        std.text.skip_bytes(p.value, prefix, { b => std.text.is_ascii_digit(b) }) != p.value.len() { return .None }
+    let .Some(hits) = read<ByRemote>("/search/remoteid/${p.value}")? else { return .None }
+    if hits.data.len() != 1 { return .None }
+    let .Some(show) = details_of(hits.data[0].series.id)? else { return .None }
+    if show.identity().ids.contains(p) { .Some(show) } else { .None }
+}
+
+/// Never substitute a namesake for an imported or previously identified series.
+priv fn identify(name: arrtery.Name) -> Option<Show> needs { Pace } fails { arrtery.Problem } {
+    for p in name.ids {
+        if p.key != "tvdb" { continue }
+        let id = std.num.parse_u64(p.value) ?? return .None
+        return details_of(id)?
+    }
+    let known = false
+    for key in ["imdb", "tmdb"] {
+        for p in name.ids {
+            if p.key != key || p.value.is_empty() { continue }
+            known = true
+            if by_remote(p)? is .Some(show) { return .Some(show) }
+        }
+    }
+    if known || name.title.trim().is_empty() { return .None }
+    let same = find(name.title)?.filter({ s => std.text.eq_fold(s.name, name.title) && (name.year is .None || s.found().name.year == name.year) })
+    if same.len() == 1 { details_of(same[0].id())? } else { .None }
+}
+
+/// Build each URL here. A next link is only an indication that another page exists.
+/// An interrupted listing must never be committed as a shorter series.
+priv fn episodes_of(id: u64) -> Vec<Episode> needs { Pace } fails { arrtery.Problem } {
+    let all: Vec<Episode> = []
+    let seen = Set.new<u64>()
+    let places = Set.new<(u32, u32)>()
+    let disputed = Set.new<(u32, u32)>()
+    let total: Option<u64> = .None
+    for page in 0..256 {
+        let .Some(p) = read<Page>("/series/$id/episodes/official/eng?page=$page")? else { fail unreadable() }
+        if p.links.total is .Some(n) {
+            if total.is_some() && total != .Some(n) { fail unreadable() }
+            total = .Some(n)
+        }
+        for e in p.data.episodes {
+            if e.show != id || e.id == 0 || !seen.insert(e.id) { fail unreadable() }
+            let slot = (e.season, e.number)
+            if !places.insert(slot) { let _ = disputed.insert(slot) }
+            all.push(e.clone())
+        }
+        if (p.links.next ?? "").is_empty() {
+            // The count can include entries omitted from the official order.
+            // Reject a missing page, but allow a short final page within its advertised range.
+            if total is .Some(n) && n != all.len() {
+                let size = p.links.size ?? 0
+                if size == 0 || n < all.len() || p.data.episodes.is_empty() || (n - 1) / size != page { fail unreadable() }
+            }
+            // Distinct IDs for one slot give no safe choice for a release by number.
+            if !disputed.is_empty() { all.retain({ e => !disputed.contains((e.season, e.number)) }) }
+            return all
+        }
+        if p.data.episodes.is_empty() || (p.links.size is .Some(size) && size != p.data.episodes.len()) { fail unreadable() }
+    }
+    fail unreadable()
+}
+
+priv fn unreadable() -> arrtery.Problem { arrtery.Problem { cause: .Unclear, said: "TheTVDB returned an incomplete or inconsistent answer" } }
+
+priv fn read<T: std.Json>(path: str) -> Option<T> needs { Pace } fails { arrtery.Problem } {
+    for _ in 0..4 {
+        let a = Pace.send(arrtery.WebRequest { url: "$SITE$path", redirects: false, wait_ms: PATIENCE_MS, changes: false })?
+        match a.status {
+            200 => return .Some(std.json.decode_bytes<T>(a.body) catch { _ => fail unreadable() })
+            404 => { return .None }
+            429 => Pace.rest(std.num.clamp(std.num.parse_u64(a.header("Retry-After") ?? "") ?? 5, 1, 30))
+            _ => fail arrtery.Problem { cause: .Offline, said: "TheTVDB has a problem (HTTP ${a.status}), retrying" }
+        }
+    }
+    fail arrtery.Problem { cause: .Offline, said: "TheTVDB's request limit is reached, retrying" }
+}

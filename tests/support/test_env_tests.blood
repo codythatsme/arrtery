@@ -14,11 +14,11 @@ priv fn what_was_wrong() -> str needs { Effects } {
 }
 
 test "json is read as people write it, and found by paths" { provide { TestEnv.Set } {
-    let j = json("{name: rowan, at: 'a, b: {c}', gb: 4.5, less: -1_000, yes: true, none: null, empty: [], link: http://127.0.0.1:9/x?y=1, 'two words': \"\\u00e9\\n\\\"\", list: [{part: tmdb, of: {id: 3}}, {part: tvmaze, of: {id: 4}}]}")
+    let j = json("{name: rowan, at: 'a, b: {c}', gb: 4.5, less: -1_000, yes: true, none: null, empty: [], link: http://127.0.0.1:9/x?y=1, 'two words': \"\\u00e9\\n\\\"\", list: [{part: tmdb, of: {id: 3}}, {part: tvdb, of: {id: 4}}]}")
     assert j.show("name | at | gb | less | yes | none | link") == "rowan | a, b: {c} | 4.5 | -1000 | true | null | http://127.0.0.1:9/x?y=1"
     assert j.text("two words") == "\u{e9}\n\""
-    assert j.show("list/1/part | list/-1/part | list/[part=tvmaze]/of/id | list/[of/id=3]/part") == "tvmaze | tvmaze | 4 | tmdb"
-    assert j.rows("list", "part | of/id") == ["tmdb | 3", "tvmaze | 4"]
+    assert j.show("list/1/part | list/-1/part | list/[part=tvdb]/of/id | list/[of/id=3]/part") == "tvdb | tvdb | 4 | tmdb"
+    assert j.rows("list", "part | of/id") == ["tmdb | 3", "tvdb | 4"]
     assert j.num("less") == -1000 && j.len("list") == 2 && j.names("list/0") == ["part", "of"]
     assert j.said("none") == "" && j.is_null("none") && j.has("none") && !j.has("nothing")
     for (path, truth) in [("yes", true), ("name", true), ("list", true), ("none", false), ("empty", false)] { assert j.is(path) == truth }
@@ -93,20 +93,20 @@ priv fn pours() -> str needs { Effects } {
 test "arrtery dies at the very request that was chosen" { provide { TestEnv.Set } {
     arrtery()
     for (when, heard) in [("before", 0i64), ("after", 200), ("sent", 200)] {
-        Server.die_when("tvmaze", "singlesearch", when, 1)
-        let had = asked("tvmaze", "").len()
+        Server.die_when("tvdb", "search", when, 1)
+        let had = asked("tvdb", "").len()
         // Distinguish this answer from the last one even in the same second.
-        let url = "${SHOW}&phase=$when"
+        let url = "${SHOW}%20$when"
         ask_outside(url, "{}")
         let first = answer_from(url)
         assert first.num("status") == 200
-        assert asked("tvmaze", "").len() == had + 1
+        assert asked("tvdb", "").len() == had + 1
         assert Server.alive()
         // It may be gone before it has answered this one.
         let _ = me().begin("POST", "/dev/ask", "{url: ${quoted(SHOW)}}")
         assert Server.wait_dead() == -9
         assert !Server.alive()
-        let all = asked("tvmaze", "")
+        let all = asked("tvdb", "")
         assert all.len() == had + 2
         assert all[had + 1].num("status") == heard
         Server.start()

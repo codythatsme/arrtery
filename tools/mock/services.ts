@@ -38,15 +38,15 @@ import { Tmdb } from './tmdb.ts'
 import { Torznab } from './torznab.ts'
 import { Transmission } from './transmission.ts'
 import { MusicBrainz } from './music.ts'
-import { Tvmaze } from './tvmaze.ts'
+import { Tvdb } from './tvdb.ts'
 
 // The mock server itself: what everybody shares, and which service answers which address.
 export const HOSTS = {
   'api.themoviedb.org': 'tmdb',
   'image.tmdb.org': 'tmdb',
-  'api.tvmaze.com': 'tvmaze',
+  'tvdb.arrtery.app': 'tvdb',
   'musicbrainz.org': 'musicbrainz',
-  'static.tvmaze.com': 'tvmaze',
+  'artworks.thetvdb.com': 'tvdb',
   'plex.tv': 'plextv',
   'clients.plex.tv': 'plextv',
   'app.plex.tv': 'plextv',
@@ -117,7 +117,7 @@ export class MockServer {
       plextv: this.plextv,
       jellyfin: this.jellyfin,
       tmdb: new Tmdb(this),
-      tvmaze: new Tvmaze(this),
+      tvdb: new Tvdb(this),
       musicbrainz: new MusicBrainz(),
       opensubtitles: this.opensubtitles,
       hook: new Hook(),
